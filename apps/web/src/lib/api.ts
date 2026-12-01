@@ -33,7 +33,7 @@ export function readSession(): Session | null {
 }
 export function storeSession(value: Session): void { localStorage.setItem(sessionKey, JSON.stringify(value)); }
 export function logout(): void {
-  try { localStorage.removeItem(sessionKey); } finally { window.location.replace('/login'); }
+  try { localStorage.removeItem(sessionKey); } catch {} finally { window.location.replace('/login'); }
 }
 
 export class ApiError extends Error {

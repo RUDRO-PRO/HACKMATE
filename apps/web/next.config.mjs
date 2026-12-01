@@ -3,7 +3,6 @@ const nextConfig = {
   poweredByHeader: false,
   async redirects() {
     return [
-      { source: '/', destination: '/organizer/setup', permanent: false },
       { source: '/organizer', destination: '/organizer/setup', permanent: false },
     ];
   },

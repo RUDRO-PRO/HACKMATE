@@ -20,6 +20,7 @@ const publish = (): void => { for (const listener of listeners) listener(); };
 
 export async function restoreSession(): Promise<void> {
   const saved = await SecureStore.getItemAsync('hackmate.session');
+  session = null;
   if (saved) {
     try {
       const parsed = sessionSchema.parse(JSON.parse(saved));
@@ -88,7 +89,7 @@ export async function uploadAudio(auth: Session, uri: string, uploadKey: string)
     httpMethod: 'POST', uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
     headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'audio/mp4', 'X-Upload-Key': uploadKey },
   });
-  const timeout = setTimeout(() => { void task.cancelAsync(); }, 60_000);
+  const timeout = setTimeout(() => { void task.cancelAsync().catch(() => undefined); }, 60_000);
   try {
     const response = await task.uploadAsync();
     if (!response) throw new Error('Audio upload was interrupted');

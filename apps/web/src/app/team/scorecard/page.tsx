@@ -67,7 +67,7 @@ export default function TeamScorecard() {
   const [exportError, setExportError] = useState('');
   const request = useRef<AbortController | null>(null);
   const exportingRef = useRef(false);
-  const logout = useCallback(() => { request.current?.abort(); setData(null); setSession(null); try { localStorage.removeItem(storageKey); } finally { router.replace('/team/login'); } }, [router]);
+  const logout = useCallback(() => { request.current?.abort(); request.current = null; setData(null); setSession(null); try { localStorage.removeItem(storageKey); } catch {} finally { router.replace('/team/login'); } }, [router]);
   const refresh = useCallback(async (current: Session) => {
     request.current?.abort(); const controller = new AbortController(); request.current = controller;
     const timer = setTimeout(() => controller.abort(), 20000); setLoading(true); setError(''); setData(null);

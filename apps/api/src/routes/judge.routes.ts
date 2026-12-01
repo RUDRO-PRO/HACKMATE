@@ -3,7 +3,8 @@ import { pipeline } from 'node:stream/promises';
 import { Router, raw } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { POSITIVE_CHIPS, NEGATIVE_CHIPS } from '@hackmate/shared/constants';
+import { POSITIVE_CHIPS, NEGATIVE_CHIPS } from '../../../../packages/shared/src/constants.js';
+import { withTransaction } from '../config/db.js';
 import { ApiError, authenticate, httpUrl, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
@@ -105,7 +106,7 @@ router.post('/evaluations/sync', async (req, res) => {
     const previous = latest.get(evaluation.teamId);
     if (!previous || previous.clientUpdatedAt < evaluation.clientUpdatedAt) latest.set(evaluation.teamId, evaluation);
   }
-  const result = await mongoose.connection.transaction(async (session) => {
+  const result = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate(
       { _id: hackathonId, status: 'live' }, { $inc: { revision: 1 } }, { session },
     );

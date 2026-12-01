@@ -14,6 +14,7 @@ import { normalizeHackathon, makeEnvelope, readReportEnvelope } from '../service
 import { generateFeedback, judgeRedactor } from '../services/aiFeedback.service.js';
 import { auditGithub } from '../services/githubAudit.service.js';
 import { emailEnabled } from '../services/email.service.js';
+import { requireTransactions, withTransaction } from '../config/db.js';
 
 const router = Router();
 router.use(authenticate, requireRole('organizer'));
@@ -82,7 +83,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     const pin = generatePin();
     credentials.push({ ...team, pin, pinHash: await bcrypt.hash(pin, 12) });
   }
-  const result = await mongoose.connection.transaction(async (session) => {
+  const result = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate(
       { _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' } },
       { $inc: { teamSequence: teams.length, revision: 1 } }, { new: true, session },
@@ -107,7 +108,7 @@ router.post('/hackathons/:id/judges', async (req, res) => {
   const { body, params } = validateRequest(req, z.object({ name: z.string().trim().min(1).max(120), email }).strict(), idParams);
   const pin = generatePin();
   const pinHash = await bcrypt.hash(pin, 12);
-  const judge = await mongoose.connection.transaction(async (session) => {
+  const judge = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate(
       { _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' } },
       { $inc: { revision: 1 } }, { session },
@@ -209,6 +210,7 @@ router.post('/hackathons/:id/generate-reports', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   if (generating.has(params.id)) throw new ApiError(409, 'Report generation is already running');
+  await requireTransactions();
   generating.add(params.id);
   try {
     const snapshot = await normalizeHackathon(params.id);
@@ -224,7 +226,7 @@ router.post('/hackathons/:id/generate-reports', async (req, res) => {
         results.push({ team, envelope: makeEnvelope(team, snapshot.sourceHash, feedback.feedback, feedback.status), audit: JSON.stringify(anonymousAudit), warnings: [...feedback.warnings, ...audit.warnings] });
       }
     }));
-    await mongoose.connection.transaction(async (session) => {
+    await withTransaction(async (session) => {
       const unchanged = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, revision: snapshot.event.revision }, { $inc: { revision: 1 } }, { session });
       if (!unchanged) throw new ApiError(409, 'Evaluations or event data changed during generation. Retry to use the latest scores.');
       if (results.length) await TeamReport.bulkWrite(results.map(({ team, envelope, audit }) => ({ updateOne: {
@@ -239,7 +241,7 @@ router.post('/hackathons/:id/generate-reports', async (req, res) => {
 
 router.patch('/hackathons/:id/publish', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
-  const event = await mongoose.connection.transaction(async (session) => {
+  const event = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $set: { status: 'published' }, $inc: { revision: 1 } }, { new: true, session });
     if (!hackathon) throw new ApiError(404, 'Hackathon not found');
     const snapshot = await normalizeHackathon(params.id, session);

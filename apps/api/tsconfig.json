@@ -10,6 +10,8 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "rootDir": "../..",
+    "outDir": "dist",
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "../../packages/shared/src/**/*.ts"]

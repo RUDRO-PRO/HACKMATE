@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import ipaddr from 'ipaddr.js';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { POSITIVE_CHIPS, NEGATIVE_CHIPS } from '@hackmate/shared/constants';
+import { POSITIVE_CHIPS, NEGATIVE_CHIPS } from '../../../../packages/shared/src/constants.js';
 import { Judge } from '../models/Judge.js';
 import { fallbackFeedback, feedbackSchema, type Feedback, type WinnerGap } from './normalization.service.js';
 
