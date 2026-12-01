@@ -10,6 +10,10 @@ import { Team } from '../models/Team.js';
 import { Judge } from '../models/Judge.js';
 import { Evaluation } from '../models/Evaluation.js';
 import { TeamReport } from '../models/TeamReport.js';
+import { normalizeHackathon, makeEnvelope, readReportEnvelope } from '../services/normalization.service.js';
+import { generateFeedback, judgeRedactor } from '../services/aiFeedback.service.js';
+import { auditGithub } from '../services/githubAudit.service.js';
+import { emailEnabled } from '../services/email.service.js';
 
 const router = Router();
 router.use(authenticate, requireRole('organizer'));
@@ -116,48 +120,22 @@ router.post('/hackathons/:id/judges', async (req, res) => {
 });
 
 export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | 'zscore' = 'legacy', session?: mongoose.ClientSession) {
-  const hackathon = await Hackathon.findById(id).session(session ?? null);
-  if (!hackathon) throw new ApiError(404, 'Hackathon not found');
-  const evaluations = await Evaluation.find({ hackathonId: id }).session(session ?? null).lean();
-  const totals = evaluations.map((item) => ({ teamId: item.teamId.toString(), judgeId: item.judgeId.toString(), scores: item.scores, total: Object.values(item.scores).reduce((sum, value) => sum + value, 0) }));
-  const globalMean = totals.reduce((sum, item) => sum + item.total, 0) / (totals.length || 1);
-  const judges = new Map<string, { sum: number; squares: number; count: number }>();
-  for (const item of totals) {
-    const stats = judges.get(item.judgeId) ?? { sum: 0, squares: 0, count: 0 };
-    stats.sum += item.total; stats.squares += item.total ** 2; stats.count++;
-    judges.set(item.judgeId, stats);
-  }
-  const scores = new Map<string, { raw: number; adjusted: number; z: number; count: number; categories: Record<string, number> }>();
-  for (const item of totals) {
-    const judge = judges.get(item.judgeId)!;
-    const mean = judge.sum / judge.count;
-    const deviation = Math.sqrt(Math.max(0, judge.squares / judge.count - mean ** 2));
-    const stats = scores.get(item.teamId) ?? { raw: 0, adjusted: 0, z: 0, count: 0, categories: {} };
-    stats.raw += item.total;
-    stats.adjusted += Math.min(100, Math.max(0, item.total + globalMean - mean));
-    stats.z += deviation > 1e-8 ? (item.total - mean) / deviation : 0;
-    stats.count++;
-    for (const [key, value] of Object.entries(item.scores)) stats.categories[key] = (stats.categories[key] ?? 0) + value;
-    scores.set(item.teamId, stats);
-  }
-  const teams = await Team.find({ hackathonId: id, _id: { $in: [...scores.keys()] } }).session(session ?? null).select('name teamCode tableNumber').lean();
+  const snapshot = await normalizeHackathon(id, session);
   const reports = await TeamReport.find({ hackathonId: id }).session(session ?? null).select('teamId aiFeedback').lean();
-  const ready = new Set(reports.filter((report) => report.aiFeedback.trim()).map((report) => report.teamId.toString()));
-  return teams.map((team) => {
-    const stats = scores.get(team._id.toString())!;
-    return {
-      teamId: team._id.toString(), name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
-      rawAvgScore: stats.raw / stats.count,
-      normalizedScore: hackathon.normalizationEnabled ? stats.adjusted / stats.count : stats.raw / stats.count,
-      zScore: stats.z / stats.count, evaluationCount: stats.count,
-      categoryScores: Object.fromEntries(Object.entries(stats.categories).map(([key, value]) => [key, value / stats.count])),
-      feedbackStatus: ready.has(team._id.toString()) ? 'ready' as const : 'pending' as const,
-    };
-  }).sort((a, b) => (ranking === 'zscore' ? b.zScore - a.zScore : ranking === 'raw' ? b.rawAvgScore - a.rawAvgScore : b.normalizedScore - a.normalizedScore) || a.teamCode.localeCompare(b.teamCode))
-    .map((team, index) => ({ ...team, rank: index + 1 }));
+  const ready = new Set(reports.filter((report) => {
+    const envelope = readReportEnvelope(report.aiFeedback);
+    return envelope?.sourceHash === snapshot.sourceHash && envelope.feedbackStatus === 'generated';
+  }).map((report) => report.teamId.toString()));
+  return snapshot.reports.filter((team) => team.evaluationCount > 0 || snapshot.event.status === 'published')
+    .sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)
+      || (ranking === 'raw' || (ranking === 'legacy' && !snapshot.event.normalizationEnabled) ? b.rawAvgScore - a.rawAvgScore : b.normalizedScore - a.normalizedScore)
+      || a.teamCode.localeCompare(b.teamCode))
+    .map((team, index) => ({ teamId: team.teamId, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
+      rank: index + 1, rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore,
+      evaluationCount: team.evaluationCount, categoryScores: team.categoryScores,
+      feedbackStatus: ready.has(team.teamId) ? 'ready' as const : 'pending' as const,
+    }));
 }
-
-export const emailEnabled = (): boolean => Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 
 function eventData(event: mongoose.HydratedDocument<mongoose.InferSchemaType<typeof Hackathon.schema>>) {
   return { id: event.id as string, organizerId: event.organizerId.toString(), name: event.name, date: event.date.toISOString(), rubric: event.rubric, status: event.status, normalizationEnabled: event.normalizationEnabled, autoEmailAt: event.autoEmailAt?.toISOString() ?? null };
@@ -226,19 +204,57 @@ router.get('/hackathons/:id/leaderboard', async (req, res) => {
   res.json({ success: true, data: (await buildLeaderboard(params.id, query.ranking)).slice(0, query.limit) });
 });
 
+const generating = new Set<string>();
+router.post('/hackathons/:id/generate-reports', async (req, res) => {
+  const { params } = validateRequest(req, empty, idParams);
+  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
+  if (generating.has(params.id)) throw new ApiError(409, 'Report generation is already running');
+  generating.add(params.id);
+  try {
+    const snapshot = await normalizeHackathon(params.id);
+    const redact = await judgeRedactor(params.id);
+    const results: { team: typeof snapshot.reports[number]; envelope: ReturnType<typeof makeEnvelope>; audit: string; warnings: string[] }[] = [];
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(3, snapshot.reports.length) }, async () => {
+      while (cursor < snapshot.reports.length) {
+        const team = snapshot.reports[cursor++]!;
+        const observations = snapshot.evaluations.filter((item) => item.teamId.toString() === team.teamId).map((item) => ({ judgeId: item.judgeId.toString(), quickTags: item.quickTags, rawComment: item.rawComment, voiceAudioUrl: item.voiceAudioUrl }));
+        const [feedback, audit] = await Promise.all([generateFeedback(params.id, observations, team.winnerGap, redact), auditGithub(team.githubUrl, team.liveUrl)]);
+        const anonymousAudit = { ...audit.audit, commitHealth: redact(audit.audit.commitHealth), summary: audit.audit.summary.map(redact) };
+        results.push({ team, envelope: makeEnvelope(team, snapshot.sourceHash, feedback.feedback, feedback.status), audit: JSON.stringify(anonymousAudit), warnings: [...feedback.warnings, ...audit.warnings] });
+      }
+    }));
+    await mongoose.connection.transaction(async (session) => {
+      const unchanged = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, revision: snapshot.event.revision }, { $inc: { revision: 1 } }, { session });
+      if (!unchanged) throw new ApiError(409, 'Evaluations or event data changed during generation. Retry to use the latest scores.');
+      if (results.length) await TeamReport.bulkWrite(results.map(({ team, envelope, audit }) => ({ updateOne: {
+        filter: { hackathonId: snapshot.event._id, teamId: new mongoose.Types.ObjectId(team.teamId) },
+        update: { $set: { rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore, rank: team.rank,
+          percentile: team.percentile, winnerGap: team.winnerGapTotal, aiFeedback: JSON.stringify(envelope), githubAudit: audit } }, upsert: true,
+      } })), { session });
+    });
+    res.json({ success: true, data: { generated: results.length, warnings: results.filter((result) => result.warnings.length).map((result) => ({ teamId: result.team.teamId, messages: [...new Set(result.warnings)] })) } });
+  } finally { generating.delete(params.id); }
+});
+
 router.patch('/hackathons/:id/publish', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   const event = await mongoose.connection.transaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $set: { status: 'published' }, $inc: { revision: 1 } }, { new: true, session });
     if (!hackathon) throw new ApiError(404, 'Hackathon not found');
-    const ranked = await buildLeaderboard(params.id, hackathon.normalizationEnabled ? 'zscore' : 'raw', session);
-    if (ranked.length) await TeamReport.bulkWrite(ranked.map((team) => ({ updateOne: {
-      filter: { hackathonId: hackathon._id, teamId: new mongoose.Types.ObjectId(team.teamId) },
-      update: { $set: { rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore, rank: team.rank,
-        percentile: ranked.length === 1 ? 100 : (ranked.length - team.rank) / (ranked.length - 1) * 100,
-        winnerGap: Math.max(0, hackathon.normalizationEnabled ? ranked[0]!.zScore - team.zScore : ranked[0]!.rawAvgScore - team.rawAvgScore) },
-        $setOnInsert: { aiFeedback: '', githubAudit: '' } }, upsert: true,
-    } })), { session });
+    const snapshot = await normalizeHackathon(params.id, session);
+    const previous = await TeamReport.find({ hackathonId: params.id }).session(session);
+    if (snapshot.reports.length) await TeamReport.bulkWrite(snapshot.reports.map((team) => {
+      const old = previous.find((report) => report.teamId.toString() === team.teamId);
+      const envelope = old ? readReportEnvelope(old.aiFeedback) : null;
+      const unchanged = envelope?.sourceHash === snapshot.sourceHash;
+      return { updateOne: {
+        filter: { hackathonId: hackathon._id, teamId: new mongoose.Types.ObjectId(team.teamId) },
+        update: { $set: { rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore, rank: team.rank,
+          percentile: team.percentile, winnerGap: team.winnerGapTotal,
+          aiFeedback: JSON.stringify(unchanged ? envelope : makeEnvelope(team, snapshot.sourceHash)), githubAudit: unchanged ? old!.githubAudit : '' } }, upsert: true,
+      } };
+    }), { session });
     return hackathon;
   });
   res.json({ success: true, data: { id: event.id, status: event.status } });

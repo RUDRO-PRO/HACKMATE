@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Redirect } from 'expo-router';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowRight, CheckCircle2, ShieldCheck, Shield, LogOut } from 'lucide-react-native';
@@ -25,10 +26,11 @@ export default function LoginScreen() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not sign in'); }
     finally { setBusy(false); }
   };
+  if (session?.role === 'team') return <Redirect href="/(team)/scorecard" />;
   if (session) return <SafeAreaView className="flex-1 bg-surface"><View className="flex-1 justify-center gap-6 px-6">
     <CheckCircle2 size={40} color="#10B981" /><Text className="font-display text-3xl text-ink">Welcome, {session.name}</Text>
     <Text className="font-body text-base text-muted">Your {session.role} account is signed in.</Text>
-    <Text className="font-body text-sm text-muted">This mobile release includes judge scoring. Team scorecards and organizer dashboards are not part of this release.</Text>
+    <Text className="font-body text-sm text-muted">Use the desktop organizer console to manage your event.</Text>
     <Pressable accessibilityRole="button" onPress={() => { void signOut().catch((reason: Error) => setError(reason.message)); }} className="flex-row items-center justify-center gap-3 rounded-control bg-amber p-4"><LogOut color="#09090B" size={20} /><Text className="font-label text-surface">Switch account</Text></Pressable>
     {error && <Text accessibilityRole="alert" className="font-body text-rose">{error}</Text>}
   </View></SafeAreaView>;
