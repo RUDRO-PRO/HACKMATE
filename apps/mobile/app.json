@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Obsidian Judge",
+    "slug": "obsidian-judge",
+    "scheme": "obsidianjudge",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#09090B",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.hackmate.judge",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan a table QR code to open its scoring sheet.",
+        "NSMicrophoneUsageDescription": "Record up to 30 seconds of feedback for a team."
+      }
+    },
+    "android": {
+      "package": "app.hackmate.judge",
+      "permissions": ["CAMERA", "RECORD_AUDIO"],
+      "adaptiveIcon": { "backgroundColor": "#09090B" }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-font",
+      ["expo-camera", { "cameraPermission": "Scan table QR codes.", "recordAudioAndroid": false }],
+      ["expo-av", { "microphonePermission": "Record voice feedback for a team." }]
+    ]
+  }
+}
