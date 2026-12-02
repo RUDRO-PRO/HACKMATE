@@ -216,14 +216,14 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
       <div className="panel w-full max-w-md rounded-b-none p-5 sm:rounded-card">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Camera size={18} className="text-amber" />
-            <h2 id="qr-scanner-title" className="text-base font-bold">Scan Table QR</h2>
+            <Camera size={18} className="text-white" />
+            <h2 id="qr-scanner-title" className="text-base font-semibold text-white">Scan Table QR</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close QR scanner"
-            className="rounded-full border border-outline bg-raised p-2 text-muted hover:text-ink"
+            className="rounded-full border border-outline bg-pill-dark p-2 text-muted hover:text-white"
           >
             <X size={18} />
           </button>
@@ -233,11 +233,11 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
           <video ref={videoRef} playsInline muted autoPlay className="h-full w-full object-cover" />
           <canvas ref={canvasRef} className="hidden" />
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <div className="flex h-44 w-44 items-center justify-center rounded-2xl border-2 border-amber/80 shadow-[0_0_0_9999px_rgba(9,9,11,0.45)]">
+            <div className="flex h-44 w-44 items-center justify-center rounded-2xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]">
               {starting ? (
-                <LoaderCircle size={28} className="animate-spin text-amber" />
+                <LoaderCircle size={28} className="animate-spin text-white" />
               ) : (
-                <ScanLine size={28} className="text-amber/80" />
+                <ScanLine size={28} className="text-white/85" />
               )}
             </div>
           </div>

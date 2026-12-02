@@ -306,9 +306,9 @@ export default function CertificatesPage() {
     <div className="space-y-6">
       <section className="panel flex flex-wrap items-center justify-between gap-4 p-5">
         <div>
-          <div className="flex items-center gap-2">
-            <Award size={20} className="text-amber" />
-            <h2 className="text-lg font-bold">Official Certificate Template Studio</h2>
+          <div className="flex items-center gap-2.5">
+            <Award size={19} className="text-white" />
+            <h2 className="text-lg font-semibold text-white">Official Certificate Template Studio</h2>
           </div>
           <p className="mt-1 text-xs leading-5 text-muted">
             Upload your PNG or JPEG certificate design and position dynamic text fields. Teams only receive certificates when a template is uploaded here.
@@ -354,7 +354,7 @@ export default function CertificatesPage() {
                     type="button"
                     disabled={Boolean(busy)}
                     onClick={() => { void deleteTemplate(); }}
-                    className="rounded-control border border-rose/50 bg-rose-dim px-3 py-2 text-xs font-semibold text-rose"
+                    className="rounded-full border border-rose/45 bg-rose-dim px-3.5 py-2 text-xs font-semibold text-rose"
                   >
                     {busy === 'delete' ? 'Removing…' : 'Confirm Delete'}
                   </button>
@@ -372,7 +372,7 @@ export default function CertificatesPage() {
                   type="button"
                   disabled={Boolean(busy)}
                   onClick={() => setConfirmDelete(true)}
-                  className="btn border-rose/30 text-rose hover:bg-rose-dim"
+                  className="btn border-rose/35 text-rose hover:border-rose/60 hover:bg-rose-dim"
                 >
                   <Trash2 size={15} />
                   Delete
@@ -384,7 +384,7 @@ export default function CertificatesPage() {
       </section>
 
       {error && <p role="alert" className="error">{error}</p>}
-      {notice && <p role="status" className="notice border-emerald/30 text-emerald-ink">{notice}</p>}
+      {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
 
       {!template ? (
         <div
@@ -395,12 +395,12 @@ export default function CertificatesPage() {
             setDraggingFile(false);
             void uploadTemplate(e.dataTransfer.files[0]);
           }}
-          className={`panel flex flex-col items-center justify-center border-dashed px-6 py-16 text-center ${
-            draggingFile ? 'border-amber bg-amber-dim/40' : ''
+          className={`panel flex flex-col items-center justify-center border-dashed px-6 py-16 text-center transition-colors ${
+            draggingFile ? 'border-white bg-elevated' : 'border-outline-strong'
           }`}
         >
-          <UploadCloud size={38} className="mb-3 text-amber" />
-          <h3 className="text-lg font-bold">Upload your official certificate template</h3>
+          <UploadCloud size={36} className="mb-3 text-white" />
+          <h3 className="text-lg font-semibold text-white">Upload your official certificate template</h3>
           <p className="mt-2 max-w-md text-sm leading-6 text-muted">
             Drop a high-resolution PNG or JPEG image (up to 5 MB). No placeholder or default certificates are ever generated without an uploaded template.
           </p>
@@ -420,10 +420,10 @@ export default function CertificatesPage() {
           <section className="panel p-4 xl:col-span-8">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span className="flex items-center gap-1.5">
-                <Move size={14} className="text-amber" />
+                <Move size={14} className="text-white" />
                 Drag any enabled field directly on the canvas to position it.
               </span>
-              <span className="font-mono">
+              <span className="tabular-num font-mono">
                 {template.originalName} • {template.width}×{template.height}px
               </span>
             </div>
@@ -435,7 +435,7 @@ export default function CertificatesPage() {
             >
               {loadingImage || !imageUrl ? (
                 <div className="grid h-full min-h-64 place-items-center">
-                  <LoaderCircle className="animate-spin text-amber" />
+                  <LoaderCircle className="animate-spin text-white" />
                 </div>
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -491,7 +491,7 @@ export default function CertificatesPage() {
                         lineHeight: 1.1,
                       }}
                       className={`cursor-grab whitespace-nowrap rounded px-1.5 py-0.5 active:cursor-grabbing ${
-                        isSelected ? 'ring-2 ring-amber ring-offset-1 ring-offset-transparent' : 'hover:ring-1 hover:ring-amber/60'
+                        isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40' : 'hover:ring-1 hover:ring-white/60'
                       }`}
                     >
                       {previewValues[f.key]}
@@ -504,7 +504,7 @@ export default function CertificatesPage() {
           {/* Field Controls & Real Team Preview Selector */}
           <aside className="space-y-4 xl:col-span-4">
             <section className="panel space-y-3 p-4">
-              <h3 className="text-sm font-bold">Preview Data Source</h3>
+              <h3 className="text-sm font-semibold text-white">Preview Data Source</h3>
               {teams.length === 0 ? (
                 <p className="notice text-xs">
                   No teams imported yet — previewing with structural bracket tags (<span className="font-mono">[Participant Name]</span>, <span className="font-mono">[Team Name]</span>).
@@ -553,17 +553,17 @@ export default function CertificatesPage() {
             </section>
 
             <section className="panel space-y-3 p-4">
-              <h3 className="text-sm font-bold">Dynamic Fields</h3>
+              <h3 className="text-sm font-semibold text-white">Dynamic Fields</h3>
               <div className="space-y-1.5">
                 {fields.map((f) => (
                   <div
                     key={f.key}
                     onClick={() => setSelectedKey(f.key)}
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-control border px-3 py-2 ${
-                      f.key === selectedKey ? 'border-amber bg-amber-dim/40' : 'border-outline bg-surface hover:bg-raised'
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-control border px-3 py-2 transition-colors ${
+                      f.key === selectedKey ? 'border-outline-strong bg-elevated' : 'border-outline bg-raised hover:bg-elevated'
                     }`}
                   >
-                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-white">
                       <input
                         type="checkbox"
                         checked={f.enabled}
@@ -571,7 +571,7 @@ export default function CertificatesPage() {
                       />
                       <span>{CERTIFICATE_FIELD_LABELS[f.key]}</span>
                     </label>
-                    <span className="font-mono text-[11px] text-muted">
+                    <span className="tabular-num font-mono text-[11px] text-muted">
                       {Math.round(f.xPercent)}%, {Math.round(f.yPercent)}%
                     </span>
                   </div>
@@ -581,8 +581,8 @@ export default function CertificatesPage() {
 
             {activeField && (
               <section className="panel space-y-3 p-4">
-                <h3 className="text-sm font-bold">
-                  Style &amp; Position · <span className="text-amber">{CERTIFICATE_FIELD_LABELS[activeField.key]}</span>
+                <h3 className="text-sm font-semibold text-white">
+                  Style &amp; Position · <span className="text-secondary">{CERTIFICATE_FIELD_LABELS[activeField.key]}</span>
                 </h3>
 
                 <div className="grid grid-cols-2 gap-3">

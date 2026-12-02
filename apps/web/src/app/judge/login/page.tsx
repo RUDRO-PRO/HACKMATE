@@ -156,30 +156,30 @@ function JudgeLoginContent() {
     <main className="flex min-h-screen flex-col justify-center bg-surface px-4 py-10">
       <div className="mx-auto w-full max-w-md">
         <div className="mb-6 flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-semibold text-muted hover:text-amber">
+          <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-white">
             <ArrowLeft size={14} />
-            All Portals
+            Home
           </Link>
-          <span className="pill font-mono text-[11px] text-emerald">
-            <ShieldCheck size={13} />
+          <span className="pill text-[11px] text-secondary">
+            <ShieldCheck size={13} className="text-emerald" />
             No Event ID needed
           </span>
         </div>
 
-        <div className="mb-6 flex items-center gap-3">
-          <span className="rounded-control border border-outline bg-card p-3 text-sky-400">
-            <ClipboardCheck size={24} />
+        <div className="mb-6 flex items-center gap-3.5">
+          <span className="grid size-11 place-items-center rounded-full border border-outline-strong bg-white text-black shadow-nav">
+            <ClipboardCheck size={21} />
           </span>
           <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-muted">HACKMATE STAFF</p>
-            <h1 className="text-xl font-bold">Judge &amp; Mentor Portal</h1>
+            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">HACKMATE STAFF</p>
+            <h1 className="font-display text-2xl text-white">Judge &amp; Mentor Portal</h1>
           </div>
         </div>
 
         <section className="panel p-6 sm:p-7">
           {(targetEventId || targetTeamCode) && (
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-amber/30 bg-amber-dim/40 px-3 py-2 text-xs text-amber">
-              <QrCode size={14} className="shrink-0" />
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-outline-strong bg-raised px-3 py-2 text-xs text-white">
+              <QrCode size={14} className="shrink-0 text-white" />
               <span>
                 {targetTeamCode
                   ? `Table code ${targetTeamCode} queued — sign in to open this team immediately.`
@@ -190,10 +190,10 @@ function JudgeLoginContent() {
           {step === 'email' ? (
             <>
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs text-amber">STEP 1 OF 2</span>
+                <span className="font-mono text-[11px] uppercase tracking-wider text-white">STEP 1 OF 2</span>
                 <span className="text-xs text-muted">Email Discovery</span>
               </div>
-              <h2 className="mt-2 text-xl font-bold">Find your hackathon</h2>
+              <h2 className="mt-2 text-xl font-semibold tracking-tight text-white">Find your hackathon</h2>
               <p className="mt-2 text-sm leading-6 text-muted">
                 Enter your invited email to see every live hackathon assigned to you.
               </p>
@@ -202,7 +202,7 @@ function JudgeLoginContent() {
                 <label className="block">
                   <span className="label">Invited email address</span>
                   <div className="relative">
-                    <Mail size={16} className="pointer-events-none absolute left-3.5 top-3.5 text-muted" />
+                    <Mail size={16} className="pointer-events-none absolute left-3.5 top-3 text-muted" />
                     <input
                       type="email"
                       required
@@ -222,7 +222,7 @@ function JudgeLoginContent() {
                 </label>
 
                 {coldStart && busy && (
-                  <p role="status" className="notice text-xs text-amber">
+                  <p role="status" className="notice text-xs text-secondary">
                     Waking up the HackMate API server — free-tier cold starts can take up to 60 seconds…
                   </p>
                 )}
@@ -246,19 +246,21 @@ function JudgeLoginContent() {
                         key={`${ev.hackathonId}:${ev.role}`}
                         type="button"
                         onClick={() => pickEvent(ev)}
-                        className="group w-full rounded-control border border-outline bg-surface p-4 text-left transition-colors hover:border-amber/60 hover:bg-raised"
+                        className="group w-full rounded-control border border-outline bg-raised p-4 text-left transition-colors hover:border-outline-strong hover:bg-elevated"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <p className="font-bold text-ink group-hover:text-amber">{ev.hackathonName}</p>
+                            <p className="font-semibold text-white">{ev.hackathonName}</p>
                             <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
                               <Calendar size={12} />
                               {new Date(ev.eventDate).toLocaleDateString()} • Invited as {ev.staffName}
                             </p>
                           </div>
                           <span
-                            className={`pill shrink-0 border-0 font-mono text-[11px] font-bold uppercase ${
-                              isMentor ? 'bg-sky-500/15 text-sky-400' : 'bg-amber-dim text-amber'
+                            className={`pill shrink-0 font-mono text-[11px] font-semibold uppercase ${
+                              isMentor
+                                ? 'border-outline-strong bg-elevated text-white'
+                                : 'border-white/25 bg-white text-black'
                             }`}
                           >
                             {isMentor ? <UserCheck size={12} /> : <ClipboardCheck size={12} />}
@@ -271,7 +273,7 @@ function JudgeLoginContent() {
                             <Radio size={12} />
                             {ev.status.toUpperCase()} • ROUND {ev.activeRound}
                           </span>
-                          <span className="font-semibold text-amber">Enter PIN →</span>
+                          <span className="font-medium text-white group-hover:underline">Enter PIN →</span>
                         </div>
                       </button>
                     );
@@ -283,23 +285,25 @@ function JudgeLoginContent() {
             selected && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs text-amber">STEP 2 OF 2</span>
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-white">STEP 2 OF 2</span>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => { setStep('email'); setError(''); }}
-                    className="text-xs font-semibold text-muted hover:text-amber"
+                    className="text-xs font-medium text-muted hover:text-white"
                   >
                     ← Change event
                   </button>
                 </div>
 
-                <div className="mt-3 rounded-control border border-outline bg-surface p-4">
+                <div className="mt-3 rounded-control border border-outline bg-raised p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-bold">{selected.hackathonName}</h2>
+                    <h2 className="font-semibold text-white">{selected.hackathonName}</h2>
                     <span
-                      className={`pill border-0 font-mono text-[11px] font-bold uppercase ${
-                        selected.role === 'mentor' ? 'bg-sky-500/15 text-sky-400' : 'bg-amber-dim text-amber'
+                      className={`pill font-mono text-[11px] font-semibold uppercase ${
+                        selected.role === 'mentor'
+                          ? 'border-outline-strong bg-elevated text-white'
+                          : 'border-white/25 bg-white text-black'
                       }`}
                     >
                       {selected.role}
@@ -332,7 +336,7 @@ function JudgeLoginContent() {
                   </label>
 
                   {coldStart && busy && (
-                    <p role="status" className="notice text-xs text-amber">
+                    <p role="status" className="notice text-xs text-secondary">
                       Signing in — waking up the server may take up to 60 seconds…
                     </p>
                   )}
@@ -357,7 +361,7 @@ export default function JudgeLoginPage() {
     <Suspense
       fallback={
         <main className="grid min-h-screen place-items-center bg-surface">
-          <LoaderCircle className="animate-spin text-amber" size={28} />
+          <LoaderCircle className="animate-spin text-white" size={28} />
         </main>
       }
     >

@@ -53,23 +53,25 @@ export default function TeamLogin() {
     <main className="flex min-h-screen items-center justify-center bg-surface px-5 py-12">
       <div className="w-full max-w-md">
         <div className="flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 font-mono text-sm tracking-widest text-amber">
-            <ArrowLeft size={15} />
-            HACKMATE
+          <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-white">
+            <ArrowLeft size={14} />
+            Home
           </Link>
-          <Link href="/judge/login" className="text-xs font-semibold text-sky-400 hover:underline">
+          <Link href="/judge/login" className="text-xs font-medium text-secondary hover:text-white">
             Judge / Mentor Login
           </Link>
         </div>
 
-        <section className="panel mt-6 p-8">
-          <LockKeyhole className="mb-6 text-amber" size={32} />
-          <h1 className="page-title">Your private scorecard</h1>
-          <p className="mt-3 text-sm leading-6 text-muted">
+        <section className="panel mt-6 p-7 sm:p-8">
+          <span className="mb-5 grid size-11 place-items-center rounded-full border border-outline-strong bg-white text-black shadow-nav">
+            <LockKeyhole size={20} />
+          </span>
+          <h1 className="page-title">Private Scorecard</h1>
+          <p className="mt-2 text-sm leading-6 text-muted">
             Sign in with the Team ID and 6-character PIN provided by your organizer.
           </p>
 
-          <form className="mt-8 space-y-5" onSubmit={submit}>
+          <form className="mt-7 space-y-5" onSubmit={submit}>
             <label className="block">
               <span className="label">Team ID</span>
               <input
@@ -97,25 +99,25 @@ export default function TeamLogin() {
               />
             </label>
             {coldStart && busy && (
-              <p role="status" className="notice text-xs text-amber">
+              <p role="status" className="notice text-xs text-secondary">
                 Waking up the API server — free-tier cold starts can take up to 60 seconds…
               </p>
             )}
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy} className="btn-primary w-full">
               {busy && <LoaderCircle size={17} className="animate-spin" />}
-              {busy ? 'Signing in…' : 'Unlock my scorecard'}
+              {busy ? 'Signing in…' : 'Unlock scorecard'}
             </button>
           </form>
-          <p className="mt-6 flex items-center justify-center gap-2 text-xs text-emerald">
-            <ShieldCheck size={15} />
+          <p className="mt-6 flex items-center justify-center gap-2 text-xs text-muted">
+            <ShieldCheck size={14} className="text-emerald" />
             100% private • Team access only
           </p>
         </section>
 
         <p className="mt-6 text-center text-sm text-muted">
           Organizing an event?{' '}
-          <Link href="/login" className="text-amber underline">
+          <Link href="/login" className="font-medium text-white underline underline-offset-4 hover:text-secondary">
             Organizer Login
           </Link>
         </p>

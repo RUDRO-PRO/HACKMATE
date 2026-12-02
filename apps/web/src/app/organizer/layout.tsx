@@ -78,7 +78,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     return (
       <main className="grid min-h-screen place-items-center bg-surface px-4">
         <div className="flex flex-col items-center gap-4 text-center">
-          <LoaderCircle className="animate-spin text-amber" size={28} aria-label="Loading organizer console" />
+          <LoaderCircle className="animate-spin text-white" size={28} aria-label="Loading organizer console" />
           <p className="text-sm font-medium text-muted">
             {coldStart ? 'Waking up the HackMate API server (Render cold start may take up to 60s)…' : 'Loading organizer console…'}
           </p>
@@ -91,10 +91,10 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   const title = pathname.endsWith('/judges')
     ? 'Judges & Mentors'
     : pathname.endsWith('/leaderboard')
-      ? 'Live Leaderboard & Coverage'
+      ? 'Live Leaderboard'
       : pathname.endsWith('/certificates')
-        ? 'Certificate Template Studio'
-        : 'Setup, Rounds & Team Roster';
+        ? 'Certificate Studio'
+        : 'Setup & Teams';
 
   return (
     <ConsoleContext.Provider value={{ session, events, active, selectEvent, refreshEvents, emailEnabled }}>
@@ -103,23 +103,23 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
         <div className="min-w-0 flex-1">
           <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 border-b border-outline bg-surface/95 px-6 py-4 backdrop-blur-md">
             <div>
-              <p className="mb-1 font-mono text-xs uppercase tracking-wider text-amber">
+              <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
                 {active?.name ?? 'EVENT CONFIGURATION'} • ORGANIZER CONSOLE
               </p>
               <h1 className="page-title">{title}</h1>
             </div>
             <div className="flex items-center gap-2">
               {active && (
-                <span className="pill font-mono text-muted">
+                <span className="pill tabular-num font-mono text-secondary">
                   ROUND {active.activeRound} / {active.rounds?.length || 1}
                 </span>
               )}
               <span
                 className={`pill font-mono uppercase ${
                   active?.status === 'published'
-                    ? 'border-emerald/40 bg-emerald-dim text-emerald-ink'
+                    ? 'border-emerald/35 bg-emerald-dim text-emerald-ink'
                     : active?.status === 'live'
-                      ? 'border-amber/40 bg-amber-dim text-amber'
+                      ? 'border-white/30 bg-white text-black font-semibold'
                       : 'text-muted'
                 }`}
               >

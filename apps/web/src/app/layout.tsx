@@ -1,16 +1,12 @@
 import type { Metadata, Viewport } from 'next';
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const jakarta = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--font-jakarta', display: 'swap' });
-const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrains', display: 'swap' });
-
 export const viewport: Viewport = {
-  themeColor: '#09090B',
+  themeColor: '#000000',
 };
 
 export const metadata: Metadata = {
-  title: 'HackMate · Obsidian Judge',
+  title: 'HackMate — Monochrome Hardware Judging',
   description: 'Multi-round hackathon judging, mentor check-ins, verified staff, and private team scorecards.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
@@ -29,7 +25,19 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${mono.variable}`}>
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://db.onlinewebfonts.com/c/8cb707a9b8a73f8a7403336b861c3074?family=BubbledotICG-FinePos"
+          rel="stylesheet"
+        />
+      </head>
       <body>{children}</body>
     </html>
   );
