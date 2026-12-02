@@ -1,8 +1,10 @@
 # Team import regression checks
 
-Run `npm test` from `apps/api`. Parser tests exercise both the web preview and API parser, including BOM, CRLF, quoted/multiline fields, empty optional values, metadata, invalid rows and the 500-team limit. Credential tests check authenticated encryption and tampering.
+Run `npm test` from `apps/api`. It starts a disposable single-node MongoDB replica set and runs all unit and integration tests without skips. The first run downloads a MongoDB test binary. Set `TEST_MONGO_URI` to use an existing test replica set instead; every integration test creates a uniquely named database and drops only its own database afterward. SMTP and external AI credentials are disabled in the test runner.
 
-Set `TEST_MONGO_URI` to a disposable MongoDB replica set to enable the HTTP persistence test. It creates a uniquely named database and drops only that database afterward. The test covers both JSON and CSV requests, stable credentials on repeated reads, team login, owner/role isolation, content-type errors and duplicate rejection. Without this variable, the database test is explicitly skipped.
+Coverage includes flexible CSV aliases/mapping, partial scoring and per-round normalization, legacy migrations and index replacement, encrypted PIN persistence, email discovery and both staff roles, lifecycle restrictions, revocation, floor coverage, owner/role isolation, private results, AI fallback reports, and audio upload/read isolation.
+
+See [the Part 1 API contract](../API_PART1.md) for request/response shapes and migration notes.
 
 ## Production credential storage
 

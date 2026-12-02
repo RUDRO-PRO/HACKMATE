@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
 import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
-import { ApiError, authenticate, email, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
+import { ApiError, authenticate, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
 import { Judge } from '../models/Judge.js';
@@ -14,11 +14,15 @@ import { TeamReport } from '../models/TeamReport.js';
 import { normalizeHackathon, makeEnvelope, readReportEnvelope } from '../services/normalization.service.js';
 import { generateFeedback, judgeRedactor } from '../services/aiFeedback.service.js';
 import { auditGithub } from '../services/githubAudit.service.js';
+import organizerRounds from './organizerRounds.routes.js';
+import { roundsInput, getRounds, prepareRounds, legacyRubric, roundQuery } from '../services/rounds.service.js';
+import { floorCoverage } from '../services/coverage.service.js';
 import { emailEnabled } from '../services/email.service.js';
 import { requireTransactions, withTransaction } from '../config/db.js';
 
 const router = Router();
 router.use(authenticate, requireRole('organizer'));
+router.use(organizerRounds);
 const empty = z.object({}).strict();
 const idParams = z.object({ id: objectId }).strict();
 const rubric = z.array(z.object({ id: rubricId, label: z.string().trim().min(1).max(120), maxScore: z.number().positive().max(100) }).strict())
@@ -35,17 +39,17 @@ router.post('/hackathons', async (req, res) => {
   const { body } = validateRequest(req, z.object({
     name: z.string().trim().min(1).max(120),
     date: z.union([z.iso.datetime({ offset: true }), z.iso.date()]).transform((value) => new Date(value)),
-    rubric,
+    rubric: rubric.optional(),
+    rounds: roundsInput.optional(),
+    targetJudgeCount: z.number().int().min(1).max(100).default(1),
     status: z.enum(['draft', 'live']).default('draft'),
     normalizationEnabled: z.boolean().default(false),
     autoEmailAt: z.iso.datetime({ offset: true }).transform((value) => new Date(value)).nullable().default(null),
   }).strict());
-  const hackathon = await Hackathon.create({ ...body, organizerId: req.auth!.sub });
-  res.status(201).json({ success: true, data: {
-    id: hackathon.id, organizerId: hackathon.organizerId.toString(), name: hackathon.name,
-    date: hackathon.date.toISOString(), rubric: hackathon.rubric, status: hackathon.status,
-    normalizationEnabled: hackathon.normalizationEnabled, autoEmailAt: hackathon.autoEmailAt?.toISOString() ?? null,
-  } });
+  if (!body.rubric && !body.rounds) throw new ApiError(400, 'Provide rounds or a legacy rubric');
+  const rounds = body.rounds ? prepareRounds(body.rounds) : getRounds({ rubric: body.rubric! });
+  const hackathon = await Hackathon.create({ ...body, rounds, rubric: legacyRubric(rounds[0]!), activeRound: 1, organizerId: req.auth!.sub });
+  res.status(201).json({ success: true, data: eventData(hackathon) });
 });
 
 router.post('/hackathons/:id/teams/bulk', async (req, res) => {
@@ -58,7 +62,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     throw new ApiError(404, 'Editable hackathon not found');
   }
   await requireTransactions();
-  const collision = await Team.findOne({ hackathonId: params.id, tableNumber: { $in: teams.map((team) => team.tableNumber) } }).select('tableNumber');
+  const collision = await Team.findOne({ hackathonId: params.id, tableKey: { $in: teams.map((team) => team.tableNumber.toLowerCase()) } }).select('tableNumber');
   if (collision) throw new ApiError(409, `Table #${collision.tableNumber} already exists in this event. Reload saved teams before retrying.`);
   const credentials: (z.infer<typeof teamInput> & { pin: string; pinHash: string })[] = [];
   for (const team of teams) {
@@ -86,24 +90,8 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
   res.status(201).json({ success: true, data: result });
 });
 
-router.post('/hackathons/:id/judges', async (req, res) => {
-  const { body, params } = validateRequest(req, z.object({ name: z.string().trim().min(1).max(120), email }).strict(), idParams);
-  const pin = generatePin();
-  const pinHash = await bcrypt.hash(pin, 12);
-  const judge = await withTransaction(async (session) => {
-    const hackathon = await Hackathon.findOneAndUpdate(
-      { _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' } },
-      { $inc: { revision: 1 } }, { session },
-    );
-    if (!hackathon) throw new ApiError(404, 'Editable hackathon not found');
-    const [created] = await Judge.create([{ ...body, hackathonId: params.id, pinHash, verified: true }], { session });
-    return created!;
-  });
-  res.status(201).json({ success: true, data: { id: judge.id, hackathonId: params.id, name: judge.name, email: judge.email, verified: true, pin } });
-});
-
-export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | 'zscore' = 'legacy', session?: mongoose.ClientSession) {
-  const snapshot = await normalizeHackathon(id, session);
+export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | 'zscore' = 'legacy', session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all') {
+  const snapshot = await normalizeHackathon(id, session, roundNumber);
   const reports = await TeamReport.find({ hackathonId: id }).session(session ?? null).select('teamId aiFeedback').lean();
   const ready = new Set(reports.filter((report) => {
     const envelope = readReportEnvelope(report.aiFeedback);
@@ -115,13 +103,13 @@ export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | '
       || a.teamCode.localeCompare(b.teamCode))
     .map((team, index) => ({ teamId: team.teamId, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
       rank: index + 1, rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore,
-      evaluationCount: team.evaluationCount, categoryScores: team.categoryScores,
+      evaluationCount: team.evaluationCount, categoryScores: team.categoryScores, roundScores: team.roundScores,
       feedbackStatus: ready.has(team.teamId) ? 'ready' as const : 'pending' as const,
     }));
 }
 
 function eventData(event: mongoose.HydratedDocument<mongoose.InferSchemaType<typeof Hackathon.schema>>) {
-  return { id: event.id as string, organizerId: event.organizerId.toString(), name: event.name, date: event.date.toISOString(), rubric: event.rubric, status: event.status, normalizationEnabled: event.normalizationEnabled, autoEmailAt: event.autoEmailAt?.toISOString() ?? null };
+  return { id: event.id as string, organizerId: event.organizerId.toString(), name: event.name, date: event.date.toISOString(), rubric: event.rubric, rounds: getRounds(event), activeRound: event.activeRound ?? 1, targetJudgeCount: event.targetJudgeCount ?? 1, status: event.status, normalizationEnabled: event.normalizationEnabled, autoEmailAt: event.autoEmailAt?.toISOString() ?? null };
 }
 
 router.get('/hackathons', async (req, res) => {
@@ -135,7 +123,7 @@ router.get('/hackathons/:id/overview', async (req, res) => {
   const hackathon = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
   if (!hackathon) throw new ApiError(404, 'Hackathon not found');
   const [totalTeams, verifiedJudges, evaluationCount, judgedTeams, emailed, emailErrors] = await Promise.all([
-    Team.countDocuments({ hackathonId: params.id }), Judge.countDocuments({ hackathonId: params.id, verified: true }),
+    Team.countDocuments({ hackathonId: params.id }), Judge.countDocuments({ hackathonId: params.id, verified: true, role: { $ne: 'mentor' } }),
     Evaluation.countDocuments({ hackathonId: params.id }), Evaluation.distinct('teamId', { hackathonId: params.id }),
     TeamReport.countDocuments({ hackathonId: params.id, emailSentAt: { $ne: null } }),
     TeamReport.countDocuments({ hackathonId: params.id, emailError: { $ne: null } }),
@@ -148,25 +136,11 @@ router.get('/hackathons/:id/overview', async (req, res) => {
 router.get('/hackathons/:id/teams', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 });
-  res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail, leaderName: team.leaderName, members: team.members, projectTitle: team.projectTitle, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null })) });
+  const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
+  res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail, leaderName: team.leaderName, members: team.members, projectTitle: team.projectTitle, track: team.track, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null })) });
 });
 
-router.get('/hackathons/:id/judges', async (req, res) => {
-  const { params } = validateRequest(req, empty, idParams);
-  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  const judges = await Judge.find({ hackathonId: params.id }).sort({ name: 1 });
-  const counts = await Evaluation.aggregate<{ _id: mongoose.Types.ObjectId; count: number; lastSyncedAt: Date }>([
-    { $match: { hackathonId: new mongoose.Types.ObjectId(params.id) } },
-    { $group: { _id: '$judgeId', count: { $sum: 1 }, lastSyncedAt: { $max: '$updatedAt' } } },
-  ]);
-  res.json({ success: true, data: judges.map((judge) => {
-    const stats = counts.find((count) => count._id.toString() === judge.id);
-    return { id: judge.id, hackathonId: params.id, name: judge.name, email: judge.email, verified: judge.verified, evaluationCount: stats?.count ?? 0, lastSyncedAt: stats?.lastSyncedAt?.toISOString() ?? null };
-  }) });
-});
-
-router.patch('/hackathons/:id/open', async (req, res) => {
+router.patch(['/hackathons/:id/open', '/hackathons/:id/go-live'], async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, status: 'draft' }, { $set: { status: 'live' }, $inc: { revision: 1 } }, { new: true });
   if (!event) throw new ApiError(409, 'Only a draft owned by you can be opened');
@@ -181,10 +155,14 @@ router.patch('/hackathons/:id/email-schedule', async (req, res) => {
   res.json({ success: true, data: eventData(event) });
 });
 
-router.get('/hackathons/:id/leaderboard', async (req, res) => {
-  const { params, query } = validateRequest(req, empty, idParams, z.object({ limit: z.coerce.number().int().min(1).max(50).default(50), ranking: z.enum(['legacy', 'raw', 'zscore']).default('legacy') }).strict());
+router.get(['/hackathons/:id/leaderboard', '/hackathons/:id/coverage'], async (req, res) => {
+  const { params, query } = validateRequest(req, empty, idParams, z.object({ limit: z.coerce.number().int().min(1).max(500).default(50), ranking: z.enum(['legacy', 'raw', 'zscore']).default('legacy'), roundNumber: roundQuery.optional() }).strict());
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  res.json({ success: true, data: (await buildLeaderboard(params.id, query.ranking)).slice(0, query.limit) });
+  const roundNumber = query.roundNumber ?? 'all';
+  const coverage = await floorCoverage(params.id, roundNumber);
+  const leaderboard = (await buildLeaderboard(params.id, query.ranking, undefined, roundNumber)).slice(0, query.limit);
+  // Preserve the array consumed by existing organizer clients unless the new query is used.
+  res.json({ success: true, data: query.roundNumber !== undefined || req.path.endsWith('/coverage') ? { leaderboard, ...coverage } : leaderboard, ...coverage });
 });
 
 const generating = new Set<string>();
@@ -221,11 +199,11 @@ router.post('/hackathons/:id/generate-reports', async (req, res) => {
   } finally { generating.delete(params.id); }
 });
 
-router.patch('/hackathons/:id/publish', async (req, res) => {
+router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   const event = await withTransaction(async (session) => {
-    const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $set: { status: 'published' }, $inc: { revision: 1 } }, { new: true, session });
-    if (!hackathon) throw new ApiError(404, 'Hackathon not found');
+    const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, status: 'live' }, { $set: { status: 'published' }, $inc: { revision: 1 } }, { new: true, session });
+    if (!hackathon) throw new ApiError(409, 'Only a live event owned by you can publish results');
     const snapshot = await normalizeHackathon(params.id, session);
     const previous = await TeamReport.find({ hackathonId: params.id }).session(session);
     if (snapshot.reports.length) await TeamReport.bulkWrite(snapshot.reports.map((team) => {

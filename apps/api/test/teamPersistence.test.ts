@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { app } from '../src/index.js';
 import { signToken } from '../src/middleware/auth.js';
 import { Hackathon } from '../src/models/Hackathon.js';
+import { migrateMultiRound } from '../src/services/migrations.service.js';
 import { Team } from '../src/models/Team.js';
 
 test('authenticated imports persist credentials, reject duplicates atomically, and isolate event owners', { skip: !process.env.TEST_MONGO_URI }, async () => {
@@ -23,6 +24,7 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     return { status: response.status, ...(await response.json()) };
   };
   try {
+    await migrateMultiRound();
     await Promise.all([Hackathon.init(), Team.init()]);
     const event = await request('/hackathons', 'POST', { name: 'Test', date: '2026-12-02', rubric: [{ id: 'demo', label: 'Demo', maxScore: 100 }] });
     assert.equal(event.status, 201);
@@ -38,7 +40,7 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
       assert.equal(saved.data.length, 2);
       assert.equal(saved.data[0].pin, created.data[0].pin);
       assert.equal(saved.data[0].teamCode, created.data[0].teamCode);
-      assert.equal(saved.data[0].members, 'A, B');
+      assert.deepEqual(saved.data[0].members, ['A, B']);
       assert.ok(!('pinHash' in saved.data[0]) && !('pinEncrypted' in saved.data[0]));
     }
     assert.equal((await request(path, 'GET', undefined, 'application/json', signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() }))).status, 404);

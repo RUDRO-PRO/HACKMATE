@@ -5,9 +5,15 @@ const judgeSchema = new Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, lowercase: true, trim: true },
   pinHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ['judge', 'mentor'], default: 'judge', required: true },
+  track: { type: String, default: '' },
+  expertise: { type: [String], default: [] },
+  authVersion: { type: Number, default: 0 },
+  activityRevision: { type: Number, default: 0, select: false },
+  revokedAt: { type: Date, default: null },
   verified: { type: Boolean, default: false, required: true },
-}, { timestamps: true });
-judgeSchema.index({ hackathonId: 1, email: 1 }, { unique: true });
+}, { timestamps: true, autoIndex: false });
+judgeSchema.index({ hackathonId: 1, email: 1, role: 1 }, { unique: true });
 judgeSchema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'pinHash'); return ret; } });
 
 export const Judge = model('Judge', judgeSchema);

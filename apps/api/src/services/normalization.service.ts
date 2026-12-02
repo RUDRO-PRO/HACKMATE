@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { ApiError } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
+import { getRounds } from './rounds.service.js';
+import { aggregateScores } from './scoring.service.js';
 import { Evaluation } from '../models/Evaluation.js';
 
 export const feedbackSchema = z.object({
@@ -39,58 +41,36 @@ export function fallbackFeedback(gap: WinnerGap, hasEvaluations: boolean): Feedb
   };
 }
 
-export async function normalizeHackathon(id: string, session?: mongoose.ClientSession) {
+export async function normalizeHackathon(id: string, session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all') {
   const event = await Hackathon.findById(id).select('+revision').session(session ?? null);
   if (!event) throw new ApiError(404, 'Hackathon not found');
   const teams = await Team.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
   const evaluations = await Evaluation.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
   const teamIds = new Set(teams.map((team) => team._id.toString()));
   const valid = evaluations.filter((evaluation) => teamIds.has(evaluation.teamId.toString()));
-  const totals = valid.map((evaluation) => ({ evaluation, total: event.rubric.reduce((sum, item) => sum + (evaluation.scores[item.id] ?? 0), 0) }));
-  const judgeStats = new Map<string, { mean: number; varianceSum: number; count: number }>();
-  for (const { evaluation, total } of totals) {
-    const key = evaluation.judgeId.toString();
-    const stats = judgeStats.get(key) ?? { mean: 0, varianceSum: 0, count: 0 };
-    stats.count++;
-    const delta = total - stats.mean;
-    stats.mean += delta / stats.count;
-    stats.varianceSum += delta * (total - stats.mean);
-    judgeStats.set(key, stats);
-  }
-  const standardized = totals.map(({ evaluation, total }) => {
-    const stats = judgeStats.get(evaluation.judgeId.toString())!;
-    const deviation = Math.sqrt(Math.max(0, stats.varianceSum / stats.count));
-    return { evaluation, total, z: stats.count >= 3 && deviation > 0 ? (total - stats.mean) / deviation : null };
-  });
-  const eligible = standardized.flatMap((row) => row.z === null ? [] : [row.z]);
-  const minimum = eligible.reduce((min, value) => Math.min(min, value), Infinity);
-  const maximum = eligible.reduce((max, value) => Math.max(max, value), -Infinity);
-  const ranked = teams.map((team) => {
-    const rows = standardized.filter((row) => row.evaluation.teamId.toString() === team._id.toString());
-    const count = rows.length;
-    const rawAvgScore = rows.reduce((sum, row) => sum + row.total, 0) / (count || 1);
-    const normalizedScore = rows.reduce((sum, row) => sum + (row.z === null || maximum === minimum ? row.total : (row.z - minimum) / (maximum - minimum) * 100), 0) / (count || 1);
-    const zValues = rows.flatMap((row) => row.z === null ? [] : [row.z]);
-    return {
-      teamId: team._id.toString(), teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
-      githubUrl: team.githubUrl, liveUrl: team.liveUrl,
-      rawAvgScore, normalizedScore: Math.min(100, Math.max(0, normalizedScore)),
-      zScore: zValues.reduce((sum, value) => sum + value, 0) / (zValues.length || 1),
-      evaluationCount: count, normalizationFallbackCount: count - zValues.length,
-      categoryScores: Object.fromEntries(event.rubric.map((item) => [item.id, rows.reduce((sum, row) => sum + (row.evaluation.scores[item.id] ?? 0), 0) / (count || 1)])),
-    };
-  }).sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)
+  const allRounds = getRounds(event);
+  const rounds = roundNumber === 'all' ? allRounds : allRounds.filter((r) => r.roundNumber === roundNumber);
+  if (!rounds.length) throw new ApiError(400, 'Round does not exist');
+  const selected = valid.filter((e) => rounds.some((r) => r.roundNumber === (e.roundNumber ?? 1)));
+  const aggregates = aggregateScores(teams.map((t) => t._id.toString()), rounds, selected);
+  const ranked = teams.map((team) => ({
+    ...aggregates.find((r) => r.teamId === team._id.toString())!,
+    teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
+    githubUrl: team.githubUrl, liveUrl: team.liveUrl,
+  })).sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)
     || (event.normalizationEnabled ? b.normalizedScore - a.normalizedScore : b.rawAvgScore - a.rawAvgScore)
     || a.teamCode.localeCompare(b.teamCode));
+  const categories = rounds.flatMap((r) => r.criteria.map((c) => ({ id: rounds.length === 1 ? c.id : `r${r.roundNumber}_${c.id}`, label: rounds.length === 1 ? c.name : `${r.name}: ${c.name}`, maxScore: c.maxScore })));
   const winners = ranked.filter((team) => team.evaluationCount > 0).slice(0, 3);
   const sourceHash = createHash('sha256').update(JSON.stringify({
-    rubric: event.rubric, normalizationEnabled: event.normalizationEnabled,
+    rounds, normalizationEnabled: event.normalizationEnabled,
     teams: teams.map((team) => [team._id, team.teamCode, team.githubUrl, team.liveUrl]),
-    evaluations: valid.map((evaluation) => [evaluation._id, evaluation.scores, evaluation.quickTags, evaluation.rawComment, evaluation.voiceAudioUrl, evaluation.clientUpdatedAt]),
+    evaluations: valid.map((evaluation) => [evaluation._id, evaluation.roundNumber ?? 1, evaluation.scores, evaluation.quickTags, evaluation.rawComment, evaluation.voiceAudioUrl, evaluation.clientUpdatedAt]),
   })).digest('hex');
   const reports = ranked.map((team, index) => {
-    const winnerGap: WinnerGap = Object.fromEntries(event.rubric.map((item) => {
-      const topThreeAverage = winners.reduce((sum, winner) => sum + (winner.categoryScores[item.id] ?? 0), 0) / (winners.length || 1);
+    const winnerGap: WinnerGap = Object.fromEntries(categories.filter((item) => team.categoryScores[item.id] !== undefined).map((item) => {
+      const observed = winners.filter((winner) => winner.categoryScores[item.id] !== undefined);
+      const topThreeAverage = observed.reduce((sum, winner) => sum + winner.categoryScores[item.id]!, 0) / (observed.length || 1);
       const teamScore = team.categoryScores[item.id] ?? 0;
       return [item.id, { label: item.label, maxScore: item.maxScore, teamScore, topThreeAverage, gap: Math.max(0, topThreeAverage - teamScore) }];
     }));
@@ -99,7 +79,7 @@ export async function normalizeHackathon(id: string, session?: mongoose.ClientSe
       winnerGap, winnerGapTotal: Object.values(winnerGap).reduce((sum, category) => sum + category.gap, 0),
     };
   });
-  return { event, sourceHash, reports, evaluations: valid };
+  return { event, sourceHash, reports, evaluations: selected };
 }
 
 export type NormalizedTeam = Awaited<ReturnType<typeof normalizeHackathon>>['reports'][number];

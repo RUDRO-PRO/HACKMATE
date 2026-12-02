@@ -2,8 +2,8 @@ import { Router, type RequestHandler } from 'express';
 import { Schema, model } from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { ApiError, email, objectId, signToken, validateRequest } from '../middleware/auth.js';
-import { Judge } from '../models/Judge.js';
+import { ApiError, email, signToken, validateRequest } from '../middleware/auth.js';
+import { loginStaff } from '../services/staffAuth.service.js';
 import { Team } from '../models/Team.js';
 
 const organizerSchema = new Schema({
@@ -17,7 +17,7 @@ const password = z.string().min(12).max(72).refine((value) => Buffer.byteLength(
 const pin = z.string().regex(/^[A-Z2-9]{6}$/);
 const loginSchema = z.object({ email, password }).strict();
 const attempts = new Map<string, { count: number; resetAt: number }>();
-const limitAuth: RequestHandler = (req, _res, next) => {
+export const limitAuth: RequestHandler = (req, _res, next) => {
   const now = Date.now();
   for (const [key, entry] of attempts) if (entry.resetAt <= now) attempts.delete(key);
   const key = req.ip ?? 'unknown';
@@ -50,15 +50,7 @@ router.post('/organizer/login', async (req, res) => {
   } });
 });
 
-router.post('/judge/login', async (req, res) => {
-  const { body } = validateRequest(req, z.object({ hackathonId: objectId, email, pin }).strict());
-  const judge = await Judge.findOne({ hackathonId: body.hackathonId, email: body.email, verified: true }).select('+pinHash');
-  if (!judge || !await bcrypt.compare(body.pin, judge.pinHash)) throw new ApiError(401, 'Invalid credentials');
-  res.json({ success: true, data: {
-    token: signToken({ sub: judge.id, role: 'judge', hackathonId: judge.hackathonId.toString() }),
-    judge: { id: judge.id, hackathonId: judge.hackathonId.toString(), name: judge.name, email: judge.email, verified: judge.verified },
-  } });
-});
+router.post('/judge/login', loginStaff);
 
 router.post('/team/login', async (req, res) => {
   const { body } = validateRequest(req, z.object({ teamCode: z.string().trim().min(1).max(100).toUpperCase(), pin }).strict());

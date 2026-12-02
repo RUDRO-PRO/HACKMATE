@@ -1,0 +1,31 @@
+import type { RequestHandler } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { ApiError, email, objectId, signToken, validateRequest } from '../middleware/auth.js';
+import { Hackathon } from '../models/Hackathon.js';
+import { Judge } from '../models/Judge.js';
+
+export const staffRole = z.enum(['judge', 'mentor']);
+export const discoverStaff: RequestHandler = async (req, res) => {
+  const { body } = validateRequest(req, z.object({ email: z.string().trim().pipe(email), role: staffRole.optional() }).strict());
+  const staff = await Judge.find({ email: body.email, verified: true, revokedAt: null });
+  const events = await Hackathon.find({ _id: { $in: staff.map((s) => s.hackathonId) }, status: { $in: ['live', 'published'] } }).sort({ date: -1 });
+  res.json({ success: true, data: events.flatMap((event) => staff.filter((s) => s.hackathonId.equals(event._id) && (!body.role || (s.role ?? 'judge') === body.role)).map((s) => ({
+    hackathonId: event.id, hackathonName: event.name, eventDate: event.date.toISOString(), status: event.status,
+    activeRound: event.activeRound ?? 1, role: s.role ?? 'judge', staffName: s.name,
+  }))) });
+};
+
+export const loginStaff: RequestHandler = async (req, res) => {
+  const { body } = validateRequest(req, z.object({ email: z.string().trim().pipe(email), hackathonId: objectId, pin: z.string().trim().toUpperCase().regex(/^[A-Z2-9]{6}$/), role: staffRole.optional() }).strict());
+  const event = await Hackathon.exists({ _id: body.hackathonId, status: { $in: ['live', 'published'] } });
+  if (!event) throw new ApiError(401, 'Invalid credentials or event is not live');
+  const candidates = await Judge.find({ hackathonId: body.hackathonId, email: body.email, verified: true, revokedAt: null }).select('+pinHash');
+  const matches = [];
+  for (const staff of candidates) if ((!body.role || (staff.role ?? 'judge') === body.role) && await bcrypt.compare(body.pin, staff.pinHash)) matches.push(staff);
+  if (matches.length !== 1) throw new ApiError(401, 'Invalid credentials; select a role if you have multiple invitations');
+  const staff = matches[0]!;
+  const role = staff.role ?? 'judge';
+  const data = { id: staff.id, hackathonId: body.hackathonId, name: staff.name, email: staff.email, role, verified: true };
+  res.json({ success: true, data: { token: signToken({ sub: staff.id, judgeId: staff.id, staffVersion: staff.authVersion ?? 0, hackathonId: body.hackathonId, role, name: staff.name, email: staff.email }), judge: data, staff: data } });
+};

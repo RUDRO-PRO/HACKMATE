@@ -1,0 +1,67 @@
+import type { Round } from './rounds.service.js';
+
+export interface ScoreRow { teamId: { toString(): string }; judgeId: { toString(): string }; roundNumber?: number; scores: Record<string, number | null | undefined> }
+export function evaluationTotal(scores: ScoreRow['scores'], round: Round): number | null {
+  const scored = round.criteria.filter((c) => typeof scores[c.id] === 'number');
+  const max = scored.reduce((sum, c) => sum + c.maxScore, 0);
+  return max ? scored.reduce((sum, c) => sum + scores[c.id]!, 0) / max * 100 : null;
+}
+
+export function aggregateScores(teamIds: string[], rounds: Round[], evaluations: ScoreRow[]) {
+  const byRound = rounds.map((round) => {
+    const rows = evaluations.filter((e) => (e.roundNumber ?? 1) === round.roundNumber)
+      .map((evaluation) => ({ evaluation, total: evaluationTotal(evaluation.scores, round) })).filter((r): r is { evaluation: ScoreRow; total: number } => r.total !== null);
+    const stats = new Map<string, { mean: number; m2: number; count: number }>();
+    for (const row of rows) {
+      const id = row.evaluation.judgeId.toString();
+      const stat = stats.get(id) ?? { mean: 0, m2: 0, count: 0 };
+      stat.count++; const delta = row.total - stat.mean; stat.mean += delta / stat.count; stat.m2 += delta * (row.total - stat.mean); stats.set(id, stat);
+    }
+    const standardized = rows.map((row) => {
+      const stat = stats.get(row.evaluation.judgeId.toString())!;
+      const deviation = Math.sqrt(Math.max(0, stat.m2 / stat.count));
+      return { ...row, z: stat.count >= 3 && deviation > 1e-10 ? (row.total - stat.mean) / deviation : null };
+    });
+    const zs = standardized.flatMap((row) => row.z === null ? [] : [row.z]);
+    const min = zs.reduce((a, b) => Math.min(a, b), Infinity), max = zs.reduce((a, b) => Math.max(a, b), -Infinity);
+    return teamIds.map((teamId) => {
+      const teamRows = standardized.filter((r) => r.evaluation.teamId.toString() === teamId);
+      const categoryScores: Record<string, number> = {};
+      const criterionJudgeCounts: Record<string, number> = {};
+      let coveredMaxScore = 0, normalizedSum = 0;
+      for (const criterion of round.criteria) {
+        const scored = teamRows.filter((r) => typeof r.evaluation.scores[criterion.id] === 'number');
+        criterionJudgeCounts[criterion.id] = scored.length;
+        if (!scored.length) continue;
+        coveredMaxScore += criterion.maxScore;
+        categoryScores[criterion.id] = scored.reduce((sum, r) => sum + r.evaluation.scores[criterion.id]!, 0) / scored.length;
+        // Adjust only the criteria this judge actually scored, retaining criterion weighting.
+        normalizedSum += scored.reduce((sum, r) => {
+          if (r.z === null || max === min) return sum + r.evaluation.scores[criterion.id]!;
+          const adjustedTotal = (r.z - min) / (max - min) * 100;
+          return sum + Math.min(criterion.maxScore, Math.max(0, r.evaluation.scores[criterion.id]! + (adjustedTotal - r.total) / 100 * criterion.maxScore));
+        }, 0) / scored.length;
+      }
+      const roundScore = Object.values(categoryScores).reduce((a, b) => a + b, 0);
+      const zValues = teamRows.flatMap((r) => r.z === null ? [] : [r.z]);
+      return { teamId, roundNumber: round.roundNumber, weight: round.weight, totalMaxScore: round.totalMaxScore, coveredMaxScore,
+        roundScore, rawAvgScore: coveredMaxScore ? roundScore / coveredMaxScore * 100 : 0,
+        normalizedScore: coveredMaxScore ? normalizedSum / coveredMaxScore * 100 : 0,
+        zScore: zValues.reduce((a, b) => a + b, 0) / (zValues.length || 1),
+        evaluationCount: teamRows.length, normalizationFallbackCount: teamRows.length - zValues.length,
+        categoryScores, criterionJudgeCounts,
+      };
+    });
+  });
+  return teamIds.map((teamId) => {
+    const roundScores = byRound.map((rows) => rows.find((r) => r.teamId === teamId)!);
+    const scored = roundScores.filter((r) => r.evaluationCount > 0);
+    const weight = scored.reduce((sum, r) => sum + r.weight, 0) || 1;
+    const average = (key: 'rawAvgScore' | 'normalizedScore' | 'zScore') => scored.reduce((sum, r) => sum + r[key] * r.weight, 0) / weight;
+    return { teamId, rawAvgScore: average('rawAvgScore'), normalizedScore: average('normalizedScore'), zScore: average('zScore'),
+      evaluationCount: scored.reduce((sum, r) => sum + r.evaluationCount, 0), normalizationFallbackCount: scored.reduce((sum, r) => sum + r.normalizationFallbackCount, 0),
+      categoryScores: Object.fromEntries(roundScores.flatMap((r) => Object.entries(r.categoryScores).map(([id, value]) => [rounds.length === 1 ? id : `r${r.roundNumber}_${id}`, value]))),
+      roundScores,
+    };
+  });
+}

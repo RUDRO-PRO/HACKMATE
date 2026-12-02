@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc --noEmit false",
     "start": "node dist/apps/api/src/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node test/run-tests.mjs"
   },
   "dependencies": {
     "@hackmate/shared": "file:../../packages/shared",
@@ -18,10 +20,10 @@
     "csv-parse": "^6.1.0",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "ipaddr.js": "^2.3.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.19.1",
     "nodemailer": "^7.0.12",
-    "ipaddr.js": "^2.3.0",
     "tsx": "^4.20.6",
     "zod": "^4.1.12"
   },
@@ -31,6 +33,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.18.10",
     "@types/nodemailer": "^7.0.4",
+    "mongodb-memory-server": "^11.4.0",
     "typescript": "^5.9.3"
   }
 }

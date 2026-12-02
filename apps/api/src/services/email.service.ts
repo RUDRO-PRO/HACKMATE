@@ -69,3 +69,14 @@ export function startEmailScheduler(): () => void {
   tick();
   return () => { stopped = true; clearInterval(timer); };
 }
+
+export async function emailStaffInvitation(input: { email: string; name: string; role: 'judge' | 'mentor'; eventName: string; pin: string }): Promise<void> {
+  const parsed = config();
+  if (!parsed.success) throw new Error('SMTP configuration is incomplete');
+  const settings = parsed.data;
+  const transport = nodemailer.createTransport({ host: settings.SMTP_HOST, port: settings.SMTP_PORT, secure: settings.SMTP_SECURE === 'true', requireTLS: settings.SMTP_SECURE !== 'true', auth: { user: settings.SMTP_USER, pass: settings.SMTP_PASS }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 30000, tls: { rejectUnauthorized: true }, disableFileAccess: true, disableUrlAccess: true });
+  try {
+    const result = await transport.sendMail({ from: settings.EMAIL_FROM, to: input.email, subject: `${input.eventName.replace(/[\r\n]/g, ' ')} - ${input.role} invitation`, text: `Hello ${input.name},\nYou are invited as a ${input.role} to ${input.eventName}.\nUse your email to discover the event once it goes live.\nYour PIN: ${input.pin}\nKeep this PIN private.` });
+    if (!result.accepted.length) throw new Error('SMTP did not accept the recipient');
+  } finally { transport.close(); }
+}
