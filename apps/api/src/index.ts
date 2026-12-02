@@ -1,3 +1,5 @@
+import dns from 'node:dns';
+dns.setServers(['8.8.8.8', '1.1.1.1']);
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import express, { type ErrorRequestHandler } from 'express';
@@ -66,7 +68,7 @@ async function start(): Promise<void> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  start().catch(async () => {
+  start().catch(async (err) => { console.error("EXACT ERROR:", err);
     console.error('API startup failed; check PORT, MONGO_URI, JWT_SECRET and database availability');
     await mongoose.disconnect();
     process.exitCode = 1;
