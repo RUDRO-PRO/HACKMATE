@@ -9,6 +9,7 @@ import { withTransaction } from '../config/db.js';
 import { ApiError, authenticate, httpUrl, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
+import { teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { Judge } from '../models/Judge.js';
 import { discoverStaff, loginStaff } from '../services/staffAuth.service.js';
 import { limitAuth } from './auth.routes.js';
@@ -112,13 +113,13 @@ router.get('/hackathon-bundle', async (req, res) => {
   if (!hackathon || hackathon.status === 'draft') throw new ApiError(409, 'Hackathon is not live');
   const rounds = getRounds(hackathon);
   const selected = query.version === '2' ? rounds.find((r) => r.isActive)! : rounds[0]!;
-  const teams = await Team.find({ hackathonId: hackathon._id }).sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
+  const teams = await Team.find({ hackathonId: hackathon._id }).select(query.version === '1' ? '-members -leaderName' : '')
+    .sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
   res.json({ success: true, data: {
     hackathon: { id: hackathon.id, name: hackathon.name, date: hackathon.date.toISOString(), rubric: legacyRubric(selected), rounds, activeRound: hackathon.activeRound ?? 1, status: hackathon.status, normalizationEnabled: hackathon.normalizationEnabled },
     teams: teams.map((team) => ({ id: team.id, hackathonId: team.hackathonId.toString(), teamCode: team.teamCode, name: team.name,
       tableNumber: query.version === '1' && /^\d+$/.test(team.tableNumber) ? Number(team.tableNumber) : team.tableNumber,
-      githubUrl: team.githubUrl, liveUrl: team.liveUrl, track: team.track, projectTitle: team.projectTitle,
-      ...(query.version === '2' ? { members: team.members ?? [], leaderName: team.leaderName ?? '' } : {}) })),
+      ...teamMetadata(team) })),
   } });
 });
 

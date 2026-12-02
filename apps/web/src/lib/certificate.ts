@@ -1,13 +1,6 @@
 import type { CertificateField, CertificateFieldKey } from './api';
 
-export const ALL_CERTIFICATE_KEYS: CertificateFieldKey[] = [
-  'participantName',
-  'teamName',
-  'eventName',
-  'rank',
-  'projectTitle',
-  'date',
-];
+export { CERTIFICATE_FIELD_KEYS as ALL_CERTIFICATE_KEYS } from '@hackmate/shared/constants';
 
 export const CERTIFICATE_FIELD_LABELS: Record<CertificateFieldKey, string> = {
   participantName: 'Participant Name',
@@ -15,16 +8,9 @@ export const CERTIFICATE_FIELD_LABELS: Record<CertificateFieldKey, string> = {
   eventName: 'Event Name',
   rank: 'Rank / Percentile',
   projectTitle: 'Project Title',
+  problemStatement: 'Problem Statement',
+  track: 'Track',
   date: 'Event Date',
-};
-
-export const CERTIFICATE_STRUCTURAL_TAGS: Record<CertificateFieldKey, string> = {
-  participantName: '[Participant Name]',
-  teamName: '[Team Name]',
-  eventName: '[Event Name]',
-  rank: '[Rank / Percentile]',
-  projectTitle: '[Project Title]',
-  date: '[Event Date]',
 };
 
 export function loadImageFromBlob(blob: Blob): Promise<{ image: HTMLImageElement; revoke: () => void }> {

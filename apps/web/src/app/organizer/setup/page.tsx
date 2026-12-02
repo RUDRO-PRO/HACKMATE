@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import TeamDetails from '@/components/TeamDetails';
 import Papa from 'papaparse';
 import {
   Check,
   CheckCircle2,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -42,6 +42,8 @@ import {
 import {
   CANONICAL_FIELDS,
   inspectCsv,
+  populatedOptionalColumns,
+  rosterCell,
   serializeColumnMapping,
   validateMappedRoster,
   type CanonicalField,
@@ -438,10 +440,9 @@ export default function SetupPage() {
     setError('');
     setNotice('');
     try {
-      const mappingPayload = serializeColumnMapping(columnMapping);
       const generated = await api<Credential[]>(`${eventPath(active.id)}/teams/bulk`, {
         method: 'POST',
-        body: { csv, ...(mappingPayload ? { columnMapping: mappingPayload } : {}) },
+        body: { csv, columnMapping: serializeColumnMapping(columnMapping) },
         timeout: 600_000,
       });
       try {
@@ -515,12 +516,7 @@ export default function SetupPage() {
 
   function exportCredentials(): void {
     const withPins = roster.filter((team) => team.pin);
-    const hasLeaderName = withPins.some((t) => Boolean(t.leaderName));
-    const hasMembers = withPins.some((t) => t.members.length > 0);
-    const hasProject = withPins.some((t) => Boolean(t.projectTitle));
-    const hasTrack = withPins.some((t) => Boolean(t.track));
-    const hasGithub = withPins.some((t) => Boolean(t.githubUrl));
-    const hasLive = withPins.some((t) => Boolean(t.liveUrl));
+    const optionalColumns = populatedOptionalColumns(withPins);
 
     const fields = [
       'Team Name',
@@ -528,12 +524,7 @@ export default function SetupPage() {
       'Team ID',
       'PIN',
       'Leader Email',
-      ...(hasLeaderName ? ['Leader Name'] : []),
-      ...(hasMembers ? ['Members'] : []),
-      ...(hasProject ? ['Project Title'] : []),
-      ...(hasTrack ? ['Track'] : []),
-      ...(hasGithub ? ['GitHub URL'] : []),
-      ...(hasLive ? ['Live URL'] : []),
+      ...optionalColumns.map((column) => column.label),
     ];
 
     const data = withPins.map((team) => [
@@ -542,12 +533,7 @@ export default function SetupPage() {
       team.teamCode,
       team.pin ?? '',
       team.leaderEmail,
-      ...(hasLeaderName ? [team.leaderName] : []),
-      ...(hasMembers ? [team.members.join('; ')] : []),
-      ...(hasProject ? [team.projectTitle] : []),
-      ...(hasTrack ? [team.track] : []),
-      ...(hasGithub ? [team.githubUrl] : []),
-      ...(hasLive ? [team.liveUrl] : []),
+      ...optionalColumns.map(({ key }) => rosterCell(team, key, '; ')),
     ]);
 
     const content = Papa.unparse({ fields, data }, { escapeFormulae: true });
@@ -647,19 +633,11 @@ export default function SetupPage() {
     const q = rosterSearch.trim().toLowerCase();
     if (!q) return roster;
     return roster.filter((team) =>
-      `${team.name} ${team.tableNumber} ${team.teamCode} ${team.track} ${team.projectTitle}`.toLowerCase().includes(q),
+      [team.name, team.tableNumber, team.teamCode, team.track, team.projectTitle, team.problemStatement].join(' ').toLowerCase().includes(q),
     );
   }, [roster, rosterSearch]);
 
-  // Determine which optional preview columns exist in the parsed CSV rows
-  const previewOptionalCols = useMemo(() => ({
-    leaderName: Boolean(columnMapping.leaderName) && parsed.some((t) => Boolean(t.leaderName)),
-    members: Boolean(columnMapping.members) && parsed.some((t) => t.members.length > 0),
-    projectTitle: Boolean(columnMapping.projectTitle) && parsed.some((t) => Boolean(t.projectTitle)),
-    track: Boolean(columnMapping.track) && parsed.some((t) => Boolean(t.track)),
-    githubUrl: Boolean(columnMapping.githubUrl) && parsed.some((t) => Boolean(t.githubUrl)),
-    liveUrl: Boolean(columnMapping.liveUrl) && parsed.some((t) => Boolean(t.liveUrl)),
-  }), [columnMapping, parsed]);
+  const previewOptionalCols = useMemo(() => populatedOptionalColumns(parsed), [parsed]);
 
   const roundValidationError = validateRoundsList(rounds);
 
@@ -1085,7 +1063,6 @@ export default function SetupPage() {
                     disabled={Boolean(busy)}
                     onChange={(e) => handleCsvChange(e.target.value)}
                     rows={4}
-                    placeholder=""
                     className="font-mono text-xs leading-6"
                   />
                 </label>
@@ -1093,7 +1070,7 @@ export default function SetupPage() {
                   Required columns: <strong className="text-white">Team Name</strong>,{' '}
                   <strong className="text-white">Room / Table</strong>,{' '}
                   <strong className="text-white">Leader Email</strong>. Optional: Leader Name, Members (separated by{' '}
-                  <span className="font-mono">;</span> or <span className="font-mono">|</span>), Project Title, Track, GitHub URL, Live URL.
+                  <span className="font-mono">;</span> or <span className="font-mono">|</span>), Project Title, Problem Statement, Track, GitHub URL, Live URL.
                 </p>
 
                 {/* Compact Column Mapper */}
@@ -1129,7 +1106,7 @@ export default function SetupPage() {
                               onChange={(e) => updateMapping(field.key, e.target.value)}
                               className={`py-2 text-xs ${missingRequired ? 'border-rose/60' : ''}`}
                             >
-                              <option value="">-- Not mapped --</option>
+                              <option value="">Unmapped</option>
                               {inspected.headers.map((header) => (
                                 <option key={header} value={header}>
                                   {header}
@@ -1166,12 +1143,7 @@ export default function SetupPage() {
                             <th>Room / Table</th>
                             <th>Team Name</th>
                             <th>Leader Email</th>
-                            {previewOptionalCols.leaderName && <th>Leader Name</th>}
-                            {previewOptionalCols.members && <th>Members</th>}
-                            {previewOptionalCols.projectTitle && <th>Project Title</th>}
-                            {previewOptionalCols.track && <th>Track</th>}
-                            {previewOptionalCols.githubUrl && <th>GitHub</th>}
-                            {previewOptionalCols.liveUrl && <th>Live URL</th>}
+                            {previewOptionalCols.map(({ key, label }) => <th key={key}>{label}</th>)}
                           </tr>
                         </thead>
                         <tbody>
@@ -1180,12 +1152,9 @@ export default function SetupPage() {
                               <td className="whitespace-nowrap font-mono text-xs text-white">{team.tableNumber}</td>
                               <td className="font-semibold text-white">{team.name}</td>
                               <td className="text-xs text-muted">{team.leaderEmail}</td>
-                              {previewOptionalCols.leaderName && <td className="text-xs text-muted">{team.leaderName}</td>}
-                              {previewOptionalCols.members && <td className="text-xs text-muted">{team.members.join(', ')}</td>}
-                              {previewOptionalCols.projectTitle && <td className="text-xs text-muted">{team.projectTitle}</td>}
-                              {previewOptionalCols.track && <td className="text-xs text-muted">{team.track}</td>}
-                              {previewOptionalCols.githubUrl && <td className="max-w-36 truncate text-xs text-secondary">{team.githubUrl}</td>}
-                              {previewOptionalCols.liveUrl && <td className="max-w-36 truncate text-xs text-secondary">{team.liveUrl}</td>}
+                              {previewOptionalCols.map(({ key }) => (
+                                <td key={key} className="max-w-xs whitespace-pre-line break-words text-xs text-muted">{rosterCell(team, key)}</td>
+                              ))}
                             </tr>
                           ))}
                         </tbody>
@@ -1296,41 +1265,10 @@ export default function SetupPage() {
                               </span>
                             </td>
                             <td>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="font-semibold text-white">{team.name}</p>
-                                {team.track && (
-                                  <span className="rounded bg-raised px-2 py-0.5 text-[11px] text-secondary">
-                                    {team.track}
-                                  </span>
-                                )}
-                              </div>
+                              <p className="font-semibold text-white">{team.name}</p>
                               <p className="mt-1 font-mono text-xs text-muted">{team.teamCode}</p>
-                              {team.leaderEmail && (
-                                <p className="mt-1 text-xs text-muted">{team.leaderEmail}</p>
-                              )}
-                              {team.leaderName && (
-                                <p className="mt-1 text-xs text-muted">Lead: {team.leaderName}</p>
-                              )}
-                              {team.projectTitle && (
-                                <p className="mt-1 text-xs text-secondary">{team.projectTitle}</p>
-                              )}
-                              {team.members.length > 0 && (
-                                <p className="mt-1 text-xs text-muted">Members: {team.members.join(', ')}</p>
-                              )}
-                              {(team.githubUrl || team.liveUrl) && (
-                                <div className="mt-1.5 flex gap-3 text-xs">
-                                  {team.githubUrl && (
-                                    <a href={team.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-secondary hover:text-white hover:underline">
-                                      GitHub <ExternalLink size={11} />
-                                    </a>
-                                  )}
-                                  {team.liveUrl && (
-                                    <a href={team.liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-secondary hover:text-white hover:underline">
-                                      Live Demo <ExternalLink size={11} />
-                                    </a>
-                                  )}
-                                </div>
-                              )}
+                              <p className="mt-1 text-xs text-muted">{team.leaderEmail}</p>
+                              <TeamDetails team={team} />
                             </td>
                             <td className="align-top">
                               {credential ? (

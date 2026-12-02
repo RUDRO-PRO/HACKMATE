@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { CERTIFICATE_FIELD_KEYS } from '../../../../packages/shared/src/constants.js';
 
 const rubricSchema = new Schema({
   id: { type: String, required: true },
@@ -16,7 +17,7 @@ const roundSchema = new Schema({
 }, { _id: false });
 
 const certificateFieldSchema = new Schema({
-  key: { type: String, enum: ['participantName', 'teamName', 'eventName', 'rank', 'projectTitle', 'date'], required: true },
+  key: { type: String, enum: CERTIFICATE_FIELD_KEYS, required: true },
   enabled: { type: Boolean, default: true, required: true },
   xPercent: { type: Number, required: true, min: 0, max: 100 },
   yPercent: { type: Number, required: true, min: 0, max: 100 },

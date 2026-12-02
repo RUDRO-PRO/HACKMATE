@@ -9,6 +9,7 @@ import { ApiError, getSession, request, scopeOf, signOut, useSession, type Sessi
 const score = z.number().min(0).max(100.01);
 const publishedSchema = z.object({
   locked: z.literal(false), teamId: z.string(), totalScore: score, rawAvgScore: score, normalizedScore: score,
+  team: z.object({ githubUrl: z.string().optional(), liveUrl: z.string().optional() }).optional(),
   rank: z.number().int().positive(), totalTeams: z.number().int().positive(), percentile: score, evaluationCount: z.number().int().nonnegative(),
   categoryScores: z.record(z.string(), z.number().nonnegative()),
   winnerGap: z.record(z.string(), z.object({ label: z.string(), maxScore: z.number().positive(), teamScore: z.number().nonnegative(), topThreeAverage: z.number().nonnegative(), gap: z.number().nonnegative() })),

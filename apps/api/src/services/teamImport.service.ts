@@ -1,42 +1,36 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
+import { normalizeHeader, rosterAliases, teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { ApiError, email, httpUrl } from '../middleware/auth.js';
 
+const optionalUrl = z.string().trim().pipe(httpUrl.or(z.literal(''))).optional();
 export const teamInput = z.object({
   name: z.string().trim().min(1).max(120),
   tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(z.string().trim().min(1).max(60)),
-  githubUrl: z.string().trim().pipe(httpUrl.or(z.literal(''))).default(''),
-  liveUrl: z.string().trim().pipe(httpUrl.or(z.literal(''))).default(''),
+  githubUrl: optionalUrl,
+  liveUrl: optionalUrl,
   leaderEmail: z.string().trim().pipe(email),
-  leaderName: z.string().trim().max(120).default(''),
-  members: z.union([z.string().transform((v) => v.split(/[;|]/)), z.array(z.string())]).default([]).transform((v) => v.map((s) => s.trim()).filter(Boolean)),
-  projectTitle: z.string().trim().max(500).default(''),
-  track: z.string().trim().max(120).default(''),
-});
-const aliases: Record<string, string[]> = {
-  name: ['name', 'team', 'teamname', 'squad'],
-  tableNumber: ['tablenumber', 'table', 'tableno', 'room', 'roomnumber', 'roomtable', 'location', 'desk', 'booth'],
-  leaderEmail: ['leaderemail', 'email', 'teamemail', 'contact'],
-  leaderName: ['leadername', 'leader', 'contactname'], members: ['members', 'teammembers'],
-  projectTitle: ['projecttitle', 'project', 'projectname'], track: ['track', 'category'],
-  githubUrl: ['githuburl', 'github', 'repository', 'repo'], liveUrl: ['liveurl', 'demo', 'demourl', 'website'],
-};
-const normalizeHeader = (v: string) => v.trim().toLowerCase().replace(/[ _-]/g, '');
-const mappingSchema = z.record(z.string(), z.string().trim().min(1));
+  leaderName: z.string().trim().max(120).optional(),
+  members: z.union([z.string(), z.array(z.string())]).optional(),
+  projectTitle: z.string().trim().max(500).optional(),
+  problemStatement: z.string().optional(),
+  track: z.string().trim().max(120).optional(),
+}).transform(({ name, tableNumber, leaderEmail, ...metadata }) => ({ name, tableNumber, leaderEmail, ...teamMetadata(metadata) }));
+const mappingSchema = z.record(z.string(), z.string().trim().min(1).nullable());
 const teamArray = z.array(teamInput).min(1).max(500).refine((teams) => new Set(teams.map((team) => team.tableNumber.toLowerCase())).size === teams.length, 'Room/table labels must be unique (case-insensitive)');
 
 export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
   let input = body;
-  let mapping: Record<string, string> = {};
+  let mapping: Record<string, string | null> = {};
   if (body && typeof body === 'object' && !Array.isArray(body)) {
     if ('columnMapping' in body) mapping = mappingSchema.parse(body.columnMapping);
     input = 'csv' in body ? body.csv : 'rows' in body ? body.rows : 'teams' in body ? body.teams : body;
   }
-  for (const key of Object.keys(mapping)) if (!Object.hasOwn(aliases, key)) throw new ApiError(400, `Unknown mapping field: ${key}. Map canonical field names to CSV headers.`);
+  for (const key of Object.keys(mapping)) if (!Object.hasOwn(rosterAliases, key)) throw new ApiError(400, `Unknown mapping field: ${key}. Map canonical field names to CSV headers.`);
   if (typeof input === 'string') {
     if (Buffer.byteLength(input, 'utf8') > 1_000_000) throw new ApiError(400, 'CSV must be smaller than 1 MB.');
     try {
-      input = parse(input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim(), {
+      input = parse(input.trim(), {
         columns: (headers: string[]) => {
           const columns = headers.map((header) => header.trim());
           if (new Set(columns.map(normalizeHeader)).size !== columns.length) throw new Error('Duplicate column headers');
@@ -48,7 +42,8 @@ export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
   if (Array.isArray(input)) input = input.map((row: unknown, index) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new ApiError(400, `Row ${index + 2}: expected an object`);
     const entries = Object.entries(row);
-    return Object.fromEntries(Object.entries(aliases).flatMap(([field, names]) => {
+    return Object.fromEntries(Object.entries(rosterAliases).flatMap(([field, names]) => {
+      if (mapping[field] === null) return [];
       const matches = entries.filter(([header]) => mapping[field] ? header.trim() === mapping[field] : names.includes(normalizeHeader(header)));
       if (matches.length > 1) throw new ApiError(400, `Row ${index + 2}: ambiguous ${field} columns; provide columnMapping`);
       if (!matches.length && mapping[field]) throw new ApiError(400, `Row ${index + 2}: mapped column ${mapping[field]} is missing`);

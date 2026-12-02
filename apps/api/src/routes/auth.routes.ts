@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ApiError, email, signToken, validateRequest } from '../middleware/auth.js';
 import { loginStaff } from '../services/staffAuth.service.js';
 import { Team } from '../models/Team.js';
+import { teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 
 const organizerSchema = new Schema({
   name: { type: String, required: true, trim: true },
@@ -67,8 +68,8 @@ router.post('/team/login', async (req, res) => {
     token: signToken({ sub: team.id, role: 'team', teamId: team.id }),
     team: {
       id: team.id, hackathonId: team.hackathonId.toString(), teamCode: team.teamCode,
-      name: team.name, tableNumber: team.tableNumber, githubUrl: team.githubUrl,
-      liveUrl: team.liveUrl, leaderEmail: team.leaderEmail,
+      name: team.name, tableNumber: team.tableNumber, leaderEmail: team.leaderEmail,
+      ...teamMetadata({ githubUrl: team.githubUrl, liveUrl: team.liveUrl }),
     },
   } });
 });

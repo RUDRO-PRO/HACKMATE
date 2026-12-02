@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { isDeepStrictEqual } from 'node:util';
+import { teamMetadata, teamTextFields, type TeamMetadataInput } from '../../../../packages/shared/src/teamMetadata.js';
 import { Team } from '../models/Team.js';
 import { Judge } from '../models/Judge.js';
 import { Evaluation } from '../models/Evaluation.js';
@@ -7,7 +9,7 @@ import { Evaluation } from '../models/Evaluation.js';
 // Backfill first, build replacement indexes, then remove only known legacy indexes.
 export async function migrateMultiRound(): Promise<void> {
   const db = mongoose.connection.db!;
-  const teams = db.collection('teams');
+  const teams = db.collection<mongoose.mongo.Document & TeamMetadataInput>('teams');
   const keys = new Set<string>();
   for await (const team of teams.find({}, { projection: { hackathonId: 1, tableNumber: 1 } })) {
     const label = String(team.tableNumber).trim();
@@ -19,9 +21,14 @@ export async function migrateMultiRound(): Promise<void> {
   for await (const team of teams.find({})) {
     const tableNumber = String(team.tableNumber).trim();
     const tableKey = tableNumber.toLowerCase();
-    const members = typeof team.members === 'string' ? team.members.split(/[;|]/).map((s) => s.trim()).filter(Boolean) : team.members ?? [];
-    if (team.tableNumber !== tableNumber || team.tableKey !== tableKey || typeof team.members === 'string' || team.members === undefined) {
-      await teams.updateOne({ _id: team._id }, { $set: { tableNumber, tableKey, members } });
+    const metadata = teamMetadata(team);
+    const values = { tableNumber, tableKey, ...metadata };
+    const set = Object.fromEntries(Object.entries(values).filter(([key, value]) => !isDeepStrictEqual(team[key], value)));
+    const unset = Object.fromEntries([...teamTextFields, 'members']
+      .filter((key) => Object.hasOwn(team, key) && !Object.hasOwn(metadata, key))
+      .map((key) => [key, '']));
+    if (Object.keys(set).length || Object.keys(unset).length) {
+      await teams.updateOne({ _id: team._id }, { $set: set, $unset: unset });
     }
   }
   await db.collection('judges').updateMany({ role: { $exists: false } }, { $set: { role: 'judge' } });

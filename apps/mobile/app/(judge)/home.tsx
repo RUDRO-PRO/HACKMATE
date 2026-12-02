@@ -110,7 +110,7 @@ export default function JudgeHome() {
     const q = search.trim().toLowerCase();
     if (!q) return list;
     return list.filter((team) =>
-      `${team.tableNumber} ${team.name} ${team.teamCode} ${team.projectTitle} ${team.track}`.toLowerCase().includes(q),
+      [team.tableNumber, team.name, team.teamCode, team.projectTitle, team.track, team.problemStatement].join(' ').toLowerCase().includes(q),
     );
   }, [bundle, search]);
 
@@ -421,6 +421,11 @@ export default function JudgeHome() {
                   {Boolean(item.projectTitle) && (
                     <Text numberOfLines={1} className="font-body text-xs text-muted">
                       {item.projectTitle}
+                    </Text>
+                  )}
+                  {!!item.problemStatement && (
+                    <Text numberOfLines={2} className="font-body text-xs text-muted">
+                      <Text className="font-label">Problem Statement </Text>{item.problemStatement}
                     </Text>
                   )}
                   <Text numberOfLines={1} className="font-mono text-[10px] text-muted">

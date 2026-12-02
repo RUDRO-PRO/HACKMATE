@@ -28,7 +28,6 @@ import {
 import {
   ALL_CERTIFICATE_KEYS,
   CERTIFICATE_FIELD_LABELS,
-  CERTIFICATE_STRUCTURAL_TAGS,
 } from '@/lib/certificate';
 
 function normalizeFieldList(existing: CertificateField[], width: number): CertificateField[] {
@@ -39,6 +38,8 @@ function normalizeFieldList(existing: CertificateField[], width: number): Certif
     participantName: { key: 'participantName', enabled: true, xPercent: 50, yPercent: 48, fontSize: px(64), color: '#111111', align: 'center', fontWeight: 'bold' },
     teamName: { key: 'teamName', enabled: true, xPercent: 50, yPercent: 58, fontSize: px(34), color: '#333333', align: 'center', fontWeight: 'normal' },
     projectTitle: { key: 'projectTitle', enabled: false, xPercent: 50, yPercent: 66, fontSize: px(28), color: '#444444', align: 'center', fontWeight: 'normal' },
+    problemStatement: { key: 'problemStatement', enabled: false, xPercent: 50, yPercent: 70, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
+    track: { key: 'track', enabled: false, xPercent: 50, yPercent: 62, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
     rank: { key: 'rank', enabled: false, xPercent: 50, yPercent: 74, fontSize: px(28), color: '#111111', align: 'center', fontWeight: 'bold' },
     date: { key: 'date', enabled: true, xPercent: 50, yPercent: 83, fontSize: px(24), color: '#555555', align: 'center', fontWeight: 'normal' },
   };
@@ -106,11 +107,7 @@ export default function CertificatesPage() {
         setTeams(savedTeams);
         setPreviewTeamId(savedTeams[0]?.id ?? '');
         const firstTeam = savedTeams[0];
-        if (firstTeam) {
-          setPreviewMember(firstTeam.members[0] ?? firstTeam.leaderName ?? '');
-        } else {
-          setPreviewMember('');
-        }
+        setPreviewMember(firstTeam?.members?.[0] ?? firstTeam?.leaderName ?? '');
         const map = new Map<string, { rank: number; total: number }>();
         if (board) {
           for (const row of board.leaderboard) {
@@ -259,26 +256,21 @@ export default function CertificatesPage() {
   }
 
   const selectedTeam = useMemo(
-    () => teams.find((t) => t.id === previewTeamId) ?? null,
-    [teams, previewTeamId],
+    () => teams.find((t) => t.id === previewTeamId && t.hackathonId === active?.id),
+    [teams, previewTeamId, active?.id],
   );
 
   const previewValues = useMemo<Record<CertificateFieldKey, string>>(() => {
-    if (!active || !selectedTeam) {
-      return {
-        ...CERTIFICATE_STRUCTURAL_TAGS,
-        ...(active ? { eventName: active.name, date: new Date(active.date).toLocaleDateString() } : {}),
-      };
-    }
-    const rankInfo = rankMap.get(selectedTeam.id);
-    const participant = previewMember || selectedTeam.members[0] || selectedTeam.leaderName || CERTIFICATE_STRUCTURAL_TAGS.participantName;
+    const rankInfo = selectedTeam && rankMap.get(selectedTeam.id);
     return {
-      participantName: participant,
-      teamName: selectedTeam.name,
-      eventName: active.name,
-      rank: rankInfo ? `Rank #${rankInfo.rank} of ${rankInfo.total}` : CERTIFICATE_STRUCTURAL_TAGS.rank,
-      projectTitle: selectedTeam.projectTitle || CERTIFICATE_STRUCTURAL_TAGS.projectTitle,
-      date: new Date(active.date).toLocaleDateString(),
+      participantName: selectedTeam ? previewMember : '',
+      teamName: selectedTeam?.name ?? '',
+      eventName: active?.name ?? '',
+      rank: rankInfo ? `Rank #${rankInfo.rank} of ${rankInfo.total}` : '',
+      projectTitle: selectedTeam?.projectTitle ?? '',
+      problemStatement: selectedTeam?.problemStatement ?? '',
+      track: selectedTeam?.track ?? '',
+      date: active ? new Date(active.date).toLocaleDateString() : '',
     };
   }, [active, selectedTeam, previewMember, rankMap]);
 
@@ -402,7 +394,7 @@ export default function CertificatesPage() {
           <UploadCloud size={36} className="mb-3 text-white" />
           <h3 className="text-lg font-semibold text-white">Upload your official certificate template</h3>
           <p className="mt-2 max-w-md text-sm leading-6 text-muted">
-            Drop a high-resolution PNG or JPEG image (up to 5 MB). No placeholder or default certificates are ever generated without an uploaded template.
+            Drop a high-resolution PNG or JPEG image (up to 5 MB).
           </p>
           <button
             type="button"
@@ -448,7 +440,7 @@ export default function CertificatesPage() {
               )}
 
               {fields
-                .filter((f) => f.enabled)
+                .filter((f) => f.enabled && previewValues[f.key].trim())
                 .map((f) => {
                   const isSelected = f.key === selectedKey;
                   const translateX =
@@ -507,7 +499,7 @@ export default function CertificatesPage() {
               <h3 className="text-sm font-semibold text-white">Preview Data Source</h3>
               {teams.length === 0 ? (
                 <p className="notice text-xs">
-                  No teams imported yet — previewing with structural bracket tags (<span className="font-mono">[Participant Name]</span>, <span className="font-mono">[Team Name]</span>).
+                  Import a team roster to preview team fields.
                 </p>
               ) : (
                 <>
@@ -519,11 +511,11 @@ export default function CertificatesPage() {
                         const nextId = e.target.value;
                         setPreviewTeamId(nextId);
                         const nextTeam = teams.find((t) => t.id === nextId);
-                        setPreviewMember(nextTeam ? (nextTeam.members[0] ?? nextTeam.leaderName ?? '') : '');
+                        setPreviewMember(nextTeam?.members?.[0] ?? nextTeam?.leaderName ?? '');
                       }}
                       className="py-2 text-xs"
                     >
-                      <option value="">Structural Tags</option>
+                      <option value="">Event only</option>
                       {teams.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} ({t.tableNumber})
@@ -532,7 +524,7 @@ export default function CertificatesPage() {
                     </select>
                   </label>
 
-                  {selectedTeam && selectedTeam.members.length > 0 && (
+                  {!!selectedTeam?.members?.length && (
                     <label className="block">
                       <span className="label">Team Member</span>
                       <select

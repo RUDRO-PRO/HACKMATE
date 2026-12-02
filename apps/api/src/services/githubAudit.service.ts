@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TeamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { publicResource, strictJson } from './aiFeedback.service.js';
 
 export const auditSchema = z.object({
@@ -26,7 +27,9 @@ async function github(path: string): Promise<Response> {
 }
 const commitsSchema = z.array(z.object({ commit: z.object({ committer: z.object({ date: z.iso.datetime() }).nullable() }) }));
 
-export async function auditGithub(githubUrl: string, liveUrl: string): Promise<{ audit: GithubAudit; warnings: string[] }> {
+export async function auditGithub(team: TeamMetadata): Promise<{ audit: GithubAudit | null; warnings: string[] }> {
+  const { githubUrl, liveUrl } = team;
+  if (!githubUrl && !liveUrl) return { audit: null, warnings: [] };
   const warnings: string[] = [];
   let deploymentStatus: GithubAudit['deploymentStatus'] = liveUrl ? 'down' : 'missing';
   let deploymentHttpStatus: number | null = null;
@@ -34,7 +37,7 @@ export async function auditGithub(githubUrl: string, liveUrl: string): Promise<{
     try { const result = await publicResource(liveUrl, 'HEAD', 0); deploymentHttpStatus = result.status; if (result.status >= 200 && result.status < 400) deploymentStatus = 'live'; }
     catch { warnings.push('Deployment HEAD check failed or its address was blocked'); }
   }
-  const repository = parseGithubUrl(githubUrl);
+  const repository = githubUrl ? parseGithubUrl(githubUrl) : null;
   let commitCount: number | null = null;
   let timestampSpreadHours: number | null = null;
   let readmeBytes: number | null = null;
@@ -62,21 +65,26 @@ export async function auditGithub(githubUrl: string, liveUrl: string): Promise<{
       readmeBytes = readme.status === 404 ? 0 : z.object({ size: z.number().nonnegative() }).parse(await readme.json()).size;
       primaryLanguages = Object.entries(z.record(z.string(), z.number().nonnegative()).parse(await languages.json())).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name]) => name);
     } catch { warnings.push('GitHub metrics could not be fully retrieved; no missing metric should be treated as zero'); }
-  } else warnings.push(githubUrl ? 'Repository URL must identify an HTTPS github.com owner/repo' : 'No GitHub repository was provided');
+  } else if (githubUrl) warnings.push('Repository URL must identify an HTTPS github.com owner/repo');
   const singleCommitDump = commitCount === null ? null : commitCount === 1;
   const concentratedHistory = commitCount !== null && commitCount > 1 && timestampSpreadHours !== null ? timestampSpreadHours <= 1 / 12 : null;
   const metrics = { commitCount, timestampSpreadHours, singleCommitDump, concentratedHistory, readmeBytes, primaryLanguages, deploymentStatus, deploymentHttpStatus, warnings };
-  try {
-    const audit = await strictJson(auditSchema, 'Assess repository health ONLY from these numeric metadata. A single commit or concentrated timestamps is a review flag, not proof of misconduct. README score is 0–100. Preserve the supplied deploymentStatus. Do not invent code-quality findings or treat missing metrics as facts.', metrics);
-    if (audit.deploymentStatus !== deploymentStatus) throw new Error('Deployment status contradicts the probe');
-    return { audit, warnings };
-  } catch {
-    return { audit: {
-      commitHealth: commitCount === null ? 'Commit history unavailable' : commitCount === 0 ? 'No commits found' : singleCommitDump ? 'Single-commit history; manual review recommended' : concentratedHistory ? 'Concentrated commit timestamps; manual review recommended' : `${commitCount} commits on the default branch`,
-      readmeScore: readmeBytes === null ? 0 : Math.min(100, Math.round(readmeBytes / 4000 * 100)), deploymentStatus,
-      summary: [readmeBytes === null ? 'README could not be assessed; the fallback score is unavailable and represented as 0.' : `README size: ${readmeBytes} bytes.`,
-        primaryLanguages.length ? `Primary languages: ${primaryLanguages.join(', ')}.` : 'No language metrics available.',
-        deploymentHttpStatus === null ? `Deployment: ${deploymentStatus}; no successful HEAD response recorded.` : `Deployment HEAD returned HTTP ${deploymentHttpStatus}; this does not verify application functionality.`, ...warnings],
-    }, warnings: [...warnings, 'AI audit unavailable; metadata-based fallback used'] };
+  if (repository && team.projectTitle && team.problemStatement) {
+    try {
+      const audit = await strictJson(auditSchema, 'Assess repository health only from the supplied metrics. Never infer or mention a project title or problem statement. A single commit or concentrated timestamps is a review flag, not proof of misconduct. README score is 0–100. Preserve the supplied deploymentStatus. Do not invent code-quality findings or treat missing metrics as facts.', metrics);
+      if (audit.deploymentStatus !== deploymentStatus) throw new Error('Deployment status contradicts the probe');
+      return { audit, warnings };
+    } catch { warnings.push('AI audit unavailable; metadata-based fallback used'); }
   }
+  return { audit: {
+    commitHealth: commitCount === null ? 'Commit history unavailable' : commitCount === 0 ? 'No commits found' : singleCommitDump ? 'Single-commit history; manual review recommended' : concentratedHistory ? 'Concentrated commit timestamps; manual review recommended' : `${commitCount} commits on the default branch`,
+    readmeScore: readmeBytes === null ? 0 : Math.min(100, Math.round(readmeBytes / 4000 * 100)), deploymentStatus,
+    summary: [
+      ...(readmeBytes !== null ? [`README size: ${readmeBytes} bytes.`] : []),
+      ...(githubUrl && readmeBytes === null ? ['README data was unavailable. The reported zero is unassessed.'] : []),
+      ...(primaryLanguages.length ? [`Primary languages: ${primaryLanguages.join(', ')}.`] : []),
+      ...(deploymentHttpStatus !== null ? [`Deployment HEAD returned HTTP ${deploymentHttpStatus}.`] : []),
+      ...warnings,
+    ],
+  }, warnings };
 }

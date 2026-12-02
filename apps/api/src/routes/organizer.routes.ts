@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import express, { Router, raw } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
 import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
@@ -94,7 +95,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     })), { session });
     return created.map((team, index) => ({
       id: team.id, name: team.name, tableNumber: team.tableNumber, teamCode: team.teamCode,
-      pin: credentials[index]!.pin,
+      ...teamMetadata(team), pin: credentials[index]!.pin,
       qrPayload: JSON.stringify({ hackathonId: params.id, teamId: team.id, teamCode: team.teamCode }),
     }));
   });
@@ -114,7 +115,7 @@ export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | '
       || (ranking === 'raw' || (ranking === 'legacy' && !snapshot.event.normalizationEnabled) ? b.rawAvgScore - a.rawAvgScore : b.normalizedScore - a.normalizedScore)
       || a.teamCode.localeCompare(b.teamCode))
     .map((team, index) => ({ teamId: team.teamId, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
-      rank: index + 1, rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore,
+      ...teamMetadata(team), rank: index + 1, rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore,
       evaluationCount: team.evaluationCount, categoryScores: team.categoryScores, roundScores: team.roundScores,
       feedbackStatus: ready.has(team.teamId) ? 'ready' as const : 'pending' as const,
     }));
@@ -162,7 +163,10 @@ router.get('/hackathons/:id/teams', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
-  res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail, leaderName: team.leaderName, members: team.members, projectTitle: team.projectTitle, track: team.track, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null })) });
+  res.json({ success: true, data: teams.map((team) => ({
+    id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
+    leaderEmail: team.leaderEmail, ...teamMetadata(team), pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null,
+  })) });
 });
 
 router.delete('/hackathons/:id/teams', async (req, res) => {

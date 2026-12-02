@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { ApiError } from '../middleware/auth.js';
@@ -21,7 +22,7 @@ export const gapSchema = z.record(z.string(), z.object({
 }).strict());
 export type WinnerGap = z.infer<typeof gapSchema>;
 export const reportEnvelopeSchema = z.object({
-  version: z.literal(1), sourceHash: z.string(), totalTeams: z.number().int().nonnegative(),
+  version: z.union([z.literal(1), z.literal(2)]), sourceHash: z.string(), totalTeams: z.number().int().nonnegative(),
   evaluationCount: z.number().int().nonnegative(), normalizationFallbackCount: z.number().int().nonnegative(),
   categoryScores: z.record(z.string(), z.number()), winnerGap: gapSchema,
   feedback: feedbackSchema, feedbackStatus: z.enum(['generated', 'fallback']),
@@ -46,7 +47,7 @@ export function teamSourceHash(event: EventContext['event'], team: EventContext[
   return createHash('sha256').update(JSON.stringify({
     rounds: getRounds(event).map(({ isActive: _active, ...round }) => round),
     normalizationEnabled: event.normalizationEnabled,
-    team: [team._id, team.teamCode, team.githubUrl, team.liveUrl],
+    team: [team._id, team.teamCode, team.githubUrl, team.liveUrl, team.projectTitle, team.problemStatement],
     evaluations: [...evaluations].sort((a, b) => a._id.toString().localeCompare(b._id.toString())).map((e) => [e._id, e.judgeId, e.roundNumber ?? 1, Object.entries(e.scores).sort(([a], [b]) => a.localeCompare(b)), e.quickTags, e.rawComment, e.voiceAudioUrl, e.clientUpdatedAt]),
   })).digest('hex');
 }
@@ -69,7 +70,7 @@ export async function normalizeHackathon(id: string, session?: mongoose.ClientSe
     ...aggregateMap.get(team._id.toString())!,
     sourceHash: teamSourceHash(event, team, evidenceByTeam.get(team._id.toString()) ?? []),
     teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
-    githubUrl: team.githubUrl, liveUrl: team.liveUrl,
+    ...teamMetadata(team),
   })).sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)
     || (event.normalizationEnabled ? b.normalizedScore - a.normalizedScore : b.rawAvgScore - a.rawAvgScore)
     || a.teamCode.localeCompare(b.teamCode));
@@ -77,7 +78,7 @@ export async function normalizeHackathon(id: string, session?: mongoose.ClientSe
   const winners = ranked.filter((team) => team.evaluationCount > 0).slice(0, 3);
   const sourceHash = createHash('sha256').update(JSON.stringify({
     rounds, normalizationEnabled: event.normalizationEnabled,
-    teams: teams.map((team) => [team._id, team.teamCode, team.githubUrl, team.liveUrl]),
+    teams: teams.map((team) => [team._id, team.teamCode, team.githubUrl, team.liveUrl, team.projectTitle, team.problemStatement]),
     evaluations: valid.map((evaluation) => [evaluation._id, evaluation.roundNumber ?? 1, evaluation.scores, evaluation.quickTags, evaluation.rawComment, evaluation.voiceAudioUrl, evaluation.clientUpdatedAt]),
   })).digest('hex');
   const reports = ranked.map((team, index) => {
@@ -97,6 +98,6 @@ export async function normalizeHackathon(id: string, session?: mongoose.ClientSe
 
 export type NormalizedTeam = Awaited<ReturnType<typeof normalizeHackathon>>['reports'][number];
 export function makeEnvelope(team: NormalizedTeam, sourceHash: string, feedback = fallbackFeedback(team.winnerGap, team.evaluationCount > 0), feedbackStatus: 'generated' | 'fallback' = 'fallback'): ReportEnvelope {
-  return { version: 1, sourceHash, totalTeams: team.totalTeams, evaluationCount: team.evaluationCount,
+  return { version: 2, sourceHash, totalTeams: team.totalTeams, evaluationCount: team.evaluationCount,
     normalizationFallbackCount: team.normalizationFallbackCount, categoryScores: team.categoryScores, winnerGap: team.winnerGap, feedback, feedbackStatus };
 }

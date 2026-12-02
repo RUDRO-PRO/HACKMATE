@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as SQLite from 'expo-sqlite';
 import { z } from 'zod';
+import { teamMetadata } from '@hackmate/shared/teamMetadata';
 import { mentorNoteSchema, myEvaluationSchema, type MentorNote, type MyEvaluation } from './api';
 
 const criterionSchema = z.object({
@@ -39,13 +40,16 @@ export const bundleSchema = z.object({
       teamCode: z.string(),
       name: z.string(),
       tableNumber: z.union([z.string(), z.number().transform(String)]),
-      githubUrl: z.string().default(''),
-      liveUrl: z.string().default(''),
-      track: z.string().default(''),
-      projectTitle: z.string().default(''),
-      members: z.array(z.string()).default([]),
-      leaderName: z.string().default(''),
-    }),
+      githubUrl: z.string().nullish(),
+      liveUrl: z.string().nullish(),
+      track: z.string().nullish(),
+      projectTitle: z.string().nullish(),
+      problemStatement: z.string().nullish(),
+      members: z.array(z.string()).nullish(),
+      leaderName: z.string().nullish(),
+    }).transform(({ id, hackathonId, teamCode, name, tableNumber, ...metadata }) => ({
+      id, hackathonId, teamCode, name, tableNumber, ...teamMetadata(metadata),
+    })),
   ),
 });
 

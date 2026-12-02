@@ -1,19 +1,23 @@
 import { Schema, model } from 'mongoose';
+import { teamMembers, teamText } from '../../../../packages/shared/src/teamMetadata.js';
+
+const optionalText = { type: String, trim: true, set: teamText };
 
 const teamSchema = new Schema({
   hackathonId: { type: Schema.Types.ObjectId, ref: 'Hackathon', required: true, index: true },
   teamCode: { type: String, required: true, unique: true, uppercase: true },
   pinHash: { type: String, required: true, select: false },
   pinEncrypted: { type: String, select: false },
-  leaderName: { type: String, default: '' },
-  members: { type: [String], default: [] },
-  track: { type: String, default: '' },
+  leaderName: optionalText,
+  members: { type: [String], default: undefined, set: teamMembers },
+  track: optionalText,
   tableKey: { type: String, required: true, select: false },
-  projectTitle: { type: String, default: '' },
+  projectTitle: optionalText,
+  problemStatement: optionalText,
   name: { type: String, required: true, trim: true },
   tableNumber: { type: String, required: true, trim: true, minlength: 1, maxlength: 60 },
-  githubUrl: { type: String, default: '' },
-  liveUrl: { type: String, default: '' },
+  githubUrl: optionalText,
+  liveUrl: optionalText,
   leaderEmail: { type: String, required: true, lowercase: true, trim: true },
 }, { timestamps: true, autoIndex: false });
 teamSchema.pre('validate', function () { this.tableKey = this.tableNumber?.trim().toLowerCase(); });

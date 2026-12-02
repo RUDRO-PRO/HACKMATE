@@ -36,8 +36,11 @@ export async function startReportJob(id: string, organizerId: string) {
         while (cursor < job.total) {
           const team = snapshot.reports[cursor++]!;
           try {
-            const observations = (byTeam.get(team.teamId) ?? []).map((e) => ({ judgeId: e.judgeId.toString(), quickTags: e.quickTags, rawComment: e.rawComment, voiceAudioUrl: e.voiceAudioUrl }));
-            const [feedback, audit] = await Promise.all([generateFeedback(id, observations, team.winnerGap, redact), auditGithub(team.githubUrl, team.liveUrl)]);
+            const observations = (byTeam.get(team.teamId) ?? []).map((e) => ({
+              judgeId: e.judgeId.toString(), roundNumber: e.roundNumber ?? 1, scores: e.scores,
+              quickTags: e.quickTags, rawComment: e.rawComment, voiceAudioUrl: e.voiceAudioUrl,
+            }));
+            const [feedback, audit] = await Promise.all([generateFeedback(id, observations, team, redact), auditGithub(team)]);
             const saved = await withTransaction(async (session) => {
               // Serialize with scoring/publication; unrelated revision increments never invalidate evidence.
               if (!await Hackathon.findOneAndUpdate({ _id: id, organizerId }, { $inc: { revision: 1 } }, { session })) return false;
@@ -46,7 +49,7 @@ export async function startReportJob(id: string, organizerId: string) {
               if (!latest || latest.sourceHash !== team.sourceHash) return false;
               const updatedFeedback = { ...feedback.feedback, winningGapSummary: JSON.stringify(latest.winnerGap) === JSON.stringify(team.winnerGap) ? feedback.feedback.winningGapSummary : fallbackFeedback(latest.winnerGap, latest.evaluationCount > 0).winningGapSummary };
               const envelope = makeEnvelope(latest, latest.sourceHash, updatedFeedback, feedback.status);
-              const anonymousAudit = { ...audit.audit, commitHealth: redact(audit.audit.commitHealth), summary: audit.audit.summary.map(redact) };
+              const anonymousAudit = audit.audit && { ...audit.audit, commitHealth: redact(audit.audit.commitHealth), summary: audit.audit.summary.map(redact) };
               await TeamReport.updateOne({ hackathonId: id, teamId: team.teamId }, { $set: {
                 rawAvgScore: latest.rawAvgScore, normalizedScore: latest.normalizedScore, zScore: latest.zScore,
                 rank: latest.rank, percentile: latest.percentile, winnerGap: latest.winnerGapTotal,

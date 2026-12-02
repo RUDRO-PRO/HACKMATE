@@ -376,6 +376,7 @@ export default function ScoringSheet() {
     );
   }
 
+  const { githubUrl, liveUrl } = team;
   return (
     <SafeAreaView className="flex-1 bg-surface">
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -462,12 +463,13 @@ export default function ScoringSheet() {
           )}
 
           {/* Optional Uploaded Team Details (Strict CSV Rendering) */}
-          {(Boolean(team.projectTitle) ||
+          {(Boolean(team.problemStatement) ||
+            Boolean(team.projectTitle) ||
             Boolean(team.track) ||
             Boolean(team.leaderName) ||
-            team.members.length > 0 ||
-            Boolean(team.githubUrl) ||
-            Boolean(team.liveUrl)) && (
+            Boolean(team.members?.length) ||
+            Boolean(githubUrl) ||
+            Boolean(liveUrl)) && (
             <View className="gap-2.5 rounded-card border border-outline bg-card p-4">
               {(Boolean(team.projectTitle) || Boolean(team.track)) && (
                 <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -482,22 +484,27 @@ export default function ScoringSheet() {
                 </View>
               )}
 
+              {!!team.problemStatement && (
+                <Text className="font-body text-xs text-muted">
+                  <Text className="font-label">Problem Statement </Text>{team.problemStatement}
+                </Text>
+              )}
               {Boolean(team.leaderName) && (
                 <Text className="font-body text-xs text-muted">Lead: {team.leaderName}</Text>
               )}
 
-              {team.members.length > 0 && (
+              {!!team.members?.length && (
                 <View className="flex-row items-center gap-2">
                   <Users size={13} color="#F59E0B" />
                   <Text className="flex-1 font-body text-xs text-muted">{team.members.join(', ')}</Text>
                 </View>
               )}
 
-              {(Boolean(team.githubUrl) || Boolean(team.liveUrl)) && (
+              {(!!githubUrl || !!liveUrl) && (
                 <View className="flex-row flex-wrap gap-2 pt-1">
-                  {Boolean(team.githubUrl) && (
+                  {!!githubUrl && (
                     <Pressable
-                      onPress={() => { void Linking.openURL(team.githubUrl); }}
+                      onPress={() => { void Linking.openURL(githubUrl); }}
                       className="flex-row items-center gap-1.5 rounded-control border border-outline bg-raised px-3 py-2"
                     >
                       <Text className="font-label text-xs" style={{ color: '#38BDF8' }}>
@@ -506,9 +513,9 @@ export default function ScoringSheet() {
                       <ExternalLink size={12} color="#38BDF8" />
                     </Pressable>
                   )}
-                  {Boolean(team.liveUrl) && (
+                  {!!liveUrl && (
                     <Pressable
-                      onPress={() => { void Linking.openURL(team.liveUrl); }}
+                      onPress={() => { void Linking.openURL(liveUrl); }}
                       className="flex-row items-center gap-1.5 rounded-control border border-outline bg-raised px-3 py-2"
                     >
                       <Text className="font-label text-xs text-emerald">Live Demo</Text>

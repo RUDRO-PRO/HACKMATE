@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { ApiError, authenticate, requireRole, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
+import { teamMetadata, teamTextFields } from '../../../../packages/shared/src/teamMetadata.js';
 import { TeamReport } from '../models/TeamReport.js';
-import { readReportEnvelope } from '../services/normalization.service.js';
+import { fallbackFeedback, readReportEnvelope } from '../services/normalization.service.js';
 import { auditSchema } from '../services/githubAudit.service.js';
 import { judgeRedactor } from '../services/aiFeedback.service.js';
 import { CERTIFICATE_BUCKET } from '../services/certificate.service.js';
@@ -21,7 +22,7 @@ router.use((req, _res, next) => {
 
 router.get('/scorecard', async (req, res) => {
   validateRequest(req, z.object({}).strict());
-  const team = await Team.findById(req.user!.teamId).select('hackathonId name teamCode leaderName members projectTitle');
+  const team = await Team.findById(req.user!.teamId).select(['hackathonId', 'name', 'teamCode', 'members', ...teamTextFields]);
   if (!team) throw new ApiError(404, 'Team not found');
   const event = await Hackathon.findById(team.hackathonId).select('name date status normalizationEnabled certificateTemplate');
   if (!event) throw new ApiError(404, 'Hackathon not found');
@@ -33,9 +34,14 @@ router.get('/scorecard', async (req, res) => {
   const envelope = report ? readReportEnvelope(report.aiFeedback) : null;
   if (!report || !envelope) throw new ApiError(409, 'Your scorecard is being prepared. Please try again later.');
   let audit: z.infer<typeof auditSchema> | null = null;
-  try { audit = auditSchema.parse(JSON.parse(report.githubAudit)); } catch {}
+  const legacyMissingContext = envelope.version === 1 && (!team.problemStatement?.trim() || !team.projectTitle?.trim());
+  if (!legacyMissingContext && (team.githubUrl || team.liveUrl)) {
+    try { audit = auditSchema.parse(JSON.parse(report.githubAudit)); } catch {}
+  }
   const redact = await judgeRedactor(team.hackathonId.toString());
-  const feedback = envelope.feedback;
+  const feedback = legacyMissingContext && envelope.feedbackStatus === 'generated'
+    ? fallbackFeedback(envelope.winnerGap, envelope.evaluationCount > 0)
+    : envelope.feedback;
   res.json({
     success: true,
     data: {
@@ -44,9 +50,7 @@ router.get('/scorecard', async (req, res) => {
       team: {
         name: team.name,
         teamCode: team.teamCode,
-        leaderName: team.leaderName ?? '',
-        members: team.members ?? [],
-        projectTitle: team.projectTitle ?? '',
+        ...teamMetadata(team),
       },
       hackathon: {
         name: event.name,

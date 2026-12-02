@@ -2,7 +2,8 @@
 
 import { createContext, useContext } from 'react';
 import type { RubricItem } from '@hackmate/shared/types';
-import { NEGATIVE_CHIPS, POSITIVE_CHIPS } from '@hackmate/shared/constants';
+import type { TeamMetadata } from '@hackmate/shared/teamMetadata';
+import { type CERTIFICATE_FIELD_KEYS, NEGATIVE_CHIPS, POSITIVE_CHIPS } from '@hackmate/shared/constants';
 
 export type { RubricItem };
 export { POSITIVE_CHIPS, NEGATIVE_CHIPS };
@@ -32,13 +33,7 @@ export interface RoundInput {
   weight: number;
 }
 
-export type CertificateFieldKey =
-  | 'participantName'
-  | 'teamName'
-  | 'eventName'
-  | 'rank'
-  | 'projectTitle'
-  | 'date';
+export type CertificateFieldKey = typeof CERTIFICATE_FIELD_KEYS[number];
 
 export interface CertificateField {
   key: CertificateFieldKey;
@@ -93,35 +88,20 @@ export interface StaffSession {
   staff: StaffIdentity;
 }
 
-export interface TeamInput {
+export interface TeamInput extends TeamMetadata {
   name: string;
   tableNumber: string;
   leaderEmail: string;
-  leaderName: string;
-  members: string[];
-  projectTitle: string;
-  track: string;
-  githubUrl: string;
-  liveUrl: string;
 }
 
-export interface SavedTeam {
+export interface SavedTeam extends TeamInput {
   id: string;
   hackathonId: string;
   teamCode: string;
-  name: string;
-  tableNumber: string;
-  githubUrl: string;
-  liveUrl: string;
-  leaderEmail: string;
-  leaderName: string;
-  members: string[];
-  projectTitle: string;
-  track: string;
   pin: string | null;
 }
 
-export interface Credential {
+export interface Credential extends TeamMetadata {
   id: string;
   name: string;
   tableNumber: string;
@@ -182,7 +162,7 @@ export interface RoundScore {
   criterionJudgeCounts: Record<string, number>;
 }
 
-export interface LeaderboardRow {
+export interface LeaderboardRow extends TeamMetadata {
   teamId: string;
   name: string;
   teamCode: string;
@@ -287,18 +267,12 @@ export interface DiscoveredEvent {
   staffName: string;
 }
 
-export interface BundleTeam {
+export interface BundleTeam extends TeamMetadata {
   id: string;
   hackathonId: string;
   teamCode: string;
   name: string;
   tableNumber: string;
-  githubUrl: string;
-  liveUrl: string;
-  track: string;
-  projectTitle: string;
-  members?: string[];
-  leaderName?: string;
 }
 
 export interface JudgeBundle {

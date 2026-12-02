@@ -1,5 +1,6 @@
 'use client';
 
+import { teamMetadata } from '@hackmate/shared/teamMetadata';
 import type {
   CheckpointStatus,
   EvaluationSyncInput,
@@ -20,6 +21,15 @@ export interface JudgeSnapshot {
   myEvaluations: MyEvaluation[];
   myMentorNotes: MentorNote[];
   updatedAt: number;
+}
+
+function cleanBundle(bundle: JudgeBundle): JudgeBundle {
+  return {
+    ...bundle,
+    teams: bundle.teams.map(({ id, hackathonId, teamCode, name, tableNumber, ...metadata }) => ({
+      id, hackathonId, teamCode, name, tableNumber, ...teamMetadata(metadata),
+    })),
+  };
 }
 
 export interface OfflineEvaluationOutboxItem {
@@ -113,7 +123,7 @@ export async function saveJudgeSnapshot(
     const store = tx.objectStore(SNAPSHOT_STORE);
     const record: JudgeSnapshot = {
       scopeKey,
-      bundle: snapshot.bundle,
+      bundle: cleanBundle(snapshot.bundle),
       myEvaluations: snapshot.myEvaluations,
       myMentorNotes: snapshot.myMentorNotes,
       updatedAt: Date.now(),
@@ -134,7 +144,10 @@ export async function loadJudgeSnapshot(scopeKey: string): Promise<JudgeSnapshot
     return await new Promise<JudgeSnapshot | null>((resolve) => {
       const tx = db.transaction(SNAPSHOT_STORE, 'readonly');
       const request = tx.objectStore(SNAPSHOT_STORE).get(scopeKey);
-      request.onsuccess = () => resolve((request.result as JudgeSnapshot | undefined) ?? null);
+      request.onsuccess = () => {
+        const snapshot = request.result as JudgeSnapshot | undefined;
+        resolve(snapshot ? { ...snapshot, bundle: cleanBundle(snapshot.bundle) } : null);
+      };
       request.onerror = () => resolve(null);
     });
   } catch {

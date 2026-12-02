@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { POSITIVE_CHIPS, NEGATIVE_CHIPS } from '../../../../packages/shared/src/constants.js';
 import { Judge } from '../models/Judge.js';
-import { fallbackFeedback, feedbackSchema, type Feedback, type WinnerGap } from './normalization.service.js';
+import { fallbackFeedback, feedbackSchema, type Feedback, type NormalizedTeam } from './normalization.service.js';
 
 export async function publicResource(input: string, method: 'GET' | 'HEAD', maxBytes = 8 * 1024 * 1024, redirects = 0): Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }> {
   const url = new URL(input);
@@ -83,7 +83,10 @@ export async function judgeRedactor(hackathonId: string): Promise<(value: string
     .replace(/\b[a-f\d]{24}\b/gi, '[identifier]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');
 }
 
-interface Observation { judgeId: string; voiceAudioUrl: string; quickTags: string[]; rawComment: string }
+interface Observation {
+  judgeId: string; roundNumber: number; scores: Record<string, number | null>;
+  voiceAudioUrl: string; quickTags: string[]; rawComment: string;
+}
 
 async function audioBytes(url: string, hackathonId: string, judgeId: string): Promise<{ bytes: Buffer; type: string }> {
   const parsed = new URL(url);
@@ -142,7 +145,10 @@ export async function transcribeAudio(url: string, hackathonId: string, judgeId:
   return transcribeAudioBuffer(bytes, type);
 }
 
-export async function generateFeedback(hackathonId: string, observations: Observation[], gap: WinnerGap, redact: (value: string) => string): Promise<{ feedback: Feedback; status: 'generated' | 'fallback'; warnings: string[] }> {
+const feedbackInstructions = "If no problem statement, project title, or GitHub URL is provided for a team, evaluate strictly from the judges' criteria scores, comments, and voice transcripts. Never invent, guess, or mention a problem statement or project title that was not provided.";
+const excerptSchema = feedbackSchema.omit({ winningGapSummary: true });
+
+export async function generateFeedback(hackathonId: string, observations: Observation[], team: Pick<NormalizedTeam, 'problemStatement' | 'projectTitle' | 'githubUrl' | 'winnerGap'>, redact: (value: string) => string): Promise<{ feedback: Feedback; status: 'generated' | 'fallback'; warnings: string[] }> {
   const warnings: string[] = [];
   const clean = (feedback: Feedback): Feedback => feedbackSchema.parse({ workedWell: feedback.workedWell.map(redact), marksCut: feedback.marksCut.map(redact), nextSteps: feedback.nextSteps.map(redact), winningGapSummary: redact(feedback.winningGapSummary) });
   const anonymous = [];
@@ -152,13 +158,33 @@ export async function generateFeedback(hackathonId: string, observations: Observ
       try { transcript = await transcribeAudio(observation.voiceAudioUrl, hackathonId, observation.judgeId); transcriptionStatus = 'complete'; }
       catch { transcriptionStatus = 'unavailable'; warnings.push('A voice note could not be transcribed'); }
     }
-    anonymous.push({ quickTags: observation.quickTags.map(redact), rawComment: redact(observation.rawComment), transcript: redact(transcript), transcriptionStatus });
+    anonymous.push({ roundNumber: observation.roundNumber, scores: observation.scores, quickTags: observation.quickTags.map(redact), rawComment: redact(observation.rawComment), transcript: redact(transcript), transcriptionStatus });
   }
+  const problemStatement = team.problemStatement?.trim();
+  const projectTitle = team.projectTitle?.trim();
+  const githubUrl = team.githubUrl?.trim();
+  const winnerGap = Object.values(team.winnerGap).map((category) => ({ ...category, label: redact(category.label) }));
+  const evidence = {
+    ...(problemStatement && { 'Problem Statement': redact(problemStatement) }),
+    ...(projectTitle && { 'Project Title': redact(projectTitle) }),
+    ...(githubUrl && { 'GitHub URL': redact(githubUrl) }),
+    observations: anonymous, winnerGap,
+  };
+  const baseline = fallbackFeedback(team.winnerGap, observations.length > 0);
   try {
-    const result = await strictJson(feedbackSchema, 'Synthesize ALL anonymous observations into actionable team feedback. Separate strengths, deductions, and next steps. Use only the anonymous category gaps for the winning-gap summary. Mention missing transcripts when applicable.', { observations: anonymous, winnerGap: Object.values(gap).map((category) => ({ ...category, label: redact(category.label) })) });
+    if (!problemStatement || !projectTitle) {
+      // With missing project context, only evidence-backed excerpts may reach the report.
+      const criteriaScores = winnerGap.map((c) => `${c.label}: ${Number(c.teamScore.toFixed(2))} / ${c.maxScore}`);
+      const sources = [...criteriaScores, ...anonymous.flatMap((o) => [...o.quickTags, o.rawComment, o.transcript])].filter(Boolean);
+      const result = await strictJson(excerptSchema, `${feedbackInstructions} Select verbatim excerpts from the judges' comments, tags, transcripts, or criteriaScores for strengths, deductions, and next steps. Use empty arrays where evidence is missing.`, { ...evidence, criteriaScores });
+      if (Object.values(result).flat().some((excerpt) => !excerpt.trim() || !sources.some((source) => source.includes(excerpt)))) {
+        throw new Error('Feedback contains an unsupported observation');
+      }
+      return { feedback: clean({ ...result, winningGapSummary: baseline.winningGapSummary }), status: 'generated', warnings };
+    }
+    const result = await strictJson(feedbackSchema, `${feedbackInstructions} Synthesize all anonymous observations into actionable strengths, deductions, and next steps. Use only the category gaps for the winning-gap summary. Mention missing transcripts when applicable.`, evidence);
     return { feedback: clean(result), status: 'generated', warnings };
   } catch {
-    const baseline = fallbackFeedback(gap, observations.length > 0);
     const tags = new Set(anonymous.flatMap((observation) => observation.quickTags));
     baseline.workedWell = POSITIVE_CHIPS.filter((chip) => tags.has(chip));
     baseline.marksCut = NEGATIVE_CHIPS.filter((chip) => tags.has(chip));

@@ -15,6 +15,7 @@ test('legacy migration preserves documents, replaces obsolete unique indexes, an
     const event = new mongoose.Types.ObjectId(), team = new mongoose.Types.ObjectId(), judge = new mongoose.Types.ObjectId();
     await db.collection('hackathons').insertOne({ _id: event, organizerId: new mongoose.Types.ObjectId(), name: 'Legacy', date: new Date(), rubric: [{ id: 'pitch', label: 'Pitch', maxScore: 100 }], status: 'live' });
     await db.collection('teams').insertOne({ _id: team, hackathonId: event, teamCode: 'OLD-T01', tableNumber: 12, members: 'Alice; Bob|Carol', name: 'Old Team', pinHash: 'unchanged-hash', pinEncrypted: 'unchanged-ciphertext', leaderEmail: 'old@example.com' });
+    await db.collection('teams').insertOne({ hackathonId: event, teamCode: 'OLD-T02', tableNumber: '13', members: [], leaderName: '', projectTitle: '  ', track: null, githubUrl: '', liveUrl: '' });
     await db.collection('judges').insertOne({ _id: judge, hackathonId: event, email: 'old@example.com', name: 'Old Judge', pinHash: 'unchanged', verified: true });
     await db.collection('evaluations').insertOne({ hackathonId: event, teamId: team, judgeId: judge, scores: { pitch: 80 }, clientUpdatedAt: new Date() });
     await db.collection('teams').createIndex({ hackathonId: 1, tableNumber: 1 }, { unique: true });
@@ -25,6 +26,9 @@ test('legacy migration preserves documents, replaces obsolete unique indexes, an
     assert.equal(saved!.tableNumber, '12'); assert.equal(saved!.tableKey, '12');
     assert.equal(saved!.pinEncrypted, 'unchanged-ciphertext'); assert.equal(saved!.pinHash, 'unchanged-hash');
     assert.deepEqual(saved!.members, ['Alice', 'Bob', 'Carol']);
+    const sparse = await db.collection('teams').findOne({ teamCode: 'OLD-T02' });
+    assert.ok(sparse);
+    for (const key of ['members', 'leaderName', 'projectTitle', 'track', 'githubUrl', 'liveUrl', 'problemStatement']) assert.ok(!Object.hasOwn(sparse, key));
     assert.equal((await Judge.findById(judge))!.role, 'judge');
     assert.equal((await Evaluation.findOne({ teamId: team }))!.roundNumber, 1);
     assert.equal(getRounds((await Hackathon.findById(event))!)[0]!.criteria[0]!.id, 'pitch');

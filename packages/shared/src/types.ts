@@ -1,3 +1,5 @@
+import type { TeamMetadata } from './teamMetadata.js';
+
 export type Role = 'organizer' | 'judge' | 'mentor' | 'team';
 
 export interface RubricItem {
@@ -17,14 +19,12 @@ export interface Hackathon {
   autoEmailAt: string | null;
 }
 
-export interface Team {
+export interface Team extends TeamMetadata {
   id: string;
   hackathonId: string;
   teamCode: string;
   name: string;
   tableNumber: string;
-  githubUrl: string;
-  liveUrl: string;
   leaderEmail: string;
 }
 

@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import TeamDetails from '@/components/TeamDetails';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import {
   AlertTriangle,
@@ -10,7 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock3,
-  ExternalLink,
   LoaderCircle,
   Mail,
   MapPin,
@@ -44,19 +44,8 @@ import {
   type TeamCoverage,
 } from '@/lib/api';
 
-interface DisplayRow {
-  teamId: string;
-  name: string;
-  teamCode: string;
-  tableNumber: string;
+interface DisplayRow extends Omit<LeaderboardRow, 'rank'> {
   rank: number | null;
-  rawAvgScore: number;
-  normalizedScore: number;
-  zScore: number;
-  evaluationCount: number;
-  categoryScores: Record<string, number>;
-  roundScores: LeaderboardRow['roundScores'];
-  feedbackStatus: 'ready' | 'pending';
   coverage: TeamCoverage | null;
 }
 
@@ -172,6 +161,7 @@ export default function LeaderboardPage() {
     for (const cov of board.teamCoverage) {
       if (!rankedMap.has(cov.teamId)) {
         rows.push({
+          ...teamMap.get(cov.teamId),
           teamId: cov.teamId,
           name: cov.name,
           teamCode: teamMap.get(cov.teamId)?.teamCode ?? '',
@@ -561,17 +551,6 @@ export default function LeaderboardPage() {
                   const teamEvals = evaluations?.filter((e) => e.teamId === team.teamId) ?? null;
                   const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
 
-                  const teamDetails = teamMap.get(team.teamId);
-                  const hasDetails = Boolean(
-                    teamDetails &&
-                      (teamDetails.track ||
-                        teamDetails.projectTitle ||
-                        teamDetails.leaderName ||
-                        teamDetails.members.length > 0 ||
-                        teamDetails.githubUrl ||
-                        teamDetails.liveUrl),
-                  );
-
                   return (
                     <Fragment key={team.teamId}>
                       <tr
@@ -646,7 +625,7 @@ export default function LeaderboardPage() {
                                     const key = activeRoundsFilter.length === 1 && roundFilter !== 'all' ? c.id : rounds.length === 1 ? c.id : `r${r.roundNumber}_${c.id}`;
                                     const val = team.categoryScores[key];
                                     return (
-                                      <div key={key} title={`${c.name}: ${val !== undefined ? val.toFixed(1) : 'N/A'} / ${c.maxScore}`} className="w-16">
+                                      <div key={key} title={val !== undefined ? `${c.name}: ${val.toFixed(1)} / ${c.maxScore}` : c.name} className="w-16">
                                         <span className="block truncate text-[10px] text-muted">{c.name}</span>
                                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-elevated">
                                           <div
@@ -708,44 +687,7 @@ export default function LeaderboardPage() {
                       {isExpanded && (
                         <tr>
                           <td colSpan={7} className="bg-surface p-5">
-                            {hasDetails && teamDetails && (
-                              <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-control border border-outline bg-card px-4 py-3 text-xs">
-                                {teamDetails.track && (
-                                  <span className="rounded bg-raised px-2 py-0.5 font-medium text-white">
-                                    {teamDetails.track}
-                                  </span>
-                                )}
-                                {teamDetails.projectTitle && (
-                                  <span className="font-semibold text-white">{teamDetails.projectTitle}</span>
-                                )}
-                                {teamDetails.leaderName && (
-                                  <span className="text-muted">Lead: {teamDetails.leaderName}</span>
-                                )}
-                                {teamDetails.members.length > 0 && (
-                                  <span className="text-muted">Members: {teamDetails.members.join(', ')}</span>
-                                )}
-                                {teamDetails.githubUrl && (
-                                  <a
-                                    href={teamDetails.githubUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-secondary hover:text-white hover:underline"
-                                  >
-                                    GitHub <ExternalLink size={11} />
-                                  </a>
-                                )}
-                                {teamDetails.liveUrl && (
-                                  <a
-                                    href={teamDetails.liveUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-secondary hover:text-white hover:underline"
-                                  >
-                                    Live Demo <ExternalLink size={11} />
-                                  </a>
-                                )}
-                              </div>
-                            )}
+                            <TeamDetails team={team} />
                             <div className="grid gap-5 lg:grid-cols-2">
                               {/* Individual Judge Evaluations */}
                               <div className="rounded-control border border-outline bg-card p-4">

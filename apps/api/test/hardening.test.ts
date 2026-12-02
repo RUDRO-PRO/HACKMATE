@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { limitAuth } from '../src/routes/auth.routes.js';
-import { strictJson } from '../src/services/aiFeedback.service.js';
+import { generateFeedback, strictJson } from '../src/services/aiFeedback.service.js';
+import { auditGithub } from '../src/services/githubAudit.service.js';
 
 test('campus authentication isolates accounts while enforcing both ceilings', () => {
   const attempt = (ip: string, email?: string) => limitAuth({ ip, body: { email } } as Request, {} as Response, () => {});
@@ -33,4 +34,40 @@ test('JSON providers try both Gemini models before Groq and reject invalid respo
     if (gemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = gemini;
     if (groq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = groq;
   }
+});
+
+test('feedback uses only supplied project context and rejects invented text when context is missing', async (t) => {
+  const original = process.env.GEMINI_API_KEY;
+  t.after(() => { if (original === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = original; });
+  process.env.GEMINI_API_KEY = 'test-only';
+  const inputs: { system: string; evidence: Record<string, unknown> }[] = [];
+  const comment = 'The measurements were repeatable.';
+  let response = { workedWell: [comment], marksCut: [], nextSteps: [] } as Record<string, unknown>;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    inputs.push({ system: body.systemInstruction.parts[0].text, evidence: JSON.parse(body.contents[0].parts[0].text) });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }] });
+  });
+  const observations = [{ judgeId: 'j', roundNumber: 1, scores: { demo: 80 }, voiceAudioUrl: '', quickTags: [], rawComment: comment }];
+  const redact = (value: string) => value;
+  const sparse = { winnerGap: {}, problemStatement: '  ' };
+  assert.deepEqual(await auditGithub({}), { audit: null, warnings: [] });
+  assert.equal(inputs.length, 0);
+  assert.deepEqual((await generateFeedback('event', observations, sparse, redact)).feedback.workedWell, [comment]);
+  const { system, evidence } = inputs[0]!;
+  assert.match(system, /Never invent, guess, or mention a problem statement or project title that was not provided/);
+  for (const key of ['Problem Statement', 'Project Title', 'GitHub URL']) assert.ok(!Object.hasOwn(evidence, key));
+  assert.deepEqual((evidence.observations as typeof observations)[0]?.scores, { demo: 80 });
+  response = { ...response, workedWell: ['The project solves a different problem.'] };
+  const rejected = await generateFeedback('event', observations, { ...sparse, projectTitle: 'Title only' }, redact);
+  assert.equal(rejected.status, 'fallback');
+  assert.ok(!JSON.stringify(rejected.feedback).includes('different problem'));
+  assert.equal(inputs[1]?.evidence['Project Title'], 'Title only');
+  assert.ok(!Object.hasOwn(inputs[1]!.evidence, 'Problem Statement'));
+  response = { workedWell: [comment], marksCut: [], nextSteps: [], winningGapSummary: '' };
+  const full = { winnerGap: {}, projectTitle: 'Street lighting', problemStatement: 'Which stops need lighting?', githubUrl: 'https://github.com/roster/lighting' };
+  assert.equal((await generateFeedback('event', observations, full, redact)).status, 'generated');
+  assert.equal(inputs[2]?.evidence['Problem Statement'], full.problemStatement);
+  assert.equal(inputs[2]?.evidence['Project Title'], full.projectTitle);
+  assert.equal(inputs[2]?.evidence['GitHub URL'], full.githubUrl);
 });

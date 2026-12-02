@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { once } from 'node:events';
+import mongoose from 'mongoose';
+import { app } from '../src/index.js';
+import { signToken } from '../src/middleware/auth.js';
+import { Hackathon } from '../src/models/Hackathon.js';
+import { Judge } from '../src/models/Judge.js';
+import { Team } from '../src/models/Team.js';
+import { TeamReport } from '../src/models/TeamReport.js';
 import { parseTeamImport } from '../src/services/teamImport.service.js';
 import { encryptPin, decryptPin } from '../src/services/teamCredentials.service.js';
 
@@ -12,13 +20,95 @@ test('CSV and JSON import agree on BOM, CRLF, quotes, blanks and metadata', () =
   assert.deepEqual(parseTeamImport({ csv }), preview);
   assert.deepEqual(parseTeamImport({ teams: preview }), preview);
   assert.equal(preview[0]?.leaderName, 'A "Leader"');
-  assert.equal(preview[0]?.liveUrl, '');
+  assert.ok(!Object.hasOwn(preview[0]!, 'liveUrl'));
   assert.equal(preview[0]?.leaderEmail, 'lead@example.com');
 });
 
 test('CSV imports accept required columns alone and quoted multiline cells', () => {
   for (const input of ['name,tableNumber,leaderEmail\nTeam,2,a@example.com\n', 'name,tableNumber,leaderEmail\n"Team\r\nTwo",2,a@example.com\n']) {
     assert.equal(parseTeamImport(input)[0]?.tableNumber, '2');
+  }
+});
+
+test('omitted columns and blank optional cells produce only the required fields', () => {
+  const required = { name: 'Team', tableNumber: '1', leaderEmail: 'lead@example.org' };
+  const headers = 'name,tableNumber,leaderEmail';
+  const values = 'Team,1,lead@example.org';
+  assert.deepEqual(parseTeamImport(`${headers}\n${values}`), [required]);
+  assert.deepEqual(parseTeamImport(`${headers},problemStatement,projectTitle,track,leaderName,members,githubUrl,liveUrl\n${values},"  ", , , , " ; | ", ,`), [required]);
+  assert.deepEqual(parseTeamImport({ teams: [{ ...required, members: [' ', ''] }] }), [required]);
+});
+
+test('problem statement aliases, custom headers, and explicit unmapping agree with the CSV mapper', () => {
+  const statement = 'Which routes, including "express", need better coverage?\r\nMeasure the wait at each stop.';
+  const quoted = `"  ${statement.replaceAll('"', '""')}  "`;
+  const csv = (header: string) => `name,tableNumber,leaderEmail,${header}\r\nTeam,1,lead@example.org,${quoted}`;
+  for (const header of ['Problem Statement', 'problem_statement', 'problem', 'PS', 'challenge', 'statement', 'Theme Description']) {
+    assert.equal(parseTeamImport(csv(header))[0]?.problemStatement, statement);
+  }
+  assert.equal(parseTeamImport({ csv: csv('Brief'), columnMapping: { problemStatement: 'Brief' } })[0]?.problemStatement, statement);
+  assert.ok(!Object.hasOwn(parseTeamImport({ csv: csv('PS'), columnMapping: { problemStatement: null } })[0]!, 'problemStatement'));
+});
+
+test('CSV statements survive MongoDB storage and all roster, bundle, leaderboard and scorecard responses', { skip: !process.env.TEST_MONGO_URI }, async () => {
+  process.env.JWT_SECRET = 'test-only-jwt-secret-at-least-32-characters';
+  await mongoose.connect(process.env.TEST_MONGO_URI!, { dbName: `hackmate_metadata_test_${new mongoose.Types.ObjectId()}` });
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const owner = new mongoose.Types.ObjectId();
+    const event = await Hackathon.create({ name: 'Roster', organizerId: owner, date: new Date(), status: 'live', rubric: [{ id: 'demo', label: 'Demo', maxScore: 100 }] });
+    const organizer = signToken({ role: 'organizer', sub: owner.toString() });
+    const staff = await Judge.create({ hackathonId: event._id, name: 'Judge', email: 'judge@example.org', pinHash: 'hash', verified: true });
+    const judge = signToken({ role: 'judge', sub: staff.id, hackathonId: event.id });
+    const path = `/api/organizer/hackathons/${event.id}`;
+    const request = async (path: string, token = organizer, options: RequestInit = {}) => {
+      const res = await fetch(`http://127.0.0.1:${address.port}${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
+      const body = await res.json();
+      assert.ok(res.ok, JSON.stringify(body));
+      return body.data;
+    };
+    const upload = (csv: string) => request(`${path}/teams/bulk`, organizer, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: csv });
+    const headers = 'name,tableNumber,leaderEmail';
+    const statement = 'Which stops need lighting, signage, or both?';
+    const [bare] = await upload(`${headers}\nBare,1,bare@example.org`);
+    const [provided, blank] = await upload(`${headers},Problem Statement\nProvided,2,lead@example.org,"  ${statement}  "\nBlank,3,blank@example.org,"  "`);
+    const check = (rows: { teamCode: string; problemStatement?: string }[]) => {
+      const byCode = new Map(rows.map((row) => [row.teamCode, row]));
+      assert.equal(byCode.get(provided.teamCode)?.problemStatement, statement);
+      for (const team of [bare, blank]) {
+        const row = byCode.get(team.teamCode);
+        assert.ok(row);
+        for (const key of ['problemStatement', 'projectTitle', 'track', 'leaderName', 'members', 'githubUrl', 'liveUrl']) {
+          assert.ok(!Object.hasOwn(row, key), `${team.teamCode} unexpectedly contains ${key}`);
+        }
+      }
+    };
+    check([bare, provided, blank]);
+    check(await Team.collection.find({ hackathonId: event._id }).toArray());
+    check(await request(`${path}/teams`));
+    for (const version of [1, 2]) check((await request(`/api/judge/hackathon-bundle?version=${version}`, judge)).teams);
+    await request(`${path}/publish-results`, organizer, { method: 'PATCH' });
+    check(await request(`${path}/leaderboard`));
+    check((await request(`${path}/leaderboard?roundNumber=all`)).leaderboard);
+    const scorecards = await Promise.all([bare, provided, blank].map((team) =>
+      request('/api/team/scorecard', signToken({ role: 'team', sub: team.id, teamId: team.id }))));
+    check(scorecards.map((card) => card.team));
+    const report = await TeamReport.findOne({ teamId: bare.id }).orFail();
+    const legacy = JSON.parse(report.aiFeedback);
+    legacy.version = 1;
+    legacy.feedbackStatus = 'generated';
+    legacy.feedback.workedWell = ['Previously generated project premise'];
+    await report.updateOne({ aiFeedback: JSON.stringify(legacy) });
+    const oldScorecard = await request('/api/team/scorecard', signToken({ role: 'team', sub: bare.id, teamId: bare.id }));
+    assert.deepEqual(oldScorecard.aiFeedback.workedWell, []);
+    assert.equal(oldScorecard.githubAudit, null);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
   }
 });
 

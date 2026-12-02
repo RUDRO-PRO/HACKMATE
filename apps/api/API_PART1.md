@@ -45,7 +45,7 @@ Event adds `rounds`, `activeRound` (default 1), and `targetJudgeCount` (default 
 - JSON `{ rows: [sourceRowObjects], columnMapping?: { canonicalField: "source header" } }`.
 - Legacy `{ teams: [canonicalTeamObjects] }` or a bare array.
 
-Mapping example: `{ "name": "Group Title", "tableNumber": "Assigned Lab", "leaderEmail": "Contact Address" }`. Unmapped fields still use automatic aliases. Unknown mapping destinations, missing mapped columns, or multiple matching columns produce actionable errors; explicit mapping resolves ambiguity. Header matching ignores case, spaces, underscores and hyphens.
+Each `columnMapping` entry names a source header. An omitted key uses automatic aliases. Set an optional key to `null` to skip that field even if a matching header exists. Header matching ignores case, spaces, underscores and hyphens. If several headers match, specify the source header or explicitly skip the field.
 
 | Canonical field | Aliases |
 | --- | --- |
@@ -55,13 +55,14 @@ Mapping example: `{ "name": "Group Title", "tableNumber": "Assigned Lab", "leade
 | `leaderName` | leadername, leader, contactname |
 | `members` | members, teammembers |
 | `projectTitle` | projecttitle, project, projectname |
+| `problemStatement` | problem statement, problem_statement, problem, ps, challenge, statement, theme description |
 | `track` | track, category |
 | `githubUrl` | githuburl, github, repository, repo |
 | `liveUrl` | liveurl, demo, demourl, website |
 
 `tableNumber` is a trimmed 1–60 character string, e.g. `Room-204 / T-12`, `Lab-B / 05`, `T-01`, `12`. Numeric JSON values are converted to strings. Uniqueness uses a lowercase internal `tableKey` scoped to hackathon, enforced by a unique database index, including concurrent imports. `members` accepts a string split on `;` or `|`, or a string array; empty entries are removed. Unknown metadata columns are ignored. BOM, CRLF, quoted/multiline cells, blank lines and empty optional values are supported. Limits remain 1–500 teams and a 1 MB CSV/request limit.
 
-Import returns `[{ id, name, tableNumber, teamCode, pin, qrPayload }]`. `GET /.../:id/teams` returns saved teams with `leaderName`, `members: string[]`, `projectTitle`, `track`, and organizer-only `pin: string|null`. Existing bcrypt hashes and encrypted PINs are preserved. `TEAM_CREDENTIALS_KEY` behavior is unchanged.
+Import returns each team's ID, name, table, team code, PIN, QR payload and supplied optional fields. The saved roster, leaderboard and published scorecard include only nonblank team metadata. Both judge bundle versions include a supplied problem statement. Bundle v2 also includes submitted member and leader names. Missing columns, blank cells and empty member lists leave the corresponding fields unset in MongoDB and omitted from JSON.
 
 ## Staff invitations and activity
 

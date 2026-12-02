@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
-  ExternalLink,
   ListChecks,
   LoaderCircle,
   LogOut,
@@ -24,7 +23,6 @@ import {
   Trash2,
   UploadCloud,
   UserCheck,
-  Users,
   Volume2,
   Wifi,
   WifiOff,
@@ -33,6 +31,7 @@ import {
 import DictationButton from '@/components/DictationButton';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import QrScannerModal from '@/components/QrScannerModal';
+import TeamDetails from '@/components/TeamDetails';
 import {
   logoutStaff,
   messageOf,
@@ -561,7 +560,7 @@ function JudgeWorkspaceContent() {
     const q = search.trim().toLowerCase();
     if (!q) return teams;
     return teams.filter((t) =>
-      `${t.tableNumber} ${t.name} ${t.teamCode} ${t.projectTitle} ${t.track}`.toLowerCase().includes(q),
+      [t.tableNumber, t.name, t.teamCode, t.projectTitle, t.track, t.problemStatement].join(' ').toLowerCase().includes(q),
     );
   }, [bundle, search]);
 
@@ -959,57 +958,10 @@ function JudgeWorkspaceContent() {
                     {selectedTeam.tableNumber}
                   </span>
                   <h2 className="mt-3 text-xl font-semibold text-white">{selectedTeam.name}</h2>
-                  {selectedTeam.projectTitle && (
-                    <p className="mt-1 text-sm font-medium text-secondary">{selectedTeam.projectTitle}</p>
-                  )}
                 </div>
-
-                <div className="text-right">
-                  <span className="font-mono text-xs text-muted">{selectedTeam.teamCode}</span>
-                  {selectedTeam.track && (
-                    <span className="mt-1.5 block rounded bg-raised px-2 py-0.5 text-xs text-secondary">
-                      {selectedTeam.track}
-                    </span>
-                  )}
-                </div>
+                <span className="font-mono text-xs text-muted">{selectedTeam.teamCode}</span>
               </div>
-
-              {selectedTeam.leaderName && (
-                <p className="mt-3 text-xs text-muted">
-                  Lead: <span className="text-white">{selectedTeam.leaderName}</span>
-                </p>
-              )}
-              {selectedTeam.members && selectedTeam.members.length > 0 && (
-                <p className="mt-2 flex items-center gap-2 text-xs text-muted">
-                  <Users size={14} className="shrink-0 text-white" />
-                  <span>{selectedTeam.members.join(', ')}</span>
-                </p>
-              )}
-
-              {(selectedTeam.githubUrl || selectedTeam.liveUrl) && (
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {selectedTeam.githubUrl && (
-                    <a
-                      href={selectedTeam.githubUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn min-h-9 px-3.5 py-1.5 text-xs"
-                    >
-                      GitHub Repo <ExternalLink size={13} />
-                    </a>
-                  )}
-                  {selectedTeam.liveUrl && (
-                    <a
-                      href={selectedTeam.liveUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn min-h-9 px-3.5 py-1.5 text-xs"
-                    >
-                      Live Demo <ExternalLink size={13} />
-                    </a>
-                  )}
-                </div>
-              )}
+              <TeamDetails team={selectedTeam} />
             </div>
 
             {!isMentor ? (
@@ -1398,11 +1350,9 @@ function JudgeWorkspaceContent() {
                     : 0;
 
                   return (
-                    <button
+                    <div
                       key={team.id}
-                      type="button"
-                      onClick={() => openTeamForScoring(team)}
-                      className="panel flex w-full items-center justify-between gap-4 p-4 text-left transition-colors hover:border-outline-strong hover:bg-raised"
+                      className="panel relative flex w-full items-center justify-between gap-4 p-4 text-left transition-colors hover:border-outline-strong hover:bg-raised"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1410,16 +1360,15 @@ function JudgeWorkspaceContent() {
                             <MapPin size={11} />
                             {team.tableNumber}
                           </span>
-                          {team.track && (
-                            <span className="rounded bg-raised px-2 py-0.5 text-[11px] text-secondary">
-                              {team.track}
-                            </span>
-                          )}
                         </div>
-                        <p className="mt-2 truncate text-base font-semibold text-white">{team.name}</p>
-                        {team.projectTitle && (
-                          <p className="mt-0.5 truncate text-xs text-muted">{team.projectTitle}</p>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => openTeamForScoring(team)}
+                          className="mt-2 block max-w-full truncate text-left text-base font-semibold text-white after:absolute after:inset-0 after:rounded-[inherit]"
+                        >
+                          {team.name}
+                        </button>
+                        <TeamDetails team={team} />
                       </div>
 
                       <div className="shrink-0 text-right">
@@ -1446,7 +1395,7 @@ function JudgeWorkspaceContent() {
                           <span className="pill font-mono text-xs text-muted">Check in →</span>
                         )}
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}

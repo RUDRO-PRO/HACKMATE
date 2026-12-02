@@ -10,12 +10,14 @@ import {
   type CertificateFieldKey,
 } from '@/lib/api';
 import { loadImageFromBlob, renderOfficialCertificateCanvas } from '@/lib/certificate';
+import TeamDetails from '@/components/TeamDetails';
+import type { TeamMetadata } from '@hackmate/shared/teamMetadata';
 
 const storageKey = `hackmate.team:${API_BASE}`;
 
 type Session = { token: string; team: { id: string; name: string; teamCode: string } };
 type Axis = { label: string; maxScore: number; teamScore: number; topThreeAverage: number; gap: number };
-type TeamMeta = { name: string; teamCode: string; leaderName: string; members: string[]; projectTitle: string };
+type TeamMeta = TeamMetadata & { name: string; teamCode: string };
 type HackathonMeta = { name: string; date: string };
 type TemplateMeta = { width: number; height: number; fields: CertificateField[] };
 
@@ -359,10 +361,12 @@ export default function TeamScorecard() {
           eventName: data.hackathon?.name ?? '',
           rank: `Rank #${data.rank} of ${data.totalTeams} (Top ${top(data)}%)`,
           projectTitle: data.team?.projectTitle ?? '',
+          problemStatement: data.team?.problemStatement ?? '',
+          track: data.team?.track ?? '',
           date: data.hackathon?.date ? new Date(data.hackathon.date).toLocaleDateString() : '',
         };
         const canvas = renderOfficialCertificateCanvas(image, data.certificateTemplate, values);
-        const safeMember = memberName.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'participant';
+        const safeMember = memberName.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || session.team.teamCode;
 
         if (format === 'PNG') {
           const outBlob = await new Promise<Blob>((resolve, reject) =>
@@ -404,8 +408,7 @@ export default function TeamScorecard() {
     data && !data.locked && data.certificateTemplate
       ? data.team?.members?.length
         ? data.team.members
-        : [data.team?.leaderName || data.team?.name || session?.team.name || '']
-            .filter(Boolean)
+        : [data.team?.leaderName ?? '']
       : [];
 
   return (
@@ -466,6 +469,7 @@ export default function TeamScorecard() {
               </span>
               <div className="my-6 border-t border-outline pt-6">
                 <h2 className="text-2xl font-semibold text-white">{session.team.name}</h2>
+                {data.team && <TeamDetails team={data.team} />}
                 <p className="tabular-num mt-2 font-mono text-sm text-secondary">
                   Rank #{data.rank} of {data.totalTeams} <span className="text-muted">· {session.team.teamCode}</span>
                 </p>
@@ -533,15 +537,19 @@ export default function TeamScorecard() {
               <p className="mt-4 text-xs text-muted">Your category score minus the top 3 winners average.</p>
             </section>
 
-            <section className="panel p-7">
-              <h2 className="text-lg font-semibold text-white">GitHub Repository Auto-Audit</h2>
-              {data.githubAudit ? (
-                <>
-                  <p className="mt-5 text-sm leading-6 text-secondary">{data.githubAudit.commitHealth}</p>
-                  <div className="my-5 flex justify-between text-sm">
-                    <span className="text-muted">README score</span>
-                    <span className="tabular-num font-mono text-white">{f(data.githubAudit.readmeScore)} / 100</span>
-                  </div>
+            {data.githubAudit && (data.team?.githubUrl || data.team?.liveUrl) && (
+              <section className="panel p-7">
+                <h2 className="text-lg font-semibold text-white">{data.team?.githubUrl ? 'GitHub Repository Auto-Audit' : 'Deployment Audit'}</h2>
+                {data.team?.githubUrl && (
+                  <>
+                    <p className="mt-5 text-sm leading-6 text-secondary">{data.githubAudit.commitHealth}</p>
+                    <div className="my-5 flex justify-between text-sm">
+                      <span className="text-muted">README score</span>
+                      <span className="tabular-num font-mono text-white">{f(data.githubAudit.readmeScore)} / 100</span>
+                    </div>
+                  </>
+                )}
+                {data.team?.liveUrl && (
                   <span
                     className={`pill ${
                       data.githubAudit.deploymentStatus === 'live'
@@ -553,16 +561,16 @@ export default function TeamScorecard() {
                   >
                     Deployment: {data.githubAudit.deploymentStatus}
                   </span>
+                )}
+                {!!data.githubAudit.summary.length && (
                   <ul className="mt-5 list-disc space-y-3 pl-4 text-sm leading-6 text-muted">
                     {data.githubAudit.summary.map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
                   </ul>
-                </>
-              ) : (
-                <p className="mt-4 text-sm text-muted">No repository audit available yet.</p>
-              )}
-            </section>
+                )}
+              </section>
+            )}
           </div>
 
           {/* Official Event Certificates — rendered ONLY if organizer uploaded a template */}
@@ -587,7 +595,7 @@ export default function TeamScorecard() {
                 {certificateRecipients.map((member) => (
                   <div key={member} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                     <div>
-                      <p className="font-semibold text-white">{member}</p>
+                      {member && <p className="font-semibold text-white">{member}</p>}
                       <p className="text-xs text-muted">{data.team?.name ?? session.team.name}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

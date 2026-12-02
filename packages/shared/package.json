@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./types": "./src/types.ts",
+    "./teamMetadata": "./src/teamMetadata.ts",
     "./constants": "./src/constants.ts"
   }
 }

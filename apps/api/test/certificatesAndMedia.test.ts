@@ -151,6 +151,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     const pngMeta = (await uploadPng.json()).data;
     assert.equal(pngMeta.width, 1600);
     assert.equal(pngMeta.height, 1200);
+    assert.deepEqual(pngMeta.fields.filter((f: { key: string }) => ['problemStatement', 'track'].includes(f.key)).map((f: { enabled: boolean }) => f.enabled), [false, false]);
     assert.equal(pngMeta.contentType, 'image/png');
 
     const jpg = makeJpeg(1200, 800);
@@ -167,10 +168,11 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
       fields: [
         { key: 'participantName', enabled: true, xPercent: 50, yPercent: 45, fontSize: 60, color: '#111111', align: 'center', fontWeight: 'bold' },
         { key: 'teamName', enabled: true, xPercent: 50, yPercent: 60, fontSize: 32, color: '#222222', align: 'center', fontWeight: 'normal' },
+        { key: 'problemStatement', enabled: true, xPercent: 50, yPercent: 68, fontSize: 24, color: '#222222', align: 'center', fontWeight: 'normal' },
       ],
     });
     assert.equal(updatedLayout.statusCode, 200);
-    assert.equal(updatedLayout.json.data.fields.length, 2);
+    assert.equal(updatedLayout.json.data.fields.length, 3);
 
     const orgImg = await fetch(base + `${eventPath}/certificate-template/image`, { headers: { Authorization: `Bearer ${owner}` } });
     assert.equal(orgImg.status, 200);
@@ -180,7 +182,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     const teamScorecardWithTpl = await req('/api/team/scorecard', 'GET', undefined, teamToken);
     assert.equal(teamScorecardWithTpl.statusCode, 200);
     assert.equal(teamScorecardWithTpl.json.data.certificateTemplate.width, 1200);
-    assert.equal(teamScorecardWithTpl.json.data.certificateTemplate.fields.length, 2);
+    assert.deepEqual(teamScorecardWithTpl.json.data.certificateTemplate.fields, updatedLayout.json.data.fields);
 
     const teamImg = await fetch(base + '/api/team/certificate-template/image', { headers: { Authorization: `Bearer ${teamToken}` } });
     assert.equal(teamImg.status, 200);

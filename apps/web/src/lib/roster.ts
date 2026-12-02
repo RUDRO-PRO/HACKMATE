@@ -1,34 +1,27 @@
 import Papa from 'papaparse';
+import { normalizeHeader, rosterAliases, teamMetadata, type RosterField } from '@hackmate/shared/teamMetadata';
 import type { TeamInput } from './api';
 
-export type CanonicalField =
-  | 'name'
-  | 'tableNumber'
-  | 'leaderEmail'
-  | 'leaderName'
-  | 'members'
-  | 'projectTitle'
-  | 'track'
-  | 'githubUrl'
-  | 'liveUrl';
+export type CanonicalField = RosterField;
+export { normalizeHeader };
 
 export interface FieldDefinition {
   key: CanonicalField;
   label: string;
   required: boolean;
-  aliases: string[];
 }
 
 export const CANONICAL_FIELDS: FieldDefinition[] = [
-  { key: 'name', label: 'Team Name', required: true, aliases: ['name', 'team', 'teamname', 'squad'] },
-  { key: 'tableNumber', label: 'Room / Table', required: true, aliases: ['tablenumber', 'table', 'tableno', 'room', 'roomnumber', 'roomtable', 'location', 'desk', 'booth'] },
-  { key: 'leaderEmail', label: 'Leader Email', required: true, aliases: ['leaderemail', 'email', 'teamemail', 'contact'] },
-  { key: 'leaderName', label: 'Leader Name', required: false, aliases: ['leadername', 'leader', 'contactname'] },
-  { key: 'members', label: 'Members', required: false, aliases: ['members', 'teammembers'] },
-  { key: 'projectTitle', label: 'Project Title', required: false, aliases: ['projecttitle', 'project', 'projectname'] },
-  { key: 'track', label: 'Track', required: false, aliases: ['track', 'category'] },
-  { key: 'githubUrl', label: 'GitHub URL', required: false, aliases: ['githuburl', 'github', 'repository', 'repo'] },
-  { key: 'liveUrl', label: 'Live URL', required: false, aliases: ['liveurl', 'demo', 'demourl', 'website'] },
+  { key: 'name', label: 'Team Name', required: true },
+  { key: 'tableNumber', label: 'Room / Table', required: true },
+  { key: 'leaderEmail', label: 'Leader Email', required: true },
+  { key: 'leaderName', label: 'Leader Name', required: false },
+  { key: 'members', label: 'Members', required: false },
+  { key: 'projectTitle', label: 'Project Title', required: false },
+  { key: 'problemStatement', label: 'Problem Statement', required: false },
+  { key: 'track', label: 'Track', required: false },
+  { key: 'githubUrl', label: 'GitHub URL', required: false },
+  { key: 'liveUrl', label: 'Live URL', required: false },
 ];
 
 export type ColumnMapping = Partial<Record<CanonicalField, string>>;
@@ -40,15 +33,20 @@ export interface InspectedCsv {
   ambiguousFields: CanonicalField[];
 }
 
-export function normalizeHeader(value: string): string {
-  return value.trim().toLowerCase().replace(/[ _-]/g, '');
+export function populatedOptionalColumns(teams: TeamInput[]): FieldDefinition[] {
+  return CANONICAL_FIELDS.filter(({ key, required }) => !required && teams.some((team) => team[key]?.length));
+}
+
+export function rosterCell(team: TeamInput, key: CanonicalField, separator = ', '): string | undefined {
+  const value = team[key];
+  return Array.isArray(value) ? value.join(separator) : value;
 }
 
 export function inspectCsv(csv: string): InspectedCsv {
   if (new TextEncoder().encode(csv).length > 1_000_000) {
     throw new Error('CSV must be smaller than 1 MB.');
   }
-  const normalized = csv.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  const normalized = csv.trim();
   if (!normalized) {
     throw new Error('Paste or upload a CSV file with a header row and at least one team.');
   }
@@ -77,7 +75,7 @@ export function inspectCsv(csv: string): InspectedCsv {
   const autoMapping: ColumnMapping = {};
   const ambiguousFields: CanonicalField[] = [];
   for (const def of CANONICAL_FIELDS) {
-    const matches = headers.filter((header) => def.aliases.includes(normalizeHeader(header)));
+    const matches = headers.filter((header) => rosterAliases[def.key].includes(normalizeHeader(header)));
     if (matches.length === 1) {
       autoMapping[def.key] = matches[0]!;
     } else if (matches.length > 1) {
@@ -126,7 +124,7 @@ export function validateMappedRoster(
 
     const tableNumber = readCell(row, 'tableNumber');
     if (!tableNumber || tableNumber.length > 60) {
-      throw new Error(`Row ${rowNum}: Room / Table label must contain 1–60 characters (e.g. Room-204 / T-12).`);
+      throw new Error(`Row ${rowNum}: Room / Table label must contain 1–60 characters.`);
     }
     const tableKey = tableNumber.toLowerCase();
     if (seenKeys.has(tableKey)) {
@@ -162,24 +160,14 @@ export function validateMappedRoster(
     const track = readCell(row, 'track');
     if (track.length > 120) throw new Error(`Row ${rowNum}: track must be at most 120 characters.`);
 
-    const rawMembers = readCell(row, 'members');
-    const members = rawMembers ? rawMembers.split(/[;|]/).map((entry) => entry.trim()).filter(Boolean) : [];
-
     return {
-      name,
-      tableNumber,
-      leaderEmail,
-      leaderName,
-      members,
-      projectTitle,
-      track,
-      githubUrl,
-      liveUrl,
+      name, tableNumber, leaderEmail,
+      ...teamMetadata({ leaderName, members: readCell(row, 'members'), projectTitle,
+        problemStatement: readCell(row, 'problemStatement'), track, githubUrl, liveUrl }),
     };
   });
 }
 
-export function serializeColumnMapping(mapping: ColumnMapping): Record<string, string> | undefined {
-  const entries = Object.entries(mapping).filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
-  return entries.length ? Object.fromEntries(entries) : undefined;
+export function serializeColumnMapping(mapping: ColumnMapping): Record<string, string | null> {
+  return Object.fromEntries(CANONICAL_FIELDS.map(({ key }) => [key, mapping[key] ?? null]));
 }
