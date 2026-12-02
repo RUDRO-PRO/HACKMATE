@@ -53,24 +53,17 @@ function makeCriterionId(): string {
   return `crit_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
 }
 
-function defaultRoundsDraft(): RoundInput[] {
-  return [
-    {
-      roundNumber: 1,
-      name: 'Round 1 · Pitch & Prototype',
-      weight: 1,
-      criteria: [
-        { id: 'pitching', name: 'Pitching', maxScore: 25 },
-        { id: 'deployment', name: 'Deployment', maxScore: 25 },
-        { id: 'tech', name: 'Tech Stack', maxScore: 25 },
-        { id: 'innovation', name: 'Innovation', maxScore: 25 },
-      ],
-    },
-  ];
+function emptyRoundDraft(roundNumber = 1): RoundInput {
+  return {
+    roundNumber,
+    name: '',
+    weight: 1,
+    criteria: [{ id: makeCriterionId(), name: '', maxScore: Number.NaN }],
+  };
 }
 
 function toRoundInputs(event: Hackathon | null): RoundInput[] {
-  if (!event?.rounds?.length) return defaultRoundsDraft();
+  if (!event?.rounds?.length) return [emptyRoundDraft(1)];
   return event.rounds.map((round, idx) => ({
     roundNumber: idx + 1,
     name: round.name,
@@ -88,10 +81,11 @@ export default function SetupPage() {
   const [createOpen, setCreateOpen] = useState(false);
 
   // Create New Hackathon form state
-  const [createRounds, setCreateRounds] = useState<RoundInput[]>(defaultRoundsDraft);
+  const [createRounds, setCreateRounds] = useState<RoundInput[]>(() => [emptyRoundDraft(1)]);
+  const [createError, setCreateError] = useState('');
 
   // Active Event Multi-Round Builder state
-  const [rounds, setRounds] = useState<RoundInput[]>(defaultRoundsDraft);
+  const [rounds, setRounds] = useState<RoundInput[]>(() => [emptyRoundDraft(1)]);
   const [targetJudgeCount, setTargetJudgeCount] = useState(1);
 
   // Flexible CSV Importer state
@@ -108,6 +102,9 @@ export default function SetupPage() {
   const [rosterError, setRosterError] = useState('');
   const [reload, setReload] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  const [confirmClearRoster, setConfirmClearRoster] = useState(false);
+  const [confirmDeleteTeamId, setConfirmDeleteTeamId] = useState<string | null>(null);
+  const [deletingTeamId, setDeletingTeamId] = useState<string | null>(null);
 
   // Global action feedback
   const [busy, setBusy] = useState('');
@@ -132,26 +129,24 @@ export default function SetupPage() {
     return () => { mounted.current = false; };
   }, []);
 
-  // Automatically open creation dialog when organizer has zero events
   useEffect(() => {
     if (events.length === 0) setCreateOpen(true);
   }, [events.length]);
 
   useEffect(() => {
     if (createOpen) {
+      setCreateError('');
       if (!createDialog.current?.open) createDialog.current?.showModal();
     } else if (createDialog.current?.open) {
       createDialog.current?.close();
     }
   }, [createOpen]);
 
-  // Sync round builder when active event changes
   useEffect(() => {
     setRounds(toRoundInputs(active));
     setTargetJudgeCount(active?.targetJudgeCount ?? 1);
   }, [active]);
 
-  // Restore per-event CSV draft from sessionStorage
   useEffect(() => {
     setCsv('');
     setInspected(null);
@@ -162,6 +157,8 @@ export default function SetupPage() {
     setNotice('');
     setRevealed(false);
     setRosterSearch('');
+    setConfirmClearRoster(false);
+    setConfirmDeleteTeamId(null);
     if (!draftKey) return;
     try {
       const raw = sessionStorage.getItem(draftKey);
@@ -186,7 +183,6 @@ export default function SetupPage() {
     }
   }, [draftKey]);
 
-  // Load saved teams, overview, and staff count for active event
   useEffect(() => {
     setRoster([]);
     setRosterError('');
@@ -215,7 +211,6 @@ export default function SetupPage() {
     return () => controller.abort();
   }, [active?.id, reload]);
 
-  // Re-validate mapped preview whenever inspected CSV, mapping, or saved roster updates
   useEffect(() => {
     if (!inspected) {
       setParsed([]);
@@ -309,7 +304,7 @@ export default function SetupPage() {
       for (const criterion of round.criteria) {
         if (!criterion.name.trim()) return `All criteria in Round ${round.roundNumber} must have a name.`;
         if (!Number.isFinite(criterion.maxScore) || criterion.maxScore <= 0 || criterion.maxScore > 100_000) {
-          return `Max score for "${criterion.name || 'criterion'}" must be between 0.01 and 100000.`;
+          return `Enter max points (0.01–100000) for "${criterion.name.trim()}" in Round ${round.roundNumber}.`;
         }
         if (ids.has(criterion.id)) return `Duplicate criterion ID in Round ${round.roundNumber}.`;
         ids.add(criterion.id);
@@ -336,12 +331,13 @@ export default function SetupPage() {
     if (busy) return;
     const validationErr = validateRoundsList(createRounds);
     if (validationErr) {
-      setError(validationErr);
+      setCreateError(validationErr);
       return;
     }
     const form = new FormData(event.currentTarget);
     const targetCount = Number(form.get('targetJudgeCount') || 1);
     setBusy('create');
+    setCreateError('');
     setError('');
     setNotice('');
     try {
@@ -358,11 +354,11 @@ export default function SetupPage() {
         },
       });
       setCreateOpen(false);
-      setCreateRounds(defaultRoundsDraft());
+      setCreateRounds([emptyRoundDraft(1)]);
       await refreshEvents(created.id);
       setNotice(`Created "${created.name}" (${created.status.toUpperCase()}).`);
     } catch (reason) {
-      setError(messageOf(reason));
+      setCreateError(messageOf(reason));
     } finally {
       setBusy('');
     }
@@ -475,24 +471,86 @@ export default function SetupPage() {
     }
   }
 
+  async function deleteTeam(team: SavedTeam): Promise<void> {
+    if (!active || deletingTeamId || busy) return;
+    setDeletingTeamId(team.id);
+    setError('');
+    setNotice('');
+    try {
+      await api<{ id: string; deleted: true }>(`${eventPath(active.id)}/teams/${encodeURIComponent(team.id)}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteTeamId(null);
+      setRoster((curr) => curr.filter((t) => t.id !== team.id));
+      setNotice(`Deleted "${team.name}" (${team.tableNumber}) from the roster.`);
+      setReload((v) => v + 1);
+    } catch (reason) {
+      setError(messageOf(reason));
+      setConfirmDeleteTeamId(null);
+    } finally {
+      setDeletingTeamId(null);
+    }
+  }
+
+  async function clearRoster(): Promise<void> {
+    if (!active || busy) return;
+    setBusy('clear-roster');
+    setError('');
+    setNotice('');
+    try {
+      const res = await api<{ deletedCount: number; cleared: true }>(`${eventPath(active.id)}/teams`, {
+        method: 'DELETE',
+      });
+      setConfirmClearRoster(false);
+      setRoster([]);
+      setNotice(`Cleared ${res.deletedCount} teams from ${active.name}.`);
+      setReload((v) => v + 1);
+    } catch (reason) {
+      setError(messageOf(reason));
+      setConfirmClearRoster(false);
+    } finally {
+      setBusy('');
+    }
+  }
+
   function exportCredentials(): void {
-    const content = Papa.unparse(
-      {
-        fields: ['Team Name', 'Room / Table', 'Team ID', 'PIN', 'Leader Email', 'Track', 'Members'],
-        data: roster
-          .filter((team) => team.pin)
-          .map((team) => [
-            team.name,
-            team.tableNumber,
-            team.teamCode,
-            team.pin ?? '',
-            team.leaderEmail,
-            team.track ?? '',
-            team.members.join('; '),
-          ]),
-      },
-      { escapeFormulae: true },
-    );
+    const withPins = roster.filter((team) => team.pin);
+    const hasLeaderName = withPins.some((t) => Boolean(t.leaderName));
+    const hasMembers = withPins.some((t) => t.members.length > 0);
+    const hasProject = withPins.some((t) => Boolean(t.projectTitle));
+    const hasTrack = withPins.some((t) => Boolean(t.track));
+    const hasGithub = withPins.some((t) => Boolean(t.githubUrl));
+    const hasLive = withPins.some((t) => Boolean(t.liveUrl));
+
+    const fields = [
+      'Team Name',
+      'Room / Table',
+      'Team ID',
+      'PIN',
+      'Leader Email',
+      ...(hasLeaderName ? ['Leader Name'] : []),
+      ...(hasMembers ? ['Members'] : []),
+      ...(hasProject ? ['Project Title'] : []),
+      ...(hasTrack ? ['Track'] : []),
+      ...(hasGithub ? ['GitHub URL'] : []),
+      ...(hasLive ? ['Live URL'] : []),
+    ];
+
+    const data = withPins.map((team) => [
+      team.name,
+      team.tableNumber,
+      team.teamCode,
+      team.pin ?? '',
+      team.leaderEmail,
+      ...(hasLeaderName ? [team.leaderName] : []),
+      ...(hasMembers ? [team.members.join('; ')] : []),
+      ...(hasProject ? [team.projectTitle] : []),
+      ...(hasTrack ? [team.track] : []),
+      ...(hasGithub ? [team.githubUrl] : []),
+      ...(hasLive ? [team.liveUrl] : []),
+    ]);
+
+    const content = Papa.unparse({ fields, data }, { escapeFormulae: true });
     const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
     link.href = url;
@@ -545,17 +603,14 @@ export default function SetupPage() {
           context.fillText(fitted === text ? fitted : `${fitted.slice(0, -1)}…`, (width * scale) / 2, y * scale);
         };
 
-        // Top event label
         fitLine(active.name.toUpperCase(), 7.5, 2.7, mono, '#52525B', 600);
 
-        // Centered QR code
         const qrPayload = JSON.stringify({ hackathonId: active.id, teamId: team.id, teamCode: team.teamCode });
         const qr = document.createElement('canvas');
         await QRCode.toCanvas(qr, qrPayload, { width: 480, margin: 1, errorCorrectionLevel: 'M' });
         const qrSize = 40 * scale;
         context.drawImage(qr, (width * scale - qrSize) / 2, 11 * scale, qrSize, qrSize);
 
-        // Team Name + alphanumeric Room/Table label cleanly UNDER each QR
         fitLine(team.name, 58.5, 4.1, family, '#09090B', 700);
         fitLine(team.tableNumber, 67.5, 4.6, mono, '#B45309', 700);
         fitLine(team.teamCode, 76, 2.8, mono, '#52525B', 500);
@@ -585,7 +640,9 @@ export default function SetupPage() {
   };
 
   const roundsLocked = !active || active.status !== 'draft' || (overview?.evaluationCount ?? 0) > 0;
+  const canClearRoster = Boolean(active && active.status === 'draft' && (overview?.evaluationCount ?? 0) === 0);
   const activeRoundList = active?.rounds?.length ? active.rounds : [];
+
   const filteredRoster = useMemo(() => {
     const q = rosterSearch.trim().toLowerCase();
     if (!q) return roster;
@@ -593,6 +650,16 @@ export default function SetupPage() {
       `${team.name} ${team.tableNumber} ${team.teamCode} ${team.track} ${team.projectTitle}`.toLowerCase().includes(q),
     );
   }, [roster, rosterSearch]);
+
+  // Determine which optional preview columns exist in the parsed CSV rows
+  const previewOptionalCols = useMemo(() => ({
+    leaderName: Boolean(columnMapping.leaderName) && parsed.some((t) => Boolean(t.leaderName)),
+    members: Boolean(columnMapping.members) && parsed.some((t) => t.members.length > 0),
+    projectTitle: Boolean(columnMapping.projectTitle) && parsed.some((t) => Boolean(t.projectTitle)),
+    track: Boolean(columnMapping.track) && parsed.some((t) => Boolean(t.track)),
+    githubUrl: Boolean(columnMapping.githubUrl) && parsed.some((t) => Boolean(t.githubUrl)),
+    liveUrl: Boolean(columnMapping.liveUrl) && parsed.some((t) => Boolean(t.liveUrl)),
+  }), [columnMapping, parsed]);
 
   const roundValidationError = validateRoundsList(rounds);
 
@@ -840,34 +907,36 @@ export default function SetupPage() {
                             className="min-w-0 flex-1 border-0 bg-transparent px-1 py-1 text-sm"
                           />
                           <input
-                            aria-label={`${criterion.name || 'Criterion'} max points`}
+                            aria-label={`Round ${round.roundNumber} criterion ${cIdx + 1} max points`}
                             type="number"
                             min="0.01"
                             max="100000"
                             step="0.01"
+                            placeholder="Pts"
                             disabled={roundsLocked || Boolean(busy)}
                             value={Number.isNaN(criterion.maxScore) ? '' : criterion.maxScore}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const val = e.target.value === '' ? Number.NaN : Number(e.target.value);
                               setRounds((curr) =>
                                 curr.map((item, idx) =>
                                   idx === rIdx
                                     ? {
                                         ...item,
                                         criteria: item.criteria.map((c) =>
-                                          c.id === criterion.id ? { ...c, maxScore: Number(e.target.value) } : c,
+                                          c.id === criterion.id ? { ...c, maxScore: val } : c,
                                         ),
                                       }
                                     : item,
                                 ),
-                              )
-                            }
+                              );
+                            }}
                             className="w-20 bg-surface py-1.5 text-center font-mono text-xs text-amber"
                           />
                           <span className="text-[11px] text-muted">pts</span>
                           {!roundsLocked && (
                             <button
                               type="button"
-                              aria-label={`Remove ${criterion.name || 'criterion'}`}
+                              aria-label={`Remove criterion ${cIdx + 1}`}
                               disabled={round.criteria.length <= 1 || Boolean(busy)}
                               onClick={() =>
                                 setRounds((curr) =>
@@ -901,7 +970,7 @@ export default function SetupPage() {
                                 idx === rIdx
                                   ? {
                                       ...item,
-                                      criteria: [...item.criteria, { id: makeCriterionId(), name: '', maxScore: 25 }],
+                                      criteria: [...item.criteria, { id: makeCriterionId(), name: '', maxScore: Number.NaN }],
                                     }
                                   : item,
                               ),
@@ -926,15 +995,7 @@ export default function SetupPage() {
                   className="btn w-full"
                   disabled={rounds.length >= 5 || Boolean(busy)}
                   onClick={() =>
-                    setRounds((curr) => [
-                      ...curr,
-                      {
-                        roundNumber: curr.length + 1,
-                        name: `Round ${curr.length + 1}`,
-                        weight: 1,
-                        criteria: [{ id: makeCriterionId(), name: 'Demo & Execution', maxScore: 100 }],
-                      },
-                    ])
+                    setRounds((curr) => [...curr, emptyRoundDraft(curr.length + 1)])
                   }
                 >
                   <Plus size={16} />
@@ -960,7 +1021,7 @@ export default function SetupPage() {
               <div>
                 <h2 className="text-lg font-bold">Flexible Room / Table CSV Importer</h2>
                 <p className="mt-1 text-sm leading-6 text-muted">
-                  Import any real-world CSV with custom headers and alphanumeric locations (e.g. <span className="font-mono text-amber">Room-204 / T-12</span>).
+                  Upload or paste any CSV roster with custom headers and room/table labels.
                 </p>
               </div>
               <span className="pill whitespace-nowrap font-mono text-amber">
@@ -994,10 +1055,8 @@ export default function SetupPage() {
                   }`}
                 >
                   <UploadCloud className="mb-2 text-amber" size={28} />
-                  <p className="text-sm font-semibold">Drop any team roster CSV here</p>
-                  <p className="mt-1 text-xs text-muted">
-                    1–500 teams • Arbitrary headers auto-detected • Members separated by <span className="font-mono">;</span> or <span className="font-mono">|</span>
-                  </p>
+                  <p className="text-sm font-semibold">Drop your CSV roster here</p>
+                  <p className="mt-1 text-xs text-muted">1–500 teams • CSV up to 1 MB</p>
                   <button
                     type="button"
                     disabled={Boolean(busy)}
@@ -1026,10 +1085,16 @@ export default function SetupPage() {
                     disabled={Boolean(busy)}
                     onChange={(e) => handleCsvChange(e.target.value)}
                     rows={4}
-                    placeholder={'Squad,Room_Table,Contact,Members,Project,GitHub,Live\nAlpha,Room-204 / T-12,a@example.com,Alice;Bob,NeuralGrid,https://github.com/org/repo,https://demo.app'}
+                    placeholder=""
                     className="font-mono text-xs leading-6"
                   />
                 </label>
+                <p className="mt-2 text-xs leading-5 text-muted">
+                  Required columns: <strong className="text-ink">Team Name</strong>,{' '}
+                  <strong className="text-ink">Room / Table</strong>,{' '}
+                  <strong className="text-ink">Leader Email</strong>. Optional: Leader Name, Members (separated by{' '}
+                  <span className="font-mono">;</span> or <span className="font-mono">|</span>), Project Title, Track, GitHub URL, Live URL.
+                </p>
 
                 {/* Compact Column Mapper */}
                 {inspected && (
@@ -1099,10 +1164,14 @@ export default function SetupPage() {
                         <thead className="sticky top-0 bg-raised">
                           <tr>
                             <th>Room / Table</th>
-                            <th>Team</th>
+                            <th>Team Name</th>
                             <th>Leader Email</th>
-                            <th>Members</th>
-                            <th>Project / Track</th>
+                            {previewOptionalCols.leaderName && <th>Leader Name</th>}
+                            {previewOptionalCols.members && <th>Members</th>}
+                            {previewOptionalCols.projectTitle && <th>Project Title</th>}
+                            {previewOptionalCols.track && <th>Track</th>}
+                            {previewOptionalCols.githubUrl && <th>GitHub</th>}
+                            {previewOptionalCols.liveUrl && <th>Live URL</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -1111,12 +1180,12 @@ export default function SetupPage() {
                               <td className="whitespace-nowrap font-mono text-xs text-amber">{team.tableNumber}</td>
                               <td className="font-semibold">{team.name}</td>
                               <td className="text-xs text-muted">{team.leaderEmail}</td>
-                              <td className="text-xs text-muted">
-                                {team.members.length ? team.members.join(', ') : team.leaderName || '—'}
-                              </td>
-                              <td className="text-xs text-muted">
-                                {[team.projectTitle, team.track].filter(Boolean).join(' · ') || '—'}
-                              </td>
+                              {previewOptionalCols.leaderName && <td className="text-xs text-muted">{team.leaderName}</td>}
+                              {previewOptionalCols.members && <td className="text-xs text-muted">{team.members.join(', ')}</td>}
+                              {previewOptionalCols.projectTitle && <td className="text-xs text-muted">{team.projectTitle}</td>}
+                              {previewOptionalCols.track && <td className="text-xs text-muted">{team.track}</td>}
+                              {previewOptionalCols.githubUrl && <td className="max-w-36 truncate text-xs text-sky-400">{team.githubUrl}</td>}
+                              {previewOptionalCols.liveUrl && <td className="max-w-36 truncate text-xs text-emerald">{team.liveUrl}</td>}
                             </tr>
                           ))}
                         </tbody>
@@ -1147,15 +1216,15 @@ export default function SetupPage() {
                     <h3 className="text-base font-bold">Saved Team Roster ({roster.length})</h3>
                     <p className="text-xs text-muted">Keep exported team PINs private. Only organizers can view decrypted PINs.</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <label className="relative">
                       <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-muted" />
                       <input
                         aria-label="Filter saved teams"
                         value={rosterSearch}
                         onChange={(e) => setRosterSearch(e.target.value)}
-                        placeholder="Filter team or room…"
-                        className="w-44 py-1.5 pl-8 text-xs"
+                        placeholder="Filter team or room"
+                        className="w-40 py-1.5 pl-8 text-xs"
                       />
                     </label>
                     <button
@@ -1167,6 +1236,39 @@ export default function SetupPage() {
                       {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
                       {revealed ? 'Hide PINs' : 'Reveal PINs'}
                     </button>
+
+                    {canClearRoster && (
+                      confirmClearRoster ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => { void clearRoster(); }}
+                            className="rounded-lg border border-rose/50 bg-rose-dim px-3 py-1.5 text-xs font-semibold text-rose hover:bg-rose/20"
+                          >
+                            {busy === 'clear-roster' ? 'Clearing…' : 'Confirm Clear'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => setConfirmClearRoster(false)}
+                            className="rounded-lg border border-outline bg-raised px-2.5 py-1.5 text-xs text-muted hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(busy)}
+                          onClick={() => setConfirmClearRoster(true)}
+                          className="btn min-h-8 border-rose/30 py-1 text-xs text-rose hover:bg-rose-dim"
+                        >
+                          <Trash2 size={14} />
+                          Clear Roster
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
 
@@ -1175,13 +1277,16 @@ export default function SetupPage() {
                     <thead className="sticky top-0 bg-raised">
                       <tr>
                         <th>Room / Table</th>
-                        <th>Team &amp; Details</th>
+                        <th>Team</th>
                         <th>Access PIN</th>
+                        {active.status !== 'published' && <th className="w-20 text-right">Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {filteredRoster.map((team) => {
                         const credential = credentials.find((value) => value.id === team.id);
+                        const isConfirming = confirmDeleteTeamId === team.id;
+                        const isDeleting = deletingTeamId === team.id;
                         return (
                           <tr key={team.id}>
                             <td className="whitespace-nowrap align-top">
@@ -1200,8 +1305,14 @@ export default function SetupPage() {
                                 )}
                               </div>
                               <p className="mt-1 font-mono text-xs text-muted">{team.teamCode}</p>
+                              {team.leaderEmail && (
+                                <p className="mt-1 text-xs text-muted">{team.leaderEmail}</p>
+                              )}
+                              {team.leaderName && (
+                                <p className="mt-1 text-xs text-muted">Lead: {team.leaderName}</p>
+                              )}
                               {team.projectTitle && (
-                                <p className="mt-1 text-xs text-ink/80">{team.projectTitle}</p>
+                                <p className="mt-1 text-xs text-ink/85">{team.projectTitle}</p>
                               )}
                               {team.members.length > 0 && (
                                 <p className="mt-1 text-xs text-muted">Members: {team.members.join(', ')}</p>
@@ -1234,9 +1345,43 @@ export default function SetupPage() {
                                   <Copy size={13} />
                                 </button>
                               ) : (
-                                <span className="text-xs text-muted">Legacy PIN unavailable</span>
+                                <span className="text-xs text-muted">PIN unavailable</span>
                               )}
                             </td>
+                            {active.status !== 'published' && (
+                              <td className="align-top text-right">
+                                {isConfirming ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={isDeleting}
+                                      onClick={() => { void deleteTeam(team); }}
+                                      className="rounded border border-rose/50 bg-rose-dim px-2 py-1 text-[11px] font-semibold text-rose"
+                                    >
+                                      {isDeleting ? '…' : 'Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isDeleting}
+                                      onClick={() => setConfirmDeleteTeamId(null)}
+                                      className="rounded border border-outline bg-raised px-2 py-1 text-[11px] text-muted"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${team.name}`}
+                                    disabled={Boolean(busy) || Boolean(deletingTeamId)}
+                                    onClick={() => setConfirmDeleteTeamId(team.id)}
+                                    className="rounded-lg p-2 text-muted hover:text-rose"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -1288,7 +1433,7 @@ export default function SetupPage() {
           <div>
             <h2 id="create-event-title" className="text-lg font-bold">Create New Hackathon</h2>
             <p className="mt-1 text-xs text-muted">
-              Start as Draft to customize rounds, import rooms, and invite judges &amp; mentors before going live.
+              Configure your event and initial Round 1 criteria. Additional rounds can be added after creation.
             </p>
           </div>
           {events.length > 0 && (
@@ -1307,7 +1452,7 @@ export default function SetupPage() {
         <form onSubmit={(e) => { void createHackathon(e); }} className="space-y-4">
           <label className="block">
             <span className="label">Hackathon name</span>
-            <input name="name" required maxLength={120} placeholder="e.g. HackMate Global 2026" />
+            <input name="name" required maxLength={120} placeholder="Hackathon name" />
           </label>
 
           <div className="grid gap-3 sm:grid-cols-3">
@@ -1324,15 +1469,30 @@ export default function SetupPage() {
             </label>
             <label>
               <span className="label">Target judges / team</span>
-              <input type="number" name="targetJudgeCount" min={1} max={100} defaultValue={2} className="font-mono" />
+              <input type="number" name="targetJudgeCount" min={1} max={100} defaultValue={1} className="font-mono" />
             </label>
           </div>
 
           <div className="rounded-control border border-outline bg-surface p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold">Initial Round 1 Criteria</span>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">Round 1 Configuration</span>
               <span className="font-mono text-xs text-muted">Editable while Draft</span>
             </div>
+
+            <label className="mb-3 block">
+              <span className="sr-only">Round 1 name</span>
+              <input
+                value={createRounds[0]!.name}
+                required
+                maxLength={120}
+                placeholder="Round name"
+                onChange={(e) =>
+                  setCreateRounds((curr) => curr.map((r, idx) => (idx === 0 ? { ...r, name: e.target.value } : r)))
+                }
+                className="bg-raised py-2 text-xs font-semibold"
+              />
+            </label>
+
             <div className="space-y-2">
               {createRounds[0]!.criteria.map((item, idx) => (
                 <div key={item.id} className="flex items-center gap-2">
@@ -1341,6 +1501,7 @@ export default function SetupPage() {
                     value={item.name}
                     required
                     maxLength={120}
+                    placeholder="Criterion name"
                     onChange={(e) =>
                       setCreateRounds((curr) =>
                         curr.map((r, rI) =>
@@ -1353,27 +1514,29 @@ export default function SetupPage() {
                     className="flex-1 bg-raised py-2 text-xs"
                   />
                   <input
-                    aria-label={`${item.name} max score`}
+                    aria-label={`Initial criterion ${idx + 1} max score`}
                     type="number"
                     min="0.01"
                     max="100000"
                     step="0.01"
                     required
+                    placeholder="Pts"
                     value={Number.isNaN(item.maxScore) ? '' : item.maxScore}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? Number.NaN : Number(e.target.value);
                       setCreateRounds((curr) =>
                         curr.map((r, rI) =>
                           rI === 0
                             ? {
                                 ...r,
                                 criteria: r.criteria.map((c) =>
-                                  c.id === item.id ? { ...c, maxScore: Number(e.target.value) } : c,
+                                  c.id === item.id ? { ...c, maxScore: val } : c,
                                 ),
                               }
                             : r,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     className="w-20 bg-raised py-2 text-center font-mono text-xs text-amber"
                   />
                   <button
@@ -1399,7 +1562,7 @@ export default function SetupPage() {
                 setCreateRounds((curr) =>
                   curr.map((r, rI) =>
                     rI === 0
-                      ? { ...r, criteria: [...r.criteria, { id: makeCriterionId(), name: '', maxScore: 25 }] }
+                      ? { ...r, criteria: [...r.criteria, { id: makeCriterionId(), name: '', maxScore: Number.NaN }] }
                       : r,
                   ),
                 )
@@ -1418,7 +1581,7 @@ export default function SetupPage() {
             </span>
           </label>
 
-          {error && <p role="alert" className="error text-xs">{error}</p>}
+          {createError && <p role="alert" className="error text-xs">{createError}</p>}
 
           <div className="flex justify-end gap-3 pt-2">
             {events.length > 0 && (

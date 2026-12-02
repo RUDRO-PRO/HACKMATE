@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock3,
+  ExternalLink,
   LoaderCircle,
   Mail,
   MapPin,
@@ -37,6 +38,7 @@ import {
   type MentorNote,
   type OrganizerEvaluation,
   type Overview,
+  type SavedTeam,
   type TeamCoverage,
 } from '@/lib/api';
 
@@ -66,6 +68,7 @@ export default function LeaderboardPage() {
   const { active, refreshEvents } = useConsole();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [board, setBoard] = useState<LeaderboardResponse | null>(null);
+  const [teams, setTeams] = useState<SavedTeam[]>([]);
   const [mentorNotes, setMentorNotes] = useState<MentorNote[]>([]);
   const [evaluations, setEvaluations] = useState<OrganizerEvaluation[] | null>(null);
   const [roundFilter, setRoundFilter] = useState<'all' | number>('all');
@@ -101,10 +104,11 @@ export default function LeaderboardPage() {
       try {
         if (document.visibilityState === 'visible') {
           const roundQuery = `roundNumber=${roundFilter}`;
-          const [leaderboardRes, coverageRes, stats, notes, evals] = await Promise.all([
+          const [leaderboardRes, coverageRes, stats, savedTeams, notes, evals] = await Promise.all([
             api<LeaderboardResponse>(`${eventPath(active.id)}/leaderboard?limit=500&ranking=${mode}&${roundQuery}`, { signal: controller.signal }),
             api<LeaderboardResponse>(`${eventPath(active.id)}/coverage?${roundQuery}`, { signal: controller.signal }),
             api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal }),
+            api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { signal: controller.signal }),
             api<MentorNote[]>(
               `${eventPath(active.id)}/mentor-notes${roundFilter === 'all' ? '' : `?${roundQuery}`}`,
               { signal: controller.signal },
@@ -126,6 +130,7 @@ export default function LeaderboardPage() {
               targetJudgeCount: coverageRes.targetJudgeCount,
             });
             setOverview(stats);
+            setTeams(savedTeams);
             setMentorNotes(notes);
             setEvaluations(evals);
             setError('');
@@ -154,6 +159,8 @@ export default function LeaderboardPage() {
   const rounds = current?.rounds ?? [];
   const activeRoundsFilter = roundFilter === 'all' ? rounds : rounds.filter((r) => r.roundNumber === roundFilter);
 
+  const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+
   const displayRows = useMemo<DisplayRow[]>(() => {
     if (!board) return [];
     const covMap = new Map(board.teamCoverage.map((c) => [c.teamId, c]));
@@ -170,7 +177,7 @@ export default function LeaderboardPage() {
         rows.push({
           teamId: cov.teamId,
           name: cov.name,
-          teamCode: '',
+          teamCode: teamMap.get(cov.teamId)?.teamCode ?? '',
           tableNumber: cov.tableNumber,
           rank: null,
           rawAvgScore: 0,
@@ -197,7 +204,7 @@ export default function LeaderboardPage() {
       if (!q) return true;
       return `${row.name} ${row.teamCode} ${row.tableNumber}`.toLowerCase().includes(q);
     });
-  }, [board, needsJudgesOnly, published, search]);
+  }, [board, needsJudgesOnly, published, search, teamMap]);
 
   async function generateReports(): Promise<void> {
     if (!active || mutation.current) return;
@@ -460,7 +467,7 @@ export default function LeaderboardPage() {
                 aria-label="Search teams or rooms"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search team, room/table, or code…"
+                placeholder="Search team, room / table, or code"
                 className="bg-surface py-2 pl-9 text-xs"
               />
             </label>
@@ -542,6 +549,17 @@ export default function LeaderboardPage() {
                   const teamMentorNotes = mentorNotes.filter((n) => n.teamId === team.teamId);
                   const teamEvals = evaluations?.filter((e) => e.teamId === team.teamId) ?? null;
                   const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
+
+                  const teamDetails = teamMap.get(team.teamId);
+                  const hasDetails = Boolean(
+                    teamDetails &&
+                      (teamDetails.track ||
+                        teamDetails.projectTitle ||
+                        teamDetails.leaderName ||
+                        teamDetails.members.length > 0 ||
+                        teamDetails.githubUrl ||
+                        teamDetails.liveUrl),
+                  );
 
                   return (
                     <Fragment key={team.teamId}>
@@ -679,6 +697,44 @@ export default function LeaderboardPage() {
                       {isExpanded && (
                         <tr>
                           <td colSpan={7} className="bg-surface/90 p-5">
+                            {hasDetails && teamDetails && (
+                              <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-control border border-outline bg-card px-4 py-3 text-xs">
+                                {teamDetails.track && (
+                                  <span className="rounded bg-raised px-2 py-0.5 font-medium text-ink">
+                                    {teamDetails.track}
+                                  </span>
+                                )}
+                                {teamDetails.projectTitle && (
+                                  <span className="font-semibold text-ink">{teamDetails.projectTitle}</span>
+                                )}
+                                {teamDetails.leaderName && (
+                                  <span className="text-muted">Lead: {teamDetails.leaderName}</span>
+                                )}
+                                {teamDetails.members.length > 0 && (
+                                  <span className="text-muted">Members: {teamDetails.members.join(', ')}</span>
+                                )}
+                                {teamDetails.githubUrl && (
+                                  <a
+                                    href={teamDetails.githubUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-sky-400 hover:underline"
+                                  >
+                                    GitHub <ExternalLink size={11} />
+                                  </a>
+                                )}
+                                {teamDetails.liveUrl && (
+                                  <a
+                                    href={teamDetails.liveUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-emerald hover:underline"
+                                  >
+                                    Live Demo <ExternalLink size={11} />
+                                  </a>
+                                )}
+                              </div>
+                            )}
                             <div className="grid gap-5 lg:grid-cols-2">
                               {/* Individual Judge Evaluations */}
                               <div className="rounded-control border border-outline bg-card p-4">

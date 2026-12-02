@@ -498,14 +498,15 @@ export default function JudgeWorkspacePage() {
                 </div>
               </div>
 
-              {(selectedTeam.members?.length || selectedTeam.leaderName) && (
-                <p className="mt-3 flex items-center gap-2 text-xs text-muted">
+              {selectedTeam.leaderName && (
+                <p className="mt-3 text-xs text-muted">
+                  Lead: <span className="text-ink">{selectedTeam.leaderName}</span>
+                </p>
+              )}
+              {selectedTeam.members && selectedTeam.members.length > 0 && (
+                <p className="mt-2 flex items-center gap-2 text-xs text-muted">
                   <Users size={14} className="shrink-0 text-amber" />
-                  <span>
-                    {selectedTeam.members?.length
-                      ? selectedTeam.members.join(', ')
-                      : selectedTeam.leaderName}
-                  </span>
+                  <span>{selectedTeam.members.join(', ')}</span>
                 </p>
               )}
 
@@ -828,7 +829,7 @@ export default function JudgeWorkspacePage() {
                   aria-label="Search by Room, Table, or Team Name"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search by Room/Table (e.g. Room-204) or Team Name…"
+                  placeholder="Search by Room / Table or Team Name"
                   className="pl-10"
                 />
               </label>
@@ -926,9 +927,11 @@ export default function JudgeWorkspacePage() {
                             <span className="font-mono text-sm font-bold text-amber">
                               #{ev.serialNumber}
                             </span>
-                            <span className="rounded border border-outline bg-surface px-2 py-0.5 font-mono text-xs text-ink">
-                              {ev.tableNumber ?? team?.tableNumber ?? '—'}
-                            </span>
+                            {(ev.tableNumber ?? team?.tableNumber) && (
+                              <span className="rounded border border-outline bg-surface px-2 py-0.5 font-mono text-xs text-ink">
+                                {ev.tableNumber ?? team?.tableNumber}
+                              </span>
+                            )}
                             <span className="rounded bg-amber-dim px-2 py-0.5 font-mono text-[11px] text-amber">
                               Round {ev.roundNumber}
                             </span>

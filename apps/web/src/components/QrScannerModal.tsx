@@ -231,7 +231,7 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
                   submitManual();
                 }
               }}
-              placeholder="Or type Room / Table or Team ID…"
+              placeholder="Room / Table or Team ID"
               className="flex-1 py-2.5 text-xs font-mono"
             />
             <button type="button" onClick={submitManual} disabled={!manualValue.trim()} className="btn-primary min-h-10 px-4 py-2 text-xs">

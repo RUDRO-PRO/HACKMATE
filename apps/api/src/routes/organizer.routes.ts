@@ -10,6 +10,7 @@ import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
 import { Judge } from '../models/Judge.js';
 import { Evaluation } from '../models/Evaluation.js';
+import { MentorNote } from '../models/MentorNote.js';
 import { TeamReport } from '../models/TeamReport.js';
 import { normalizeHackathon, makeEnvelope, readReportEnvelope } from '../services/normalization.service.js';
 import { generateFeedback, judgeRedactor } from '../services/aiFeedback.service.js';
@@ -138,6 +139,43 @@ router.get('/hackathons/:id/teams', async (req, res) => {
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
   res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail, leaderName: team.leaderName, members: team.members, projectTitle: team.projectTitle, track: team.track, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null })) });
+});
+
+router.delete('/hackathons/:id/teams', async (req, res) => {
+  const { params } = validateRequest(req, empty, idParams);
+  await requireTransactions();
+  const deletedCount = await withTransaction(async (session) => {
+    const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub }).session(session);
+    if (!event) throw new ApiError(404, 'Hackathon not found');
+    if (event.status !== 'draft') throw new ApiError(409, 'Roster can only be cleared while the event is in draft');
+    if (await Evaluation.exists({ hackathonId: params.id }).session(session) || await MentorNote.exists({ hackathonId: params.id }).session(session)) {
+      throw new ApiError(409, 'Roster cannot be cleared once evaluations or mentor notes exist');
+    }
+    const deleted = await Team.deleteMany({ hackathonId: params.id }).session(session);
+    await TeamReport.deleteMany({ hackathonId: params.id }).session(session);
+    await Hackathon.updateOne({ _id: params.id }, { $inc: { revision: 1 } }, { session });
+    return deleted.deletedCount ?? 0;
+  });
+  res.json({ success: true, data: { deletedCount, cleared: true } });
+});
+
+router.delete('/hackathons/:id/teams/:teamId', async (req, res) => {
+  const { params } = validateRequest(req, empty, idParams.extend({ teamId: objectId }));
+  await requireTransactions();
+  await withTransaction(async (session) => {
+    const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub }).session(session);
+    if (!event) throw new ApiError(404, 'Hackathon not found');
+    if (event.status === 'published') throw new ApiError(409, 'Published events cannot delete teams');
+    if (await Evaluation.exists({ hackathonId: params.id, teamId: params.teamId }).session(session)
+      || await MentorNote.exists({ hackathonId: params.id, teamId: params.teamId }).session(session)) {
+      throw new ApiError(409, 'Teams with saved evaluations or mentor notes cannot be deleted');
+    }
+    const team = await Team.findOneAndDelete({ _id: params.teamId, hackathonId: params.id }).session(session);
+    if (!team) throw new ApiError(404, 'Team not found');
+    await TeamReport.deleteMany({ hackathonId: params.id, teamId: params.teamId }).session(session);
+    await Hackathon.updateOne({ _id: params.id }, { $inc: { revision: 1 } }, { session });
+  });
+  res.json({ success: true, data: { id: params.teamId, deleted: true } });
 });
 
 router.patch(['/hackathons/:id/open', '/hackathons/:id/go-live'], async (req, res) => {

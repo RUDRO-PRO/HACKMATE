@@ -564,22 +564,22 @@ export default function JudgesPage() {
 
             <label className="block">
               <span className="label">Full name</span>
-              <input name="name" required maxLength={120} autoComplete="name" autoFocus placeholder="e.g. Dr. Maya Lin" />
+              <input name="name" required maxLength={120} autoComplete="name" autoFocus placeholder="Full name" />
             </label>
 
             <label className="block">
               <span className="label">Email address</span>
-              <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="maya@example.com" />
+              <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="Email address" />
             </label>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="label">Track (optional)</span>
-                <input name="track" maxLength={120} placeholder="e.g. AI / Systems" />
+                <input name="track" maxLength={120} placeholder="Track" />
               </label>
               <label className="block">
                 <span className="label">Expertise (optional, comma-separated)</span>
-                <input name="expertise" maxLength={300} placeholder="e.g. ML, Pitch, UX" />
+                <input name="expertise" maxLength={300} placeholder="Comma-separated expertise" />
               </label>
             </div>
 

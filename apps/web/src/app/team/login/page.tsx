@@ -78,7 +78,7 @@ export default function TeamLogin() {
                 maxLength={100}
                 value={teamCode}
                 onChange={(e) => setTeamCode(e.target.value.toUpperCase())}
-                placeholder="HACK-T01"
+                placeholder="Team ID"
                 className="font-mono"
               />
             </label>

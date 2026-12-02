@@ -159,7 +159,7 @@ export default function JudgeLoginPage() {
                         setEvents([]);
                         setError('');
                       }}
-                      placeholder="judge@example.com"
+                      placeholder="Email address"
                       className="pl-10"
                     />
                   </div>

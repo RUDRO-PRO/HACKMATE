@@ -127,10 +127,13 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await req(`${path}/coverage`, 'GET', undefined, alien)).statusCode, 404);
     assert.equal((await req(`${path}/evaluations?roundNumber=2`)).data.length, 2);
     assert.equal((await req(`${path}/evaluations`, 'GET', undefined, alien)).statusCode, 404);
+    assert.equal((await req(`${path}/teams`, 'DELETE')).statusCode, 409);
+    assert.equal((await req(`${path}/teams/${teams[0].id}`, 'DELETE')).statusCode, 409);
     const reports = await req(`${path}/generate-reports`, 'POST');
     assert.equal(reports.statusCode, 200, JSON.stringify(reports));
     assert.equal(reports.data.generated, 4);
     assert.equal((await req(`${path}/publish-results`, 'PATCH')).statusCode, 200);
+    assert.equal((await req(`${path}/teams/${teams[3].id}`, 'DELETE')).statusCode, 409);
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 1 })).statusCode, 409);
     assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, clientUpdatedAt: timestamp }])).statusCode, 409);
     assert.equal((await req('/api/judge/mentor-notes', 'POST', { ...note, roundNumber: 2 }, mentor)).statusCode, 409);

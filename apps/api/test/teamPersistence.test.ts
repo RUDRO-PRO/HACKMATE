@@ -52,6 +52,12 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     assert.ok(hidden && !('pinEncrypted' in hidden) && !('pinHash' in hidden));
     const login = await fetch(`${base}/api/auth/team/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teamCode: created.data[0].teamCode, pin: created.data[0].pin }) });
     assert.equal(login.status, 200);
+    assert.equal((await request(`${path}/${created.data[0].id}`, 'DELETE')).status, 200);
+    assert.equal(await Team.countDocuments(), 1);
+    const cleared = await request(path, 'DELETE');
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.data.deletedCount, 1);
+    assert.equal(await Team.countDocuments(), 0);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await mongoose.connection.dropDatabase();
