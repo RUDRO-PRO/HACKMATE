@@ -1,3 +1,4 @@
+import { transcribeAudioBuffer } from '../services/aiFeedback.service.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, raw } from 'express';
@@ -44,6 +45,16 @@ function detectAudioFormat(value: Buffer, headerType: string | undefined): { ext
   }
   return null;
 }
+
+router.post('/transcribe', raw({ type: ['audio/mp4', 'audio/x-m4a', 'audio/webm', 'audio/ogg'], limit: '8mb' }), async (req, res) => {
+  const { body } = validateRequest(req, z.instanceof(Buffer));
+  const format = detectAudioFormat(body, req.headers['content-type']);
+  if (!format) throw new ApiError(400, 'A valid MP4, M4A, WebM, or Ogg audio file is required');
+  if (req.auth?.role !== 'judge' && req.auth?.role !== 'mentor') throw new ApiError(403, 'Forbidden');
+  if (!await Hackathon.exists({ _id: req.auth.hackathonId, status: 'live' })) throw new ApiError(409, 'Hackathon is not live');
+  try { res.json({ success: true, data: { text: await transcribeAudioBuffer(body, format.contentType) } }); }
+  catch (error) { throw new ApiError(503, error instanceof Error ? error.message : 'Transcription unavailable'); }
+});
 
 router.post('/audio', raw({ type: ['audio/mp4', 'audio/x-m4a', 'audio/webm', 'audio/ogg'], limit: '8mb' }), async (req, res) => {
   const { body } = validateRequest(req, z.instanceof(Buffer).refine((value) => value.length >= 4, 'An audio file is required'));

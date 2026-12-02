@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import {
   AlertTriangle,
   BarChart3,
@@ -38,6 +39,7 @@ import {
   type MentorNote,
   type OrganizerEvaluation,
   type Overview,
+  type ReportJobStatus,
   type SavedTeam,
   type TeamCoverage,
 } from '@/lib/api';
@@ -65,7 +67,7 @@ const CHECKPOINT_STYLE: Record<CheckpointStatus, { label: string; cls: string }>
 };
 
 export default function LeaderboardPage() {
-  const { active, refreshEvents } = useConsole();
+  const { active, refreshEvents, session } = useConsole();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [board, setBoard] = useState<LeaderboardResponse | null>(null);
   const [teams, setTeams] = useState<SavedTeam[]>([]);
@@ -80,6 +82,8 @@ export default function LeaderboardPage() {
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
+  const [reportJob, setReportJob] = useState<ReportJobStatus | null>(null);
+  const [reportPoll, setReportPoll] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -104,9 +108,8 @@ export default function LeaderboardPage() {
       try {
         if (document.visibilityState === 'visible') {
           const roundQuery = `roundNumber=${roundFilter}`;
-          const [leaderboardRes, coverageRes, stats, savedTeams, notes, evals] = await Promise.all([
+          const [leaderboardRes, stats, savedTeams, notes, evals] = await Promise.all([
             api<LeaderboardResponse>(`${eventPath(active.id)}/leaderboard?limit=500&ranking=${mode}&${roundQuery}`, { signal: controller.signal }),
-            api<LeaderboardResponse>(`${eventPath(active.id)}/coverage?${roundQuery}`, { signal: controller.signal }),
             api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal }),
             api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { signal: controller.signal }),
             api<MentorNote[]>(
@@ -122,13 +125,7 @@ export default function LeaderboardPage() {
             }),
           ]);
           if (!controller.signal.aborted) {
-            setBoard({
-              ...leaderboardRes,
-              teamCoverage: coverageRes.teamCoverage,
-              judgeCoverage: coverageRes.judgeCoverage,
-              summary: coverageRes.summary,
-              targetJudgeCount: coverageRes.targetJudgeCount,
-            });
+            setBoard(leaderboardRes);
             setOverview(stats);
             setTeams(savedTeams);
             setMentorNotes(notes);
@@ -206,30 +203,42 @@ export default function LeaderboardPage() {
     });
   }, [board, needsJudgesOnly, published, search, teamMap]);
 
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let observedRunning = reportJob?.running ?? false;
+    const poll = async (): Promise<void> => {
+      try {
+        const status = await api<ReportJobStatus>(`${eventPath(active.id)}/generate-reports/status`, { signal: controller.signal, timeout: 60000 });
+        if (controller.signal.aborted) return;
+        setReportJob(status);
+        if (status.running) { observedRunning = true; timer = setTimeout(() => { void poll(); }, 2500); }
+        else if (observedRunning) {
+          setNotice(`Reports saved for ${status.completed} / ${status.total} teams.${status.failed ? ` ${status.failed} teams need a retry.` : ''}${status.warnings.length ? ` ${status.warnings.length} teams have generation warnings.` : ''}`);
+          if (status.error) setError(status.error);
+          setRefresh((value) => value + 1);
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted) { setError(`Could not check report progress: ${messageOf(reason)}`); timer = setTimeout(() => { void poll(); }, 2500); }
+      }
+    };
+    void poll();
+    return () => { controller.abort(); if (timer) clearTimeout(timer); };
+  }, [active?.id, reportPoll]);
+
   async function generateReports(): Promise<void> {
-    if (!active || mutation.current) return;
-    mutation.current = true;
-    setBusy('reports');
-    setError('');
-    setNotice('');
+    if (!active || mutation.current || reportJob?.running) return;
+    mutation.current = true; setBusy('reports'); setError(''); setNotice('');
     try {
-      const res = await api<{ generated: number; warnings: { teamId: string; messages: string[] }[] }>(
-        `${eventPath(active.id)}/generate-reports`,
-        { method: 'POST', body: {}, timeout: 600_000 },
-      );
-      const warningCount = res.warnings.length;
-      setNotice(
-        `AI Reports & GitHub audits generated for ${res.generated} teams.${
-          warningCount ? ` (${warningCount} teams used fallback feedback — check AI provider settings.)` : ''
-        }`,
-      );
-      setRefresh((value) => value + 1);
+      const result = await api<{ started: boolean; total: number; status: ReportJobStatus }>(`${eventPath(active.id)}/generate-reports?async=1`, { method: 'POST', body: {}, timeout: 120000 });
+      setReportJob(result.status);
+      setReportPoll((value) => value + 1);
     } catch (reason) {
       setError(messageOf(reason));
-    } finally {
-      mutation.current = false;
-      setBusy('');
-    }
+      // A lost response may still have started the worker; recover its status.
+      setReportPoll((value) => value + 1);
+    } finally { mutation.current = false; setBusy(''); }
   }
 
   async function publish(): Promise<void> {
@@ -440,16 +449,16 @@ export default function LeaderboardPage() {
             <button
               type="button"
               className="btn"
-              disabled={Boolean(busy) || loading || !board?.summary.totalTeams}
+              disabled={Boolean(busy) || Boolean(reportJob?.running) || loading || !board?.summary.totalTeams}
               onClick={() => { void generateReports(); }}
             >
-              {busy === 'reports' ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} className="text-white" />}
-              {busy === 'reports' ? 'Generating AI Reports…' : 'Generate AI Reports'}
+              {busy === 'reports' || reportJob?.running ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} className="text-white" />}
+              {reportJob?.running ? `Generating AI reports: ${reportJob.completed} / ${reportJob.total} teams…` : busy === 'reports' ? 'Starting report generation…' : 'Generate AI Reports'}
             </button>
             <button
               type="button"
               className="btn-primary"
-              disabled={published || current?.status !== 'live' || Boolean(busy) || loading}
+              disabled={published || current?.status !== 'live' || Boolean(busy) || Boolean(reportJob?.running) || loading}
               onClick={() => dialog.current?.showModal()}
             >
               {published ? <CheckCircle2 size={17} /> : <Send size={17} />}
@@ -794,6 +803,7 @@ export default function LeaderboardPage() {
                                               })}
                                             </div>
                                           )}
+                                          {ev.voiceAudioUrl && savedAudioId(ev.voiceAudioUrl) && <AuthAudioPlayer path={`${eventPath(active.id)}/audio/${savedAudioId(ev.voiceAudioUrl)}`} token={session.token} />}
                                           {ev.rawComment && (
                                             <p className="mt-2 text-xs leading-5 text-secondary">“{ev.rawComment}”</p>
                                           )}

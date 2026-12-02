@@ -30,6 +30,8 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import DictationButton from '@/components/DictationButton';
+import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import QrScannerModal from '@/components/QrScannerModal';
 import {
   logoutStaff,
@@ -130,6 +132,8 @@ function JudgeWorkspaceContent() {
   const [quickTags, setQuickTags] = useState<string[]>([]);
   const [rawComment, setRawComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const voiceUploadKey = useRef<string | undefined>(undefined);
 
   // Optional Voice Note (MediaRecorder) state
   const [canRecordVoice, setCanRecordVoice] = useState(false);
@@ -176,6 +180,7 @@ function JudgeWorkspaceContent() {
   const clearVoiceRecording = useCallback((): void => {
     stopRecordingHardware();
     setVoiceBlob(null);
+    voiceUploadKey.current = undefined;
     setRecordSeconds(0);
     setVoiceError('');
     setVoicePreviewUrl((prev) => {
@@ -295,7 +300,9 @@ function JudgeWorkspaceContent() {
             if (item.kind === 'evaluation') {
               let voiceAudioUrl = item.payload.voiceAudioUrl ?? '';
               if (item.audioBlob) {
-                voiceAudioUrl = await uploadStaffAudio(item.audioBlob, item.teamId);
+                const uploadKey = item.audioUploadKey ?? `${item.teamId}-${Date.now()}`;
+                if (!item.audioUploadKey && !await saveEvaluationOutboxItem({ ...item, audioUploadKey: uploadKey })) throw new Error('Could not persist audio retry key');
+                voiceAudioUrl = await uploadStaffAudio(item.audioBlob, item.teamId, uploadKey);
               }
               await staffApi<EvaluationSyncResult[]>('/api/judge/evaluations/sync', {
                 method: 'POST',
@@ -417,6 +424,7 @@ function JudgeWorkspaceContent() {
       if (queuedItem?.kind === 'evaluation' && queuedItem.audioBlob) {
         const preview = URL.createObjectURL(queuedItem.audioBlob);
         setVoiceBlob(queuedItem.audioBlob);
+        voiceUploadKey.current = queuedItem.audioUploadKey;
         setVoicePreviewUrl(preview);
       }
     },
@@ -472,7 +480,7 @@ function JudgeWorkspaceContent() {
   }, [activeRound?.roundNumber, selectedTeam?.id]);
 
   async function startVoiceRecording(): Promise<void> {
-    if (!canRecordVoice || recording || submitting) return;
+    if (!canRecordVoice || recording || submitting || dictating) return;
     clearVoiceRecording();
     setVoiceError('');
     try {
@@ -587,7 +595,7 @@ function JudgeWorkspaceContent() {
     activeRound?.roundNumber === bundle?.hackathon.activeRound;
 
   async function submitEvaluation(): Promise<void> {
-    if (!selectedTeam || !activeRound || !session || submitting) return;
+    if (!selectedTeam || !activeRound || !session || submitting || dictating) return;
     if (scoredStats.scoredCount === 0) {
       setError('Score at least one criterion (or un-skip one) before submitting.');
       return;
@@ -612,8 +620,9 @@ function JudgeWorkspaceContent() {
       clientUpdatedAt: new Date().toISOString(),
     };
 
+    const audioUploadKey = voiceBlob ? (voiceUploadKey.current ??= `${selectedTeam.id}-${Date.now()}`) : undefined;
     const queueOffline = async (): Promise<void> => {
-      await saveEvaluationOutboxItem({
+      const stored = await saveEvaluationOutboxItem({
         scopeKey: scope,
         hackathonId: session.staff.hackathonId,
         staffEmail: session.staff.email,
@@ -624,7 +633,9 @@ function JudgeWorkspaceContent() {
         createdAt: basePayload.clientUpdatedAt,
         payload: basePayload,
         audioBlob: voiceBlob ?? undefined,
+        audioUploadKey,
       });
+      if (!stored) throw new Error('Could not save offline. Keep this form open and retry.');
       const updatedQueue = await listOfflineOutbox(scope);
       setOutbox(updatedQueue);
       clearVoiceRecording();
@@ -640,7 +651,7 @@ function JudgeWorkspaceContent() {
 
       let voiceAudioUrl = existing?.voiceAudioUrl ?? '';
       if (voiceBlob) {
-        voiceAudioUrl = await uploadStaffAudio(voiceBlob, selectedTeam.id);
+        voiceAudioUrl = await uploadStaffAudio(voiceBlob, selectedTeam.id, audioUploadKey);
       }
       const res = await staffApi<EvaluationSyncResult[]>('/api/judge/evaluations/sync', {
         method: 'POST',
@@ -663,7 +674,7 @@ function JudgeWorkspaceContent() {
       setSelectedTeam(null);
     } catch (reason) {
       if (isNetworkFailure(reason)) {
-        await queueOffline();
+        try { await queueOffline(); } catch (storageError) { setError(messageOf(storageError)); }
       } else {
         setError(messageOf(reason));
       }
@@ -673,7 +684,7 @@ function JudgeWorkspaceContent() {
   }
 
   async function submitMentorNote(): Promise<void> {
-    if (!selectedTeam || !activeRound || !session || submitting) return;
+    if (!selectedTeam || !activeRound || !session || submitting || dictating) return;
     const pendingSuggestions = suggestionDraft.trim()
       ? [...suggestions, suggestionDraft.trim()]
       : suggestions;
@@ -689,7 +700,7 @@ function JudgeWorkspaceContent() {
     };
 
     const queueOffline = async (): Promise<void> => {
-      await enqueueMentorOutboxItem({
+      const stored = await enqueueMentorOutboxItem({
         scopeKey: scope,
         hackathonId: session.staff.hackathonId,
         staffEmail: session.staff.email,
@@ -700,6 +711,7 @@ function JudgeWorkspaceContent() {
         createdAt: new Date().toISOString(),
         payload,
       });
+      if (!stored) throw new Error('Could not save offline. Keep this form open and retry.');
       const updatedQueue = await listOfflineOutbox(scope);
       setOutbox(updatedQueue);
       setToast(`Offline — queued check-in for ${selectedTeam.name} (${selectedTeam.tableNumber}).`);
@@ -724,7 +736,7 @@ function JudgeWorkspaceContent() {
       setSelectedTeam(null);
     } catch (reason) {
       if (isNetworkFailure(reason)) {
-        await queueOffline();
+        try { await queueOffline(); } catch (storageError) { setError(messageOf(storageError)); }
       } else {
         setError(messageOf(reason));
       }
@@ -732,6 +744,16 @@ function JudgeWorkspaceContent() {
       setSubmitting(false);
     }
   }
+
+  const queuedEvalKeys = useMemo(
+    () =>
+      new Set(
+        outbox
+          .filter((item) => item.kind === 'evaluation')
+          .map((item) => `${item.teamId}:${item.roundNumber}`),
+      ),
+    [outbox],
+  );
 
   if (!session || loading) {
     return (
@@ -748,15 +770,6 @@ function JudgeWorkspaceContent() {
 
   const isMentor = session.staff.role === 'mentor';
   const checklistCount = (isMentor ? myNotes.length : myEvaluations.length) + outbox.length;
-  const queuedEvalKeys = useMemo(
-    () =>
-      new Set(
-        outbox
-          .filter((item) => item.kind === 'evaluation')
-          .map((item) => `${item.teamId}:${item.roundNumber}`),
-      ),
-    [outbox],
-  );
   const existingTeamEval = selectedTeam && activeRound
     ? myEvaluations.find((ev) => ev.teamId === selectedTeam.id && ev.roundNumber === activeRound.roundNumber)
     : undefined;
@@ -1044,7 +1057,7 @@ function JudgeWorkspaceContent() {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              disabled={!isRoundEditable || submitting}
+                              disabled={!isRoundEditable || submitting || dictating}
                               aria-pressed={skipped}
                               onClick={() =>
                                 setScores((curr) => ({
@@ -1071,7 +1084,7 @@ function JudgeWorkspaceContent() {
                               min={0}
                               max={crit.maxScore}
                               step={step}
-                              disabled={!isRoundEditable || submitting}
+                              disabled={!isRoundEditable || submitting || dictating}
                               value={value}
                               onChange={(e) =>
                                 setScores((curr) => ({
@@ -1087,7 +1100,7 @@ function JudgeWorkspaceContent() {
                               min={0}
                               max={crit.maxScore}
                               step="0.01"
-                              disabled={!isRoundEditable || submitting}
+                              disabled={!isRoundEditable || submitting || dictating}
                               value={value}
                               onChange={(e) => {
                                 const parsed = Number(e.target.value);
@@ -1122,7 +1135,7 @@ function JudgeWorkspaceContent() {
                         <button
                           key={chip}
                           type="button"
-                          disabled={!isRoundEditable || submitting}
+                          disabled={!isRoundEditable || submitting || dictating}
                           aria-pressed={active}
                           onClick={() =>
                             setQuickTags((curr) =>
@@ -1144,11 +1157,11 @@ function JudgeWorkspaceContent() {
                   </div>
 
                   <label className="mt-4 block">
-                    <span className="label">Judge Comment (optional)</span>
+                    <span className="label flex items-center justify-between gap-2"><span>Judge Comment (optional)</span><DictationButton key={`judge:${selectedTeam.id}:${activeRound.roundNumber}`} value={rawComment} onChange={setRawComment} onBusyChange={setDictating} disabled={!isRoundEditable || submitting || recording} /></span>
                     <textarea
                       rows={3}
                       maxLength={5000}
-                      disabled={!isRoundEditable || submitting}
+                      disabled={!isRoundEditable || submitting || dictating}
                       value={rawComment}
                       onChange={(e) => setRawComment(e.target.value)}
                       placeholder="Short feedback for the team and AI synthesis…"
@@ -1184,7 +1197,7 @@ function JudgeWorkspaceContent() {
                           ) : (
                             <button
                               type="button"
-                              disabled={!isRoundEditable || submitting}
+                              disabled={!isRoundEditable || submitting || dictating}
                               onClick={() => { void startVoiceRecording(); }}
                               className="btn min-h-9 px-3.5 py-1.5 text-xs"
                             >
@@ -1207,6 +1220,8 @@ function JudgeWorkspaceContent() {
                         </div>
                       )}
 
+                      {existingTeamEval?.voiceAudioUrl && !voiceBlob && !recording && savedAudioId(existingTeamEval.voiceAudioUrl) && <AuthAudioPlayer key={`${selectedTeam.id}:${activeRound.roundNumber}`} path={`/api/judge/audio/${savedAudioId(existingTeamEval.voiceAudioUrl)}`} token={session.token} label="Play Saved Voice Note" />}
+
                       {voicePreviewUrl && !recording && (
                         <div className="mt-3">
                           <audio controls src={voicePreviewUrl} className="h-9 w-full" />
@@ -1220,7 +1235,7 @@ function JudgeWorkspaceContent() {
 
                 <button
                   type="button"
-                  disabled={!isRoundEditable || submitting || recording || scoredStats.scoredCount === 0}
+                  disabled={!isRoundEditable || submitting || dictating || recording || scoredStats.scoredCount === 0}
                   onClick={() => { void submitEvaluation(); }}
                   className="btn-primary w-full py-4 text-base"
                 >
@@ -1244,7 +1259,7 @@ function JudgeWorkspaceContent() {
                         <button
                           key={opt.value}
                           type="button"
-                          disabled={!isRoundEditable || submitting}
+                          disabled={!isRoundEditable || submitting || dictating}
                           onClick={() => setCheckpointStatus(opt.value)}
                           className={`rounded-control border p-3 text-left transition-colors ${
                             selected ? opt.activeCls : 'border-outline bg-surface text-muted hover:text-ink'
@@ -1258,11 +1273,11 @@ function JudgeWorkspaceContent() {
                   </div>
 
                   <label className="mt-4 block">
-                    <span className="label">Mentorship Notes</span>
+                    <span className="label flex items-center justify-between gap-2"><span>Mentorship Notes</span><DictationButton key={`mentor:${selectedTeam.id}:${activeRound.roundNumber}`} value={mentorNote} onChange={setMentorNote} onBusyChange={setDictating} disabled={!isRoundEditable || submitting} /></span>
                     <textarea
                       rows={4}
                       maxLength={5000}
-                      disabled={!isRoundEditable || submitting}
+                      disabled={!isRoundEditable || submitting || dictating}
                       value={mentorNote}
                       onChange={(e) => setMentorNote(e.target.value)}
                       placeholder="What did you review, what risks exist, and how is the team progressing?"
@@ -1326,7 +1341,7 @@ function JudgeWorkspaceContent() {
 
                 <button
                   type="button"
-                  disabled={!isRoundEditable || submitting}
+                  disabled={!isRoundEditable || submitting || dictating}
                   onClick={() => { void submitMentorNote(); }}
                   className="btn-primary w-full py-3.5 text-base"
                 >

@@ -77,6 +77,23 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     const downloaded = await fetch(base + audioPath, { headers: { Authorization: `Bearer ${ja}` } });
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), audio);
     assert.equal((await fetch(base + audioPath, { headers: { Authorization: `Bearer ${jb}` } })).status, 404);
+    // Reuse the existing format-validation fixture; no transcript or audio sample is generated.
+    for (const token of [ja, mentor]) {
+      const response = await fetch(base + '/api/judge/transcribe', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'audio/mp4' }, body: audio });
+      assert.equal(response.status, 503); // Providers deliberately disabled in integration tests.
+    }
+    assert.equal((await fetch(base + '/api/judge/transcribe', { method: 'POST', headers: { Authorization: `Bearer ${ja}`, 'Content-Type': 'audio/ogg' }, body: audio })).status, 400);
+    assert.equal((await fetch(base + '/api/judge/transcribe', { method: 'POST', headers: { Authorization: `Bearer ${owner}`, 'Content-Type': 'audio/mp4' }, body: audio })).status, 403);
+    const audioId = audioPath.split('/').pop();
+    const organizerAudio = await fetch(base + `${path}/audio/${audioId}`, { headers: { Authorization: `Bearer ${owner}` } });
+    assert.equal(organizerAudio.status, 200);
+    assert.deepEqual(Buffer.from(await organizerAudio.arrayBuffer()), audio);
+    assert.equal((await fetch(base + `/api/organizer/hackathons/${otherEvent.data.id}/audio/${audioId}`, { headers: { Authorization: `Bearer ${owner}` } })).status, 404);
+    const outsider = signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() });
+    assert.equal((await fetch(base + `${path}/audio/${audioId}`, { headers: { Authorization: `Bearer ${outsider}` } })).status, 404);
+    const retried = await fetch(base + '/api/judge/audio', { method: 'POST', headers: { Authorization: `Bearer ${ja}`, 'Content-Type': 'audio/mp4', 'X-Upload-Key': uploadKey }, body: audio });
+    assert.equal((await retried.json()).data.path, audioPath);
+    assert.equal(await mongoose.connection.db!.collection('judgeAudio.files').countDocuments(), 1);
     const sync = (token: string, evaluations: unknown[]) => req('/api/judge/evaluations/sync', 'POST', { evaluations }, token);
     const timestamp = new Date().toISOString();
     assert.equal((await sync(mentor, [{ teamId: teams[0].id, scores: { pitch: 10 }, clientUpdatedAt: timestamp }])).statusCode, 403);
@@ -129,6 +146,37 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await req(`${path}/evaluations`, 'GET', undefined, alien)).statusCode, 404);
     assert.equal((await req(`${path}/teams`, 'DELETE')).statusCode, 409);
     assert.equal((await req(`${path}/teams/${teams[0].id}`, 'DELETE')).statusCode, 409);
+    assert.equal((await req(`${path}/generate-reports/status`)).data.running, false);
+    assert.equal((await req(`${path}/generate-reports/status`, 'GET', undefined, alien)).statusCode, 404);
+    const originalFetch = globalThis.fetch;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    process.env.GEMINI_API_KEY = 'test-only';
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith('https://generativelanguage.googleapis.com/')) { await barrier; return new Response('{}', { status: 503 }); }
+      return originalFetch(input, init);
+    };
+    try {
+      const started = await req(`${path}/generate-reports?async=1`, 'POST');
+      assert.equal(started.statusCode, 202);
+      assert.equal((await req(`${path}/generate-reports/status`)).data.running, true);
+      assert.equal((await req(`${path}/generate-reports?async=1`, 'POST')).statusCode, 409);
+      // An unrelated revision must not discard finished reports; changed own evidence must.
+      assert.equal((await req('/api/judge/mentor-notes', 'POST', { ...note, roundNumber: 2 }, mentor)).statusCode, 201);
+      assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, rawComment: 'Updated evaluation', clientUpdatedAt: new Date(Date.now() + 1000).toISOString() }])).statusCode, 200);
+      release();
+      let status;
+      for (let attempt = 0; attempt < 200; attempt++) {
+        status = (await req(`${path}/generate-reports/status`)).data;
+        if (!status.running) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(status.running, false);
+      assert.equal(status.completed, 3);
+      assert.equal(status.failed, 1);
+      assert.ok(status.finishedAt);
+      assert.equal(await TeamReport.countDocuments({ hackathonId: eventId }), 3);
+    } finally { release(); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
     const reports = await req(`${path}/generate-reports`, 'POST');
     assert.equal(reports.statusCode, 200, JSON.stringify(reports));
     assert.equal(reports.data.generated, 4);

@@ -35,6 +35,7 @@ export interface OfflineEvaluationOutboxItem {
   createdAt: string;
   payload: EvaluationSyncInput;
   audioBlob?: Blob;
+  audioUploadKey?: string;
 }
 
 export interface OfflineMentorOutboxItem {
@@ -176,6 +177,7 @@ export async function saveEvaluationOutboxItem(
     ...item,
     id,
     kind: 'evaluation',
+    ...(item.audioBlob ? { audioUploadKey: item.audioUploadKey ?? `${item.teamId}-${Date.now()}` } : {}),
   };
   try {
     const tx = db.transaction(OUTBOX_STORE, 'readwrite');

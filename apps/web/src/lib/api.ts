@@ -533,14 +533,13 @@ export async function staffApi<T>(path: string, options: RequestOptions = {}): P
   );
 }
 
-export async function uploadStaffAudio(blob: Blob, teamId: string): Promise<string> {
+export async function uploadStaffAudio(blob: Blob, teamId: string, uploadKey = `${teamId}-${Date.now()}`): Promise<string> {
   const session = readStaffSession();
   if (!session) {
     logoutStaff();
     throw new ApiError(401, 'Sign in to continue');
   }
   const baseMime = (blob.type || 'audio/webm').split(';')[0]!.trim().toLowerCase();
-  const uploadKey = `${teamId}-${Date.now()}`;
   const response = await fetch(`${API_BASE}/api/judge/audio`, {
     method: 'POST',
     signal: AbortSignal.timeout(90_000),
@@ -556,6 +555,29 @@ export async function uploadStaffAudio(blob: Blob, teamId: string): Promise<stri
     throw new ApiError(response.status, result?.error?.message ?? 'Audio upload failed');
   }
   return `${API_BASE}${result.data.path}`;
+}
+
+export async function transcribeStaffAudio(blob: Blob, signal?: AbortSignal): Promise<string> {
+  const session = readStaffSession();
+  if (!session) throw new ApiError(401, 'Sign in to continue');
+  if (!blob.size || blob.size > 8 * 1024 * 1024) throw new Error('Record a clip of at most 8 MB.');
+  const controller = new AbortController();
+  const cancel = (): void => controller.abort();
+  if (signal?.aborted) cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, 120000);
+  try {
+    const response = await fetch(`${API_BASE}/api/judge/transcribe`, { method: 'POST', signal: controller.signal, headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': (blob.type || 'audio/webm').split(';')[0]! }, body: blob });
+    const result = await response.json().catch(() => null) as { success?: boolean; data?: { text?: string }; error?: { message?: string } } | null;
+    if (!response.ok || !result?.success || typeof result.data?.text !== 'string') throw new ApiError(response.status, result?.error?.message ?? 'Could not transcribe recording');
+    return result.data.text;
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
+}
+
+export interface ReportJobStatus {
+  running: boolean; total: number; completed: number; failed: number;
+  startedAt: string | null; finishedAt: string | null;
+  warnings: { teamId: string; messages: string[] }[]; error: string | null;
 }
 
 export async function fetchAuthBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {

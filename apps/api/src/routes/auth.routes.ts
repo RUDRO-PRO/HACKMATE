@@ -20,12 +20,19 @@ const attempts = new Map<string, { count: number; resetAt: number }>();
 export const limitAuth: RequestHandler = (req, _res, next) => {
   const now = Date.now();
   for (const [key, entry] of attempts) if (entry.resetAt <= now) attempts.delete(key);
-  const key = req.ip ?? 'unknown';
-  const entry = attempts.get(key) ?? { count: 0, resetAt: now + 15 * 60_000 };
-  if ((!attempts.has(key) && attempts.size >= 10_000) || ++entry.count > 30) {
-    throw new ApiError(429, 'Too many authentication attempts; retry in 15 minutes');
+  const ip = req.ip ?? 'unknown';
+  const body: unknown = req.body;
+  const candidate = body && typeof body === 'object' ? ('email' in body ? body.email : 'teamCode' in body ? body.teamCode : undefined) : undefined;
+  const identifier = typeof candidate === 'string' ? candidate.trim().toLowerCase().slice(0, 254) : '';
+  const limits: [string, number][] = [[`ip:${ip}`, 300]];
+  if (identifier) limits.push([`acct:${ip}:${identifier}`, 30]);
+  for (const [key, limit] of limits) {
+    const entry = attempts.get(key) ?? { count: 0, resetAt: now + 15 * 60_000 };
+    if ((!attempts.has(key) && attempts.size >= 100_000) || ++entry.count > limit) {
+      throw new ApiError(429, 'Too many authentication attempts; retry in 15 minutes');
+    }
+    attempts.set(key, entry);
   }
-  attempts.set(key, entry);
   next();
 };
 const router = Router();

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import SwRegister from '@/components/SwRegister';
 
 export const viewport: Viewport = {
   themeColor: '#000000',
@@ -38,7 +39,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body><SwRegister />{children}</body>
     </html>
   );
 }

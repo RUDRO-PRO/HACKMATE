@@ -1,34 +1,32 @@
-import { Hackathon } from '../models/Hackathon.js';
-import { Team } from '../models/Team.js';
-import { Judge } from '../models/Judge.js';
-import { Evaluation } from '../models/Evaluation.js';
-import { MentorNote } from '../models/MentorNote.js';
+import { loadEventContext, groupBy, type EventContext } from './eventContext.service.js';
 import { ApiError } from '../middleware/auth.js';
 import { getRounds } from './rounds.service.js';
 import { evaluationTotal } from './scoring.service.js';
 
-export async function floorCoverage(hackathonId: string, roundNumber: number | 'all') {
-  const [event, teams, staff, allEvaluations, allNotes] = await Promise.all([
-    Hackathon.findById(hackathonId), Team.find({ hackathonId }), Judge.find({ hackathonId }),
-    Evaluation.find({ hackathonId }).lean(), MentorNote.find({ hackathonId }).lean(),
-  ]);
-  if (!event) throw new ApiError(404, 'Hackathon not found');
+export async function floorCoverage(hackathonId: string, roundNumber: number | 'all', preloaded?: EventContext) {
+  const { event, teams, staff, evaluations: allEvaluations, notes: allNotes } = preloaded ?? await loadEventContext(hackathonId);
   const rounds = getRounds(event);
   if (roundNumber !== 'all' && !rounds.some((r) => r.roundNumber === roundNumber)) throw new ApiError(400, 'Round does not exist');
-  const evaluations = allEvaluations.filter((e) => (roundNumber === 'all' || (e.roundNumber ?? 1) === roundNumber) && teams.some((t) => t._id.equals(e.teamId)));
+  const teamIds = new Set(teams.map((t) => t._id.toString()));
+  const staffMap = new Map(staff.map((s) => [s.id, s]));
+  const roundMap = new Map(rounds.map((r) => [r.roundNumber, r]));
+  const evaluations = allEvaluations.filter((e) => (roundNumber === 'all' || (e.roundNumber ?? 1) === roundNumber) && teamIds.has(e.teamId.toString()));
   const notes = allNotes.filter((n) => roundNumber === 'all' || n.roundNumber === roundNumber);
+  const byTeam = groupBy(evaluations, (e) => e.teamId.toString());
+  const byJudge = groupBy(evaluations, (e) => e.judgeId.toString());
+  const notesByTeam = groupBy(notes, (n) => n.teamId.toString());
   const teamCoverage = teams.map((team) => {
-    const rows = evaluations.filter((e) => e.teamId.equals(team._id));
+    const rows = byTeam.get(team._id.toString()) ?? [];
     const judges = [...new Set(rows.map((e) => e.judgeId.toString()))];
-    return { teamId: team.id, name: team.name, tableNumber: team.tableNumber, judgeCount: judges.length,
-      judgeNames: judges.map((id) => staff.find((s) => s.id === id)?.name ?? 'Former judge'),
-      mentorNoteCount: notes.filter((n) => n.teamId.equals(team._id)).length,
+    return { teamId: team._id.toString(), name: team.name, tableNumber: team.tableNumber, judgeCount: judges.length,
+      judgeNames: judges.map((id) => staffMap.get(id)?.name ?? 'Former judge'),
+      mentorNoteCount: (notesByTeam.get(team._id.toString())?.length ?? 0),
       isUnderJudged: judges.length < (event.targetJudgeCount ?? 1) };
   });
   const judgeCoverage = staff.filter((s) => (s.role ?? 'judge') === 'judge').map((judge) => {
-    const rows = evaluations.filter((e) => e.judgeId.equals(judge._id));
+    const rows = byJudge.get(judge.id) ?? [];
     const scores = rows.flatMap((e) => {
-      const round = rounds.find((r) => r.roundNumber === (e.roundNumber ?? 1));
+      const round = roundMap.get(e.roundNumber ?? 1);
       const score = round ? evaluationTotal(e.scores, round) : null;
       return score === null ? [] : [score];
     });

@@ -32,7 +32,15 @@ export default function Scanner() {
 
       let matchedTeam = null as (typeof data.bundle.teams)[number] | null;
 
-      if (trimmed.startsWith('{')) {
+      if (/^https?:\/\//i.test(trimmed)) {
+        const url = new URL(trimmed);
+        if (url.pathname.replace(/\/$/, '') !== '/judge' || url.searchParams.get('e') !== data.bundle.hackathon.id) {
+          throw new Error('This table belongs to another event or has an invalid URL');
+        }
+        const code = url.searchParams.get('t')?.trim();
+        if (!code) throw new Error('This table URL is missing its team code');
+        matchedTeam = data.bundle.teams.find((candidate) => candidate.id === code || candidate.teamCode.toUpperCase() === code.toUpperCase()) ?? null;
+      } else if (trimmed.startsWith('{')) {
         const qr = z
           .object({
             hackathonId: z.string().optional(),

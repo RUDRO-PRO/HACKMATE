@@ -14,9 +14,9 @@ import { Judge } from '../models/Judge.js';
 import { Evaluation } from '../models/Evaluation.js';
 import { MentorNote } from '../models/MentorNote.js';
 import { TeamReport } from '../models/TeamReport.js';
-import { normalizeHackathon, makeEnvelope, readReportEnvelope } from '../services/normalization.service.js';
-import { generateFeedback, judgeRedactor } from '../services/aiFeedback.service.js';
-import { auditGithub } from '../services/githubAudit.service.js';
+import { normalizeHackathon, makeEnvelope, readReportEnvelope, fallbackFeedback } from '../services/normalization.service.js';
+import { startReportJob, reportJobStatus } from '../services/reportJobs.service.js';
+import { loadEventContext, type EventContext } from '../services/eventContext.service.js';
 import organizerRounds from './organizerRounds.routes.js';
 import { roundsInput, getRounds, prepareRounds, legacyRubric, roundQuery } from '../services/rounds.service.js';
 import { floorCoverage } from '../services/coverage.service.js';
@@ -78,7 +78,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
   const credentials: (z.infer<typeof teamInput> & { pin: string; pinHash: string })[] = [];
   for (const team of teams) {
     const pin = generatePin();
-    credentials.push({ ...team, pin, pinHash: await bcrypt.hash(pin, 12) });
+    credentials.push({ ...team, pin, pinHash: await bcrypt.hash(pin, 10) });
   }
   const result = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate(
@@ -101,12 +101,13 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
   res.status(201).json({ success: true, data: result });
 });
 
-export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | 'zscore' = 'legacy', session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all') {
-  const snapshot = await normalizeHackathon(id, session, roundNumber);
+export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | 'zscore' = 'legacy', session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all', preloaded?: EventContext) {
+  const snapshot = await normalizeHackathon(id, session, roundNumber, preloaded);
   const reports = await TeamReport.find({ hackathonId: id }).session(session ?? null).select('teamId aiFeedback').lean();
+  const teamHashes = new Map(snapshot.reports.map((t) => [t.teamId, t.sourceHash]));
   const ready = new Set(reports.filter((report) => {
     const envelope = readReportEnvelope(report.aiFeedback);
-    return envelope?.sourceHash === snapshot.sourceHash && envelope.feedbackStatus === 'generated';
+    return envelope && (envelope.sourceHash === teamHashes.get(report.teamId.toString()) || envelope.sourceHash === snapshot.sourceHash) && envelope.feedbackStatus === 'generated';
   }).map((report) => report.teamId.toString()));
   return snapshot.reports.filter((team) => team.evaluationCount > 0 || snapshot.event.status === 'published')
     .sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)
@@ -218,46 +219,44 @@ router.patch('/hackathons/:id/email-schedule', async (req, res) => {
 
 router.get(['/hackathons/:id/leaderboard', '/hackathons/:id/coverage'], async (req, res) => {
   const { params, query } = validateRequest(req, empty, idParams, z.object({ limit: z.coerce.number().int().min(1).max(500).default(50), ranking: z.enum(['legacy', 'raw', 'zscore']).default('legacy'), roundNumber: roundQuery.optional() }).strict());
-  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
+  const context = await loadEventContext(params.id, undefined, req.auth!.sub);
   const roundNumber = query.roundNumber ?? 'all';
-  const coverage = await floorCoverage(params.id, roundNumber);
-  const leaderboard = (await buildLeaderboard(params.id, query.ranking, undefined, roundNumber)).slice(0, query.limit);
+  const coverage = await floorCoverage(params.id, roundNumber, context);
+  const leaderboard = (await buildLeaderboard(params.id, query.ranking, undefined, roundNumber, context)).slice(0, query.limit);
   // Preserve the array consumed by existing organizer clients unless the new query is used.
   res.json({ success: true, data: query.roundNumber !== undefined || req.path.endsWith('/coverage') ? { leaderboard, ...coverage } : leaderboard, ...coverage });
 });
 
-const generating = new Set<string>();
-router.post('/hackathons/:id/generate-reports', async (req, res) => {
+router.get('/hackathons/:id/generate-reports/status', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  if (generating.has(params.id)) throw new ApiError(409, 'Report generation is already running');
+  res.json({ success: true, data: reportJobStatus(params.id) });
+});
+router.post('/hackathons/:id/generate-reports', async (req, res) => {
+  const { params, query } = validateRequest(req, empty, idParams, z.object({ async: z.literal('1').optional() }).strict());
+  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   await requireTransactions();
-  generating.add(params.id);
-  try {
-    const snapshot = await normalizeHackathon(params.id);
-    const redact = await judgeRedactor(params.id);
-    const results: { team: typeof snapshot.reports[number]; envelope: ReturnType<typeof makeEnvelope>; audit: string; warnings: string[] }[] = [];
-    let cursor = 0;
-    await Promise.all(Array.from({ length: Math.min(3, snapshot.reports.length) }, async () => {
-      while (cursor < snapshot.reports.length) {
-        const team = snapshot.reports[cursor++]!;
-        const observations = snapshot.evaluations.filter((item) => item.teamId.toString() === team.teamId).map((item) => ({ judgeId: item.judgeId.toString(), quickTags: item.quickTags, rawComment: item.rawComment, voiceAudioUrl: item.voiceAudioUrl }));
-        const [feedback, audit] = await Promise.all([generateFeedback(params.id, observations, team.winnerGap, redact), auditGithub(team.githubUrl, team.liveUrl)]);
-        const anonymousAudit = { ...audit.audit, commitHealth: redact(audit.audit.commitHealth), summary: audit.audit.summary.map(redact) };
-        results.push({ team, envelope: makeEnvelope(team, snapshot.sourceHash, feedback.feedback, feedback.status), audit: JSON.stringify(anonymousAudit), warnings: [...feedback.warnings, ...audit.warnings] });
-      }
-    }));
-    await withTransaction(async (session) => {
-      const unchanged = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, revision: snapshot.event.revision }, { $inc: { revision: 1 } }, { session });
-      if (!unchanged) throw new ApiError(409, 'Evaluations or event data changed during generation. Retry to use the latest scores.');
-      if (results.length) await TeamReport.bulkWrite(results.map(({ team, envelope, audit }) => ({ updateOne: {
-        filter: { hackathonId: snapshot.event._id, teamId: new mongoose.Types.ObjectId(team.teamId) },
-        update: { $set: { rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore, rank: team.rank,
-          percentile: team.percentile, winnerGap: team.winnerGapTotal, aiFeedback: JSON.stringify(envelope), githubAudit: audit } }, upsert: true,
-      } })), { session });
-    });
-    res.json({ success: true, data: { generated: results.length, warnings: results.filter((result) => result.warnings.length).map((result) => ({ teamId: result.team.teamId, messages: [...new Set(result.warnings)] })) } });
-  } finally { generating.delete(params.id); }
+  const job = await startReportJob(params.id, req.auth!.sub);
+  if (query.async === '1') {
+    res.status(202).json({ success: true, data: { started: true, total: job.status.total, status: job.status } });
+  } else res.json({ success: true, data: await job.completion });
+});
+
+router.get('/hackathons/:id/audio/:audioId', async (req, res, next) => {
+  const { params } = validateRequest(req, empty, idParams.extend({ audioId: objectId }));
+  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
+  const db = mongoose.connection.db;
+  if (!db) throw new ApiError(503, 'Audio storage unavailable');
+  const bucket = new mongoose.mongo.GridFSBucket(db, { bucketName: 'judgeAudio' });
+  const file = await bucket.find({ _id: new mongoose.Types.ObjectId(params.audioId), 'metadata.hackathonId': new mongoose.Types.ObjectId(params.id) }).next();
+  if (!file) throw new ApiError(404, 'Audio not found');
+  res.setHeader('Content-Type', typeof file.metadata?.contentType === 'string' ? file.metadata.contentType : 'audio/mp4');
+  res.setHeader('Content-Length', file.length);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const stream = bucket.openDownloadStream(file._id);
+  res.on('close', () => stream.destroy());
+  stream.on('error', (error: Error) => { if (res.headersSent) res.destroy(error); else next(error); });
+  stream.pipe(res);
 });
 
 router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], async (req, res) => {
@@ -270,12 +269,12 @@ router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], asy
     if (snapshot.reports.length) await TeamReport.bulkWrite(snapshot.reports.map((team) => {
       const old = previous.find((report) => report.teamId.toString() === team.teamId);
       const envelope = old ? readReportEnvelope(old.aiFeedback) : null;
-      const unchanged = envelope?.sourceHash === snapshot.sourceHash;
+      const unchanged = envelope && (envelope.sourceHash === team.sourceHash || envelope.sourceHash === snapshot.sourceHash);
       return { updateOne: {
         filter: { hackathonId: hackathon._id, teamId: new mongoose.Types.ObjectId(team.teamId) },
         update: { $set: { rawAvgScore: team.rawAvgScore, normalizedScore: team.normalizedScore, zScore: team.zScore, rank: team.rank,
           percentile: team.percentile, winnerGap: team.winnerGapTotal,
-          aiFeedback: JSON.stringify(unchanged ? envelope : makeEnvelope(team, snapshot.sourceHash)), githubAudit: unchanged ? old!.githubAudit : '' } }, upsert: true,
+          aiFeedback: JSON.stringify(unchanged ? makeEnvelope(team, team.sourceHash, { ...envelope.feedback, winningGapSummary: JSON.stringify(envelope.winnerGap) === JSON.stringify(team.winnerGap) ? envelope.feedback.winningGapSummary : fallbackFeedback(team.winnerGap, team.evaluationCount > 0).winningGapSummary }, envelope.feedbackStatus) : makeEnvelope(team, team.sourceHash)), githubAudit: unchanged ? old!.githubAudit : '' } }, upsert: true,
       } };
     }), { session });
     return hackathon;

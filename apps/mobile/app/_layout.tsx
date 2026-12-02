@@ -74,13 +74,16 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#09090B' } }}>
-          <Stack.Protected guard={!isStaff}>
+          <Stack.Protected guard={!session}>
             <Stack.Screen name="index" />
           </Stack.Protected>
           <Stack.Protected guard={isStaff}>
             <Stack.Screen name="(judge)/home" />
             <Stack.Screen name="(judge)/scanner" />
             <Stack.Screen name="(judge)/score/[teamId]" />
+          </Stack.Protected>
+          <Stack.Protected guard={session?.role === 'team'}>
+            <Stack.Screen name="(team)" />
           </Stack.Protected>
         </Stack>
       </QueryClientProvider>

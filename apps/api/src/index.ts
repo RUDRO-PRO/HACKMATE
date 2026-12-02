@@ -1,5 +1,5 @@
 import dns from 'node:dns';
-dns.setServers(['8.8.8.8', '1.1.1.1']);
+if (process.env.NODE_ENV !== 'production') dns.setServers(['8.8.8.8', '1.1.1.1']);
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import express, { type ErrorRequestHandler } from 'express';
@@ -23,6 +23,7 @@ import { TeamReport } from './models/TeamReport.js';
 
 export const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'X-Template-Name'] }));
 const json1mb = express.json({ limit: '1mb' });
 app.use((req, res, next) => {

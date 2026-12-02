@@ -1,4 +1,4 @@
-export type Role = 'organizer' | 'judge' | 'team';
+export type Role = 'organizer' | 'judge' | 'mentor' | 'team';
 
 export interface RubricItem {
   id: string;
@@ -22,7 +22,7 @@ export interface Team {
   hackathonId: string;
   teamCode: string;
   name: string;
-  tableNumber: number;
+  tableNumber: string;
   githubUrl: string;
   liveUrl: string;
   leaderEmail: string;

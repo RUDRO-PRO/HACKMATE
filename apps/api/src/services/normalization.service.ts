@@ -6,6 +6,7 @@ import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
 import { getRounds } from './rounds.service.js';
 import { aggregateScores } from './scoring.service.js';
+import { groupBy, type EventContext } from './eventContext.service.js';
 import { Evaluation } from '../models/Evaluation.js';
 
 export const feedbackSchema = z.object({
@@ -41,11 +42,20 @@ export function fallbackFeedback(gap: WinnerGap, hasEvaluations: boolean): Feedb
   };
 }
 
-export async function normalizeHackathon(id: string, session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all') {
-  const event = await Hackathon.findById(id).select('+revision').session(session ?? null);
+export function teamSourceHash(event: EventContext['event'], team: EventContext['teams'][number], evaluations: EventContext['evaluations']): string {
+  return createHash('sha256').update(JSON.stringify({
+    rounds: getRounds(event).map(({ isActive: _active, ...round }) => round),
+    normalizationEnabled: event.normalizationEnabled,
+    team: [team._id, team.teamCode, team.githubUrl, team.liveUrl],
+    evaluations: [...evaluations].sort((a, b) => a._id.toString().localeCompare(b._id.toString())).map((e) => [e._id, e.judgeId, e.roundNumber ?? 1, Object.entries(e.scores).sort(([a], [b]) => a.localeCompare(b)), e.quickTags, e.rawComment, e.voiceAudioUrl, e.clientUpdatedAt]),
+  })).digest('hex');
+}
+
+export async function normalizeHackathon(id: string, session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all', preloaded?: Pick<EventContext, 'event' | 'teams' | 'evaluations'>) {
+  const event = preloaded?.event ?? await Hackathon.findById(id).select('+revision').session(session ?? null);
   if (!event) throw new ApiError(404, 'Hackathon not found');
-  const teams = await Team.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
-  const evaluations = await Evaluation.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
+  const teams = preloaded?.teams ?? await Team.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
+  const evaluations = preloaded?.evaluations ?? await Evaluation.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
   const teamIds = new Set(teams.map((team) => team._id.toString()));
   const valid = evaluations.filter((evaluation) => teamIds.has(evaluation.teamId.toString()));
   const allRounds = getRounds(event);
@@ -53,8 +63,11 @@ export async function normalizeHackathon(id: string, session?: mongoose.ClientSe
   if (!rounds.length) throw new ApiError(400, 'Round does not exist');
   const selected = valid.filter((e) => rounds.some((r) => r.roundNumber === (e.roundNumber ?? 1)));
   const aggregates = aggregateScores(teams.map((t) => t._id.toString()), rounds, selected);
+  const aggregateMap = new Map(aggregates.map((r) => [r.teamId, r]));
+  const evidenceByTeam = groupBy(valid, (e) => e.teamId.toString());
   const ranked = teams.map((team) => ({
-    ...aggregates.find((r) => r.teamId === team._id.toString())!,
+    ...aggregateMap.get(team._id.toString())!,
+    sourceHash: teamSourceHash(event, team, evidenceByTeam.get(team._id.toString()) ?? []),
     teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
     githubUrl: team.githubUrl, liveUrl: team.liveUrl,
   })).sort((a, b) => Number(b.evaluationCount > 0) - Number(a.evaluationCount > 0)

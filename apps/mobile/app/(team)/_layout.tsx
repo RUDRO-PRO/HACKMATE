@@ -6,7 +6,7 @@ import { Award, BarChart3, LogOut } from 'lucide-react-native';
 import { z } from 'zod';
 import { ApiError, getSession, request, scopeOf, signOut, useSession, type Session } from '../../src/lib/api';
 
-const score = z.number().min(0).max(100);
+const score = z.number().min(0).max(100.01);
 const publishedSchema = z.object({
   locked: z.literal(false), teamId: z.string(), totalScore: score, rawAvgScore: score, normalizedScore: score,
   rank: z.number().int().positive(), totalTeams: z.number().int().positive(), percentile: score, evaluationCount: z.number().int().nonnegative(),
