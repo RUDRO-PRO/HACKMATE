@@ -21,7 +21,7 @@ function parseReport(value: unknown): Result {
   const a = value.aiFeedback, audit = value.githubAudit;
   if (value.locked !== false || typeof value.teamId !== 'string' || !['totalScore', 'rawAvgScore', 'normalizedScore', 'rank', 'totalTeams', 'percentile', 'evaluationCount'].every(k => number(value[k])) || !object(value.categoryScores) || !Object.values(value.categoryScores).every(number) || !object(value.winnerGap) || !Object.values(value.winnerGap).every(x => object(x) && typeof x.label === 'string' && number(x.maxScore) && x.maxScore > 0 && number(x.teamScore) && number(x.topThreeAverage) && number(x.gap)) || !object(a) || !strings(a.workedWell) || !strings(a.marksCut) || !strings(a.nextSteps) || typeof a.winningGapSummary !== 'string' || !(audit === null || (object(audit) && typeof audit.commitHealth === 'string' && number(audit.readmeScore) && ['live', 'down', 'missing'].includes(String(audit.deploymentStatus)) && strings(audit.summary)))) throw new Error('Invalid scorecard response.');
   const result = value as unknown as Report;
-  if (!Number.isInteger(result.rank) || !Number.isInteger(result.totalTeams) || result.rank < 1 || result.rank > result.totalTeams || result.totalScore > 100 || result.percentile > 100 || Object.keys(result.categoryScores).some(k => !result.winnerGap[k])) throw new Error('Invalid scorecard values.');
+  if (!Number.isInteger(result.rank) || !Number.isInteger(result.totalTeams) || result.rank < 1 || result.rank > result.totalTeams || result.totalScore > 100.01 || result.percentile > 100.01 || Object.keys(result.categoryScores).some(k => !result.winnerGap[k])) throw new Error('Invalid scorecard values.');
   return result;
 }
 function Radar({ report }: { report: Report }) {
@@ -70,7 +70,7 @@ export default function TeamScorecard() {
   const logout = useCallback(() => { request.current?.abort(); request.current = null; setData(null); setSession(null); try { localStorage.removeItem(storageKey); } catch {} finally { router.replace('/team/login'); } }, [router]);
   const refresh = useCallback(async (current: Session) => {
     request.current?.abort(); const controller = new AbortController(); request.current = controller;
-    const timer = setTimeout(() => controller.abort(), 20000); setLoading(true); setError(''); setData(null);
+    const timer = setTimeout(() => controller.abort(), 90_000); setLoading(true); setError(''); setData(null);
     try {
       const response = await fetch(`${base}/api/team/scorecard`, { headers: { Authorization: `Bearer ${current.token}` }, signal: controller.signal, cache: 'no-store' });
       if (response.status === 401) { logout(); return; }

@@ -1,59 +1,601 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Copy, LoaderCircle, Plus, RefreshCw, ShieldCheck, UserRound, X } from 'lucide-react';
-import { api, copyText, eventPath, messageOf, useConsole, type Judge, type JudgeProgress, type Overview } from '@/lib/api';
+import {
+  Ban,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  LoaderCircle,
+  Mail,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  UserRound,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  copyText,
+  eventPath,
+  messageOf,
+  useConsole,
+  type CreatedStaff,
+  type LeaderboardResponse,
+  type Overview,
+  type StaffMember,
+  type StaffRole,
+} from '@/lib/api';
 
 export default function JudgesPage() {
   const { active } = useConsole();
-  const [judges, setJudges] = useState<JudgeProgress[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [coverage, setCoverage] = useState<LeaderboardResponse | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [tab, setTab] = useState<StaffRole>('judge');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [modalError, setModalError] = useState('');
-  const [created, setCreated] = useState<(Judge & { pin: string }) | null>(null);
+  const [inviteRole, setInviteRole] = useState<StaffRole>('judge');
+  const [created, setCreated] = useState<CreatedStaff | null>(null);
   const [copied, setCopied] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
+
   useEffect(() => {
-    if (!active) { setLoading(false); return; }
-    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
+    if (!active) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
     const load = async (): Promise<void> => {
       try {
         if (document.visibilityState === 'visible') {
-          const [list, stats] = await Promise.all([api<JudgeProgress[]>(`${eventPath(active.id)}/judges`, { signal: controller.signal }), api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal })]);
-          if (!controller.signal.aborted) { setJudges(list); setOverview(stats); setError(''); }
+          const [list, stats, cov] = await Promise.all([
+            api<StaffMember[]>(`${eventPath(active.id)}/staff`, { signal: controller.signal }),
+            api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal }),
+            api<LeaderboardResponse>(`${eventPath(active.id)}/coverage?roundNumber=all`, { signal: controller.signal }),
+          ]);
+          if (!controller.signal.aborted) {
+            setStaff(list);
+            setOverview(stats);
+            setCoverage(cov);
+            setError('');
+          }
         }
-      } catch (reason) { if (!controller.signal.aborted) setError(messageOf(reason)); }
-      finally { if (!controller.signal.aborted) { setLoading(false); timer = setTimeout(() => { void load(); }, 15_000); } }
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(messageOf(reason));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          timer = setTimeout(() => { void load(); }, 15_000);
+        }
+      }
     };
-    void load(); return () => { controller.abort(); clearTimeout(timer); };
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [active?.id, refresh]);
-  function close(): void { if (!busy) { dialog.current?.close(); setCreated(null); setModalError(''); setCopied(false); } }
-  async function invite(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault(); if (!active || locked.current) return;
-    const values = new FormData(event.currentTarget); locked.current = true; setBusy(true); setModalError('');
-    try {
-      const result = await api<Judge & { pin: string }>(`${eventPath(active.id)}/judges`, { method: 'POST', body: { name: String(values.get('name')).trim(), email: String(values.get('email')).trim().toLowerCase() } });
-      setCreated(result); setRefresh((value) => value + 1);
-    } catch (reason) { setModalError(messageOf(reason)); } finally { locked.current = false; setBusy(false); }
+
+  function openInvite(defaultRole: StaffRole): void {
+    setCreated(null);
+    setModalError('');
+    setCopied(false);
+    setInviteRole(defaultRole);
+    dialog.current?.showModal();
   }
-  if (!active) return <section className="panel p-8"><h2 className="text-xl font-bold">Create your first hackathon</h2><p className="mt-2 text-muted">Judges are assigned to an event.</p><Link href="/organizer/setup" className="btn-primary mt-5">Open Setup & Teams</Link></section>;
-  const total = overview?.totalTeams ?? 0;
-  return <div className="space-y-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><p className="font-mono text-xs uppercase tracking-wider text-amber">{judges.filter((judge) => judge.verified).length} VERIFIED JUDGES • {total * judges.filter((judge) => judge.verified).length} POSSIBLE EVALUATIONS</p><p className="mt-2 text-sm text-muted">Every verified judge can score every team. Updates every 15 seconds.</p></div><div className="flex gap-3"><button aria-label="Refresh judges" onClick={() => setRefresh((value) => value + 1)} className="btn"><RefreshCw size={16} /></button><button disabled={(overview?.hackathon.status ?? active.status) === 'published'} className="btn-primary" onClick={() => { setCreated(null); setModalError(''); setCopied(false); dialog.current?.showModal(); }}><Plus size={17} />Invite Judge & Generate PIN</button></div></div>
-    {error && <p role="alert" className="error">{error} Previously loaded data may be stale.</p>}
-    {loading ? <div className="panel grid min-h-56 place-items-center"><LoaderCircle className="animate-spin text-amber" aria-label="Loading judges" /></div> : judges.length === 0 ? <div className="panel p-12 text-center"><ShieldCheck className="mx-auto mb-4 text-amber" size={32} /><h2 className="text-xl font-bold">Your judging panel starts here</h2><p className="mt-2 text-sm text-muted">Add a judge to create their verified account and one-time PIN.</p></div> : <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">{judges.map((judge) => {
-      const percentage = total ? Math.min(100, Math.round(judge.evaluationCount / total * 100)) : 0;
-      return <article key={judge.id} className="panel p-5"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="rounded-full border border-outline bg-raised p-3 text-amber"><UserRound size={22} /></span><div className="min-w-0"><h2 className="truncate font-bold">{judge.name}</h2><p className="mt-1 truncate text-xs text-muted" title={judge.email}>{judge.email}</p></div></div><span className={`pill shrink-0 border-0 ${judge.verified ? 'bg-emerald-dim text-emerald-ink' : 'text-muted'}`}><CheckCircle2 size={13} />{judge.verified ? 'Verified' : 'Unverified'}</span></div>
-        <div className="mt-6 flex items-center justify-between font-mono text-sm"><span>{judge.evaluationCount} / {total} <span className="text-xs text-muted">teams judged</span></span><span className={percentage === 100 ? 'text-emerald' : 'text-amber'}>{percentage}%</span></div><div role="progressbar" aria-label={`${judge.name} judging progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage} className="mt-3 h-2 overflow-hidden rounded-full bg-raised"><div className={`h-full rounded-full ${percentage === 100 ? 'bg-emerald' : 'bg-amber'}`} style={{ width: `${percentage}%` }} /></div><div className="mt-5 flex items-center justify-between gap-3 border-t border-outline pt-4"><span className="font-mono text-xs text-muted">{judge.id.slice(-8).toUpperCase()}</span><span className="text-xs text-muted">{judge.lastSyncedAt ? `Synced ${new Date(judge.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Awaiting first evaluation'}</span></div>
-      </article>;
-    })}</div>}
-    <dialog ref={dialog} onCancel={(event) => { if (busy) event.preventDefault(); else { setCreated(null); setModalError(''); } }} aria-labelledby="invite-title"><div className="mb-6 flex items-center justify-between gap-3"><h2 id="invite-title" className="text-lg font-bold">Invite Judge & Generate PIN</h2><button disabled={busy} onClick={close} aria-label="Close invitation" className="rounded-full border border-outline bg-raised p-2"><X size={18} /></button></div>
-      {created ? <div className="space-y-5"><span className="pill bg-emerald-dim text-emerald-ink"><CheckCircle2 size={14} />Verified account created</span><div><p className="font-semibold">{created.name}</p><p className="mt-1 text-sm text-muted">{created.email}</p></div><div className="flex items-center justify-between gap-4 rounded-control border border-outline bg-surface p-4"><div><p className="label">6-CHARACTER JUDGE PIN</p><p className="select-all font-mono text-3xl tracking-widest text-amber">{created.pin}</p></div><button className="btn" onClick={() => { void copyText(created.pin).then(() => setCopied(true)).catch((reason: unknown) => setModalError(messageOf(reason))); }}><Copy size={16} />{copied ? 'Copied' : 'Copy'}</button></div><p className="text-sm leading-6 text-muted">Shown only once. Share the PIN, email, and event ID with this judge. No invitation email is sent automatically.</p><p className="break-all rounded-control bg-raised p-3 font-mono text-xs">Event ID: {active.id}</p><button className="btn-primary w-full" onClick={close}>Done</button></div> : <form onSubmit={(event) => { void invite(event); }} className="space-y-4"><label className="block"><span className="label">Judge full name</span><input name="name" required maxLength={120} autoComplete="name" autoFocus /></label><label className="block"><span className="label">Judge email</span><input name="email" type="email" required maxLength={254} autoComplete="email" /></label><p className="text-xs leading-5 text-muted">A secure PIN will be generated after the account is created.</p><button className="btn-primary w-full" disabled={busy}>{busy && <LoaderCircle className="animate-spin" size={17} />}Create Verified Judge</button></form>}
-      {modalError && <p role="alert" className="error mt-4">{modalError}</p>}
-    </dialog>
-  </div>;
+
+  function closeDialog(): void {
+    if (busy) return;
+    dialog.current?.close();
+    setCreated(null);
+    setModalError('');
+    setCopied(false);
+  }
+
+  async function invite(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!active || locked.current) return;
+    const values = new FormData(event.currentTarget);
+    const expertiseRaw = String(values.get('expertise') ?? '').trim();
+    const expertise = expertiseRaw
+      ? expertiseRaw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30)
+      : [];
+    locked.current = true;
+    setBusy(true);
+    setModalError('');
+    try {
+      const result = await api<CreatedStaff>(`${eventPath(active.id)}/staff`, {
+        method: 'POST',
+        body: {
+          name: String(values.get('name')).trim(),
+          email: String(values.get('email')).trim().toLowerCase(),
+          role: inviteRole,
+          track: String(values.get('track') ?? '').trim(),
+          expertise,
+        },
+      });
+      setCreated(result);
+      setTab(result.role);
+      setRefresh((value) => value + 1);
+    } catch (reason) {
+      setModalError(messageOf(reason));
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function revokeStaff(member: StaffMember): Promise<void> {
+    if (!active || revokingId) return;
+    setRevokingId(member.id);
+    setError('');
+    setNotice('');
+    try {
+      await api<{ id: string; revoked: true }>(`${eventPath(active.id)}/staff/${encodeURIComponent(member.id)}`, {
+        method: 'DELETE',
+      });
+      setConfirmRevokeId(null);
+      setNotice(`Revoked ${member.role} access for ${member.name}. Active tokens are blocked immediately; historical notes and scores remain intact.`);
+      setRefresh((value) => value + 1);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
+  const judges = useMemo(() => staff.filter((s) => s.role === 'judge'), [staff]);
+  const mentors = useMemo(() => staff.filter((s) => s.role === 'mentor'), [staff]);
+  const activeJudgesCount = judges.filter((s) => s.verified && !s.revokedAt).length;
+  const activeMentorsCount = mentors.filter((s) => s.verified && !s.revokedAt).length;
+  const visibleStaff = tab === 'judge' ? judges : mentors;
+
+  const judgeAvgMap = useMemo(() => {
+    const map = new Map<string, number | null>();
+    for (const jc of coverage?.judgeCoverage ?? []) {
+      map.set(jc.judgeId, jc.averageRawScore);
+    }
+    return map;
+  }, [coverage]);
+
+  if (!active) {
+    return (
+      <section className="panel p-8">
+        <h2 className="text-xl font-bold">Create your first hackathon</h2>
+        <p className="mt-2 text-muted">Judges and mentors are assigned to an active event.</p>
+        <Link href="/organizer/setup" className="btn-primary mt-5">
+          Open Setup &amp; Teams
+        </Link>
+      </section>
+    );
+  }
+
+  const totalTeams = coverage?.summary.totalTeams ?? overview?.totalTeams ?? 0;
+  const isPublished = (overview?.hackathon.status ?? active.status) === 'published';
+
+  return (
+    <div className="space-y-6">
+      {/* Header Controls & Tabs */}
+      <div className="panel flex flex-wrap items-center justify-between gap-4 p-5">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-control border border-outline bg-surface p-1">
+              <button
+                type="button"
+                onClick={() => setTab('judge')}
+                aria-pressed={tab === 'judge'}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold ${
+                  tab === 'judge' ? 'bg-amber text-surface' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <ClipboardCheck size={16} />
+                Judges
+                <span className={`rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'judge' ? 'bg-surface/20 text-surface' : 'bg-raised text-ink'}`}>
+                  {activeJudgesCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('mentor')}
+                aria-pressed={tab === 'mentor'}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold ${
+                  tab === 'mentor' ? 'bg-sky-400 text-surface' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <UserCheck size={16} />
+                Mentors
+                <span className={`rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'mentor' ? 'bg-surface/20 text-surface' : 'bg-raised text-ink'}`}>
+                  {activeMentorsCount}
+                </span>
+              </button>
+            </div>
+          </div>
+          <p className="text-xs text-muted">
+            Staff sign in with only their email + 6-character PIN at{' '}
+            <Link href="/judge/login" className="font-mono text-amber underline">
+              /judge/login
+            </Link>{' '}
+            (no Event ID required). Updates every 15s.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            aria-label="Refresh staff list"
+            onClick={() => setRefresh((value) => value + 1)}
+            className="btn"
+          >
+            <RefreshCw size={16} />
+          </button>
+          <button
+            type="button"
+            disabled={isPublished}
+            className="btn-primary"
+            onClick={() => openInvite(tab)}
+          >
+            <Plus size={17} />
+            Invite {tab === 'mentor' ? 'Mentor' : 'Judge'}
+          </button>
+        </div>
+      </div>
+
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="notice border-emerald/30 text-emerald-ink">{notice}</p>}
+
+      {loading ? (
+        <div className="panel grid min-h-56 place-items-center">
+          <LoaderCircle className="animate-spin text-amber" aria-label="Loading staff" />
+        </div>
+      ) : visibleStaff.length === 0 ? (
+        <div className="panel p-12 text-center">
+          <ShieldCheck className="mx-auto mb-4 text-amber" size={32} />
+          <h2 className="text-xl font-bold">
+            No {tab === 'mentor' ? 'mentors' : 'judges'} invited yet
+          </h2>
+          <p className="mt-2 text-sm text-muted">
+            Invite a {tab} by email to generate their 6-character access PIN and track floor coverage.
+          </p>
+          {!isPublished && (
+            <button type="button" onClick={() => openInvite(tab)} className="btn-primary mt-5">
+              <Plus size={16} />
+              Invite {tab === 'mentor' ? 'Mentor' : 'Judge'}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">
+          {visibleStaff.map((member) => {
+            const isRevoked = Boolean(member.revokedAt) || !member.verified;
+            const percentage = totalTeams ? Math.min(100, Math.round((member.totalTeams / totalTeams) * 100)) : 0;
+            const avgScore = member.role === 'judge' ? judgeAvgMap.get(member.id) ?? null : null;
+
+            return (
+              <article
+                key={member.id}
+                className={`panel flex flex-col justify-between p-5 ${isRevoked ? 'opacity-65' : ''}`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className={`rounded-full border border-outline bg-raised p-3 ${
+                          isRevoked ? 'text-rose' : member.role === 'mentor' ? 'text-sky-400' : 'text-amber'
+                        }`}
+                      >
+                        <UserRound size={22} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="truncate font-bold">{member.name}</h2>
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                              member.role === 'mentor'
+                                ? 'bg-sky-500/15 text-sky-400'
+                                : 'bg-amber-dim text-amber'
+                            }`}
+                          >
+                            {member.role}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-xs text-muted" title={member.email}>
+                          {member.email}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`pill shrink-0 border-0 ${
+                        isRevoked
+                          ? 'bg-rose-dim text-rose'
+                          : 'bg-emerald-dim text-emerald-ink'
+                      }`}
+                    >
+                      {isRevoked ? <ShieldAlert size={13} /> : <CheckCircle2 size={13} />}
+                      {isRevoked ? 'Revoked' : 'Active'}
+                    </span>
+                  </div>
+
+                  {/* Track & Expertise */}
+                  {(member.track || member.expertise.length > 0) && (
+                    <div className="mt-4 flex flex-wrap gap-1.5">
+                      {member.track && (
+                        <span className="rounded-md border border-amber/30 bg-amber-dim px-2 py-0.5 text-[11px] font-medium text-amber">
+                          Track: {member.track}
+                        </span>
+                      )}
+                      {member.expertise.map((skill) => (
+                        <span key={skill} className="rounded-md border border-outline bg-raised px-2 py-0.5 text-[11px] text-muted">
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Activity Stats */}
+                  <div className="mt-5 grid grid-cols-3 gap-2 rounded-control border border-outline bg-surface p-3 text-center">
+                    <div>
+                      <p className="font-mono text-[10px] uppercase text-muted">
+                        {member.role === 'mentor' ? 'Teams Mentored' : 'Teams Judged'}
+                      </p>
+                      <p className="mt-1 font-mono text-base font-bold text-ink">
+                        {member.totalTeams}
+                        <span className="text-xs font-normal text-muted">/{totalTeams}</span>
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-mono text-[10px] uppercase text-muted">
+                        {member.role === 'mentor' ? 'Check-ins' : 'Evaluations'}
+                      </p>
+                      <p className="mt-1 font-mono text-base font-bold text-ink">{member.evaluationCount}</p>
+                    </div>
+                    <div>
+                      <p className="font-mono text-[10px] uppercase text-muted">
+                        {member.role === 'mentor' ? 'Rounds' : 'Avg Score'}
+                      </p>
+                      <p className="mt-1 font-mono text-base font-bold text-amber">
+                        {member.role === 'mentor'
+                          ? member.rounds.length
+                          : avgScore !== null
+                            ? avgScore.toFixed(1)
+                            : '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="mt-4">
+                    <div className="flex items-center justify-between font-mono text-xs text-muted">
+                      <span>Floor Coverage</span>
+                      <span className={percentage === 100 ? 'text-emerald' : 'text-amber'}>{percentage}%</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label={`${member.name} floor coverage`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={percentage}
+                      className="mt-2 h-1.5 overflow-hidden rounded-full bg-raised"
+                    >
+                      <div
+                        className={`h-full rounded-full ${
+                          percentage === 100 ? 'bg-emerald' : member.role === 'mentor' ? 'bg-sky-400' : 'bg-amber'
+                        }`}
+                        style={{ width: `${percentage}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Per-Round Breakdown */}
+                  {member.rounds.length > 0 && (
+                    <div className="mt-4 flex flex-wrap gap-1.5">
+                      {member.rounds.map((r) => (
+                        <span
+                          key={r.roundNumber}
+                          className="rounded border border-outline bg-raised px-2 py-1 font-mono text-[11px] text-muted"
+                        >
+                          R{r.roundNumber}: <strong className="text-ink">{r.teamCount}</strong>{' '}
+                          {r.teamCount === 1 ? 'team' : 'teams'} ({r.count}{' '}
+                          {member.role === 'mentor' ? 'notes' : 'evals'})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer: Timestamp & Confirmable Revoke */}
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-outline pt-4">
+                  <span className="text-xs text-muted">
+                    {member.lastActivityAt
+                      ? `Last active ${new Date(member.lastActivityAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      : 'Awaiting first check-in'}
+                  </span>
+
+                  {!isRevoked ? (
+                    confirmRevokeId === member.id ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={revokingId === member.id}
+                          onClick={() => { void revokeStaff(member); }}
+                          className="rounded-lg border border-rose/50 bg-rose-dim px-3 py-1.5 text-xs font-semibold text-rose hover:bg-rose/20"
+                        >
+                          {revokingId === member.id ? 'Revoking…' : 'Confirm Revoke'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={revokingId === member.id}
+                          onClick={() => setConfirmRevokeId(null)}
+                          className="rounded-lg border border-outline bg-raised px-2.5 py-1.5 text-xs text-muted hover:text-ink"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRevokeId(member.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-outline bg-raised px-3 py-1.5 text-xs font-semibold text-muted hover:border-rose/40 hover:text-rose"
+                      >
+                        <Ban size={13} />
+                        Revoke
+                      </button>
+                    )
+                  ) : (
+                    <span className="font-mono text-[11px] text-rose">
+                      Revoked {member.revokedAt ? new Date(member.revokedAt).toLocaleDateString() : ''}
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Invite Judge / Mentor Modal */}
+      <dialog
+        ref={dialog}
+        onCancel={(event) => {
+          if (busy) event.preventDefault();
+          else closeDialog();
+        }}
+        aria-labelledby="invite-title"
+      >
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <h2 id="invite-title" className="text-lg font-bold">
+            Invite Staff &amp; Generate PIN
+          </h2>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={closeDialog}
+            aria-label="Close invitation"
+            className="rounded-full border border-outline bg-raised p-2 hover:text-amber"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {created ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="pill bg-emerald-dim text-emerald-ink">
+                <CheckCircle2 size={14} />
+                {created.role === 'mentor' ? 'Mentor' : 'Judge'} invitation active
+              </span>
+              <span className="pill font-mono text-xs text-muted">
+                <Mail size={13} />
+                Email: {created.emailStatus}
+              </span>
+            </div>
+
+            <div>
+              <p className="font-semibold">{created.name}</p>
+              <p className="mt-1 text-sm text-muted">{created.email}</p>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-control border border-outline bg-surface p-4">
+              <div>
+                <p className="label">6-CHARACTER ACCESS PIN</p>
+                <p className="select-all font-mono text-3xl tracking-widest text-amber">{created.pin}</p>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  void copyText(created.pin)
+                    .then(() => setCopied(true))
+                    .catch((reason: unknown) => setModalError(messageOf(reason)));
+                }}
+              >
+                <Copy size={16} />
+                {copied ? 'Copied' : 'Copy PIN'}
+              </button>
+            </div>
+
+            <div className="notice text-xs leading-6">
+              <strong className="text-ink">Zero-friction login:</strong> Staff log in using only their{' '}
+              <strong className="text-ink">email + PIN</strong> at{' '}
+              <span className="font-mono text-amber">/judge/login</span> — no Event ID is required.
+              {created.emailStatus !== 'sent' && ' SMTP email delivery is inactive or failed; share this PIN directly.'}
+            </div>
+
+            <button type="button" className="btn-primary w-full" onClick={closeDialog}>
+              Done
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={(event) => { void invite(event); }} className="space-y-4">
+            <div>
+              <span className="label">Staff Role</span>
+              <div className="grid grid-cols-2 gap-2 rounded-control border border-outline bg-surface p-1">
+                {(['judge', 'mentor'] as const).map((roleOption) => (
+                  <button
+                    key={roleOption}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setInviteRole(roleOption)}
+                    className={`rounded-lg py-2.5 text-xs font-bold uppercase tracking-wider ${
+                      inviteRole === roleOption
+                        ? roleOption === 'mentor'
+                          ? 'bg-sky-400 text-surface'
+                          : 'bg-amber text-surface'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {roleOption}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="block">
+              <span className="label">Full name</span>
+              <input name="name" required maxLength={120} autoComplete="name" autoFocus placeholder="e.g. Dr. Maya Lin" />
+            </label>
+
+            <label className="block">
+              <span className="label">Email address</span>
+              <input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="maya@example.com" />
+            </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">Track (optional)</span>
+                <input name="track" maxLength={120} placeholder="e.g. AI / Systems" />
+              </label>
+              <label className="block">
+                <span className="label">Expertise (optional, comma-separated)</span>
+                <input name="expertise" maxLength={300} placeholder="e.g. ML, Pitch, UX" />
+              </label>
+            </div>
+
+            <p className="text-xs leading-5 text-muted">
+              Generates a 6-character PIN immediately. Staff sign in at <span className="font-mono text-amber">/judge/login</span> using only their email and PIN.
+            </p>
+
+            <button type="submit" className="btn-primary w-full" disabled={busy}>
+              {busy && <LoaderCircle className="animate-spin" size={17} />}
+              Invite {inviteRole === 'mentor' ? 'Mentor' : 'Judge'} &amp; Generate PIN
+            </button>
+          </form>
+        )}
+
+        {modalError && <p role="alert" className="error mt-4">{modalError}</p>}
+      </dialog>
+    </div>
+  );
 }

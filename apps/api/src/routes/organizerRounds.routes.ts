@@ -98,4 +98,31 @@ router.get('/hackathons/:id/mentor-notes', async (req, res) => {
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   res.json({ success: true, data: await MentorNote.find({ hackathonId: params.id, ...query }).sort({ createdAt: -1 }) });
 });
+
+router.get('/hackathons/:id/evaluations', async (req, res) => {
+  const { params, query } = validateRequest(req, empty, paramsSchema, z.object({ roundNumber: z.coerce.number().int().min(1).max(5).optional(), teamId: objectId.optional() }).strict());
+  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
+  const filter: Record<string, unknown> = { hackathonId: params.id };
+  if (query.roundNumber) filter.roundNumber = query.roundNumber;
+  if (query.teamId) filter.teamId = query.teamId;
+  const [evaluations, staff] = await Promise.all([
+    Evaluation.find(filter).sort({ updatedAt: -1 }).lean(),
+    Judge.find({ hackathonId: params.id }).select('name email role verified revokedAt').lean(),
+  ]);
+  const staffMap = new Map(staff.map((s) => [s._id.toString(), s]));
+  res.json({ success: true, data: evaluations.map((e) => ({
+    id: e._id.toString(),
+    hackathonId: e.hackathonId.toString(),
+    teamId: e.teamId.toString(),
+    judgeId: e.judgeId.toString(),
+    judgeName: staffMap.get(e.judgeId.toString())?.name ?? 'Former judge',
+    roundNumber: e.roundNumber ?? 1,
+    scores: e.scores,
+    quickTags: e.quickTags ?? [],
+    rawComment: e.rawComment ?? '',
+    voiceAudioUrl: e.voiceAudioUrl ?? '',
+    clientUpdatedAt: e.clientUpdatedAt instanceof Date ? e.clientUpdatedAt.toISOString() : e.clientUpdatedAt,
+    updatedAt: e.updatedAt instanceof Date ? e.updatedAt.toISOString() : e.updatedAt,
+  })) });
+});
 export default router;

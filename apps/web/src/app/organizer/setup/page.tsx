@@ -1,185 +1,1438 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import Papa from 'papaparse';
-import { parseRoster } from '@/lib/roster';
-import { Check, Copy, Download, Eye, EyeOff, FileSpreadsheet, LoaderCircle, Plus, QrCode, Trash2, UploadCloud } from 'lucide-react';
-import type { RubricItem } from '@hackmate/shared/types';
-import { api, copyText, eventPath, messageOf, useConsole, type Credential, type Hackathon, type SavedTeam, type TeamInput } from '@/lib/api';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Layers,
+  LoaderCircle,
+  MapPin,
+  Plus,
+  QrCode,
+  Radio,
+  Search,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  copyText,
+  eventPath,
+  messageOf,
+  useConsole,
+  type Credential,
+  type Hackathon,
+  type Overview,
+  type RoundInput,
+  type SavedTeam,
+  type StaffMember,
+  type TeamInput,
+} from '@/lib/api';
+import {
+  CANONICAL_FIELDS,
+  inspectCsv,
+  serializeColumnMapping,
+  validateMappedRoster,
+  type CanonicalField,
+  type ColumnMapping,
+  type InspectedCsv,
+} from '@/lib/roster';
 
-const initialRubric: RubricItem[] = [
-  { id: 'pitching', label: 'Pitching', maxScore: 25 }, { id: 'deployment', label: 'Deployment', maxScore: 25 },
-  { id: 'tech', label: 'Tech Stack', maxScore: 25 }, { id: 'innovation', label: 'Innovation', maxScore: 25 },
-];
+function makeCriterionId(): string {
+  return `crit_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+}
+
+function defaultRoundsDraft(): RoundInput[] {
+  return [
+    {
+      roundNumber: 1,
+      name: 'Round 1 · Pitch & Prototype',
+      weight: 1,
+      criteria: [
+        { id: 'pitching', name: 'Pitching', maxScore: 25 },
+        { id: 'deployment', name: 'Deployment', maxScore: 25 },
+        { id: 'tech', name: 'Tech Stack', maxScore: 25 },
+        { id: 'innovation', name: 'Innovation', maxScore: 25 },
+      ],
+    },
+  ];
+}
+
+function toRoundInputs(event: Hackathon | null): RoundInput[] {
+  if (!event?.rounds?.length) return defaultRoundsDraft();
+  return event.rounds.map((round, idx) => ({
+    roundNumber: idx + 1,
+    name: round.name,
+    weight: round.weight || 1,
+    criteria: round.criteria.map((c) => ({ id: c.id, name: c.name, maxScore: c.maxScore })),
+  }));
+}
 
 export default function SetupPage() {
-  const { active, refreshEvents } = useConsole();
-  const [rubric, setRubric] = useState<RubricItem[]>(initialRubric);
+  const { active, events, refreshEvents } = useConsole();
+
+  // Command bar & readiness state
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [staffCount, setStaffCount] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  // Create New Hackathon form state
+  const [createRounds, setCreateRounds] = useState<RoundInput[]>(defaultRoundsDraft);
+
+  // Active Event Multi-Round Builder state
+  const [rounds, setRounds] = useState<RoundInput[]>(defaultRoundsDraft);
+  const [targetJudgeCount, setTargetJudgeCount] = useState(1);
+
+  // Flexible CSV Importer state
   const [csv, setCsv] = useState('');
+  const [inspected, setInspected] = useState<InspectedCsv | null>(null);
+  const [columnMapping, setColumnMapping] = useState<ColumnMapping>({});
   const [parsed, setParsed] = useState<TeamInput[]>([]);
+  const [csvError, setCsvError] = useState('');
+
+  // Saved Roster state
   const [roster, setRoster] = useState<SavedTeam[]>([]);
-  const credentials: Credential[] = roster.flatMap((team) => team.pin ? [{ ...team, pin: team.pin, qrPayload: team.teamCode }] : []);
+  const [rosterSearch, setRosterSearch] = useState('');
   const [loadingRoster, setLoadingRoster] = useState(false);
   const [rosterError, setRosterError] = useState('');
   const [reload, setReload] = useState(0);
-  const mounted = useRef(false);
-  const draftKey = active ? `hackmate.roster-draft:${active.id}` : null;
   const [revealed, setRevealed] = useState(false);
+
+  // Global action feedback
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [dragging, setDragging] = useState(false);
+
+  const mounted = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const importLock = useRef(false);
-  const total = rubric.reduce((sum, item) => sum + item.maxScore, 0);
-  const validRubric = Math.abs(total - 100) < 1e-8 && rubric.length > 0 && rubric.every((item) => item.label.trim() && item.maxScore > 0 && item.maxScore <= 100);
+  const createDialog = useRef<HTMLDialogElement>(null);
+
+  const draftKey = active ? `hackmate.roster-draft:${active.id}` : null;
+  const credentials: Credential[] = roster.flatMap((team) =>
+    team.pin
+      ? [{ id: team.id, name: team.name, tableNumber: team.tableNumber, teamCode: team.teamCode, pin: team.pin, qrPayload: JSON.stringify({ hackathonId: team.hackathonId, teamId: team.id, teamCode: team.teamCode }) }]
+      : [],
+  );
+
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  // Automatically open creation dialog when organizer has zero events
   useEffect(() => {
-    setCsv(''); setParsed([]); setError(''); setNotice(''); setRevealed(false);
+    if (events.length === 0) setCreateOpen(true);
+  }, [events.length]);
+
+  useEffect(() => {
+    if (createOpen) {
+      if (!createDialog.current?.open) createDialog.current?.showModal();
+    } else if (createDialog.current?.open) {
+      createDialog.current?.close();
+    }
+  }, [createOpen]);
+
+  // Sync round builder when active event changes
+  useEffect(() => {
+    setRounds(toRoundInputs(active));
+    setTargetJudgeCount(active?.targetJudgeCount ?? 1);
+  }, [active]);
+
+  // Restore per-event CSV draft from sessionStorage
+  useEffect(() => {
+    setCsv('');
+    setInspected(null);
+    setColumnMapping({});
+    setParsed([]);
+    setCsvError('');
+    setError('');
+    setNotice('');
+    setRevealed(false);
+    setRosterSearch('');
     if (!draftKey) return;
     try {
-      const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null') as { csv?: unknown; validated?: boolean } | null;
-      if (typeof draft?.csv === 'string') {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as { csv?: unknown; columnMapping?: unknown } | null;
+      if (typeof draft?.csv === 'string' && draft.csv.trim()) {
         setCsv(draft.csv);
-        if (draft.validated) { try { setParsed(parseRoster(draft.csv)); } catch { /* Revalidate edited or obsolete drafts. */ } }
+        try {
+          const info = inspectCsv(draft.csv);
+          setInspected(info);
+          const restoredMap =
+            draft.columnMapping && typeof draft.columnMapping === 'object' && !Array.isArray(draft.columnMapping)
+              ? (draft.columnMapping as ColumnMapping)
+              : info.autoMapping;
+          setColumnMapping(restoredMap);
+        } catch (reason) {
+          setCsvError(messageOf(reason));
+        }
       }
-    } catch { setError('Draft storage is unavailable in this browser. Keep a copy of your CSV.'); }
+    } catch {
+      setError('Draft storage is unavailable in this browser. Keep a copy of your CSV.');
+    }
   }, [draftKey]);
+
+  // Load saved teams, overview, and staff count for active event
   useEffect(() => {
-    setRoster([]); setRosterError('');
+    setRoster([]);
+    setRosterError('');
+    setOverview(null);
+    setStaffCount(0);
     if (!active) return;
     const controller = new AbortController();
     setLoadingRoster(true);
-    void api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { signal: controller.signal, timeout: 120_000 })
-      .then((teams) => { if (!controller.signal.aborted) setRoster(teams); })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setRosterError(messageOf(reason)); })
-      .finally(() => { if (!controller.signal.aborted) setLoadingRoster(false); });
+    void Promise.all([
+      api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { signal: controller.signal, timeout: 120_000 }),
+      api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal, timeout: 120_000 }),
+      api<StaffMember[]>(`${eventPath(active.id)}/staff`, { signal: controller.signal, timeout: 120_000 }),
+    ])
+      .then(([teams, ov, staff]) => {
+        if (controller.signal.aborted) return;
+        setRoster(teams);
+        setOverview(ov);
+        setStaffCount(staff.filter((s) => s.verified && !s.revokedAt).length);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setRosterError(messageOf(reason));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingRoster(false);
+      });
     return () => controller.abort();
   }, [active?.id, reload]);
 
-  function saveDraft(value: string, validated = false): void {
-    setCsv(value);
+  // Re-validate mapped preview whenever inspected CSV, mapping, or saved roster updates
+  useEffect(() => {
+    if (!inspected) {
+      setParsed([]);
+      return;
+    }
+    try {
+      const validated = validateMappedRoster(
+        inspected.headers,
+        inspected.rows,
+        columnMapping,
+        roster.map((team) => team.tableNumber),
+      );
+      setParsed(validated);
+      setCsvError('');
+    } catch (reason) {
+      setParsed([]);
+      setCsvError(messageOf(reason));
+    }
+  }, [inspected, columnMapping, roster]);
+
+  function saveDraft(nextCsv: string, nextMapping: ColumnMapping): void {
     if (!draftKey) return;
     try {
-      if (value) sessionStorage.setItem(draftKey, JSON.stringify({ csv: value, validated }));
-      else sessionStorage.removeItem(draftKey);
-    } catch { setError('Draft could not be saved in this browser. Keep a copy of your CSV.'); }
+      if (nextCsv) {
+        sessionStorage.setItem(draftKey, JSON.stringify({ csv: nextCsv, columnMapping: nextMapping }));
+      } else {
+        sessionStorage.removeItem(draftKey);
+      }
+    } catch {
+      setError('Draft could not be saved in this browser. Keep a copy of your CSV.');
+    }
   }
 
-  async function create(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault(); if (busy || !validRubric) return;
-    const form = new FormData(event.currentTarget);
-    setBusy('create'); setError('');
+  function handleCsvChange(value: string, overrideMapping?: ColumnMapping): void {
+    setCsv(value);
+    setError('');
+    setNotice('');
+    if (!value.trim()) {
+      setInspected(null);
+      setColumnMapping({});
+      setParsed([]);
+      setCsvError('');
+      saveDraft('', {});
+      return;
+    }
     try {
-      const created = await api<Hackathon>('/api/organizer/hackathons', { method: 'POST', body: {
-        name: String(form.get('name')).trim(), date: String(form.get('date')), rubric: rubric.map((item) => ({ ...item, label: item.label.trim() })),
-        status: String(form.get('status')), normalizationEnabled: form.get('normalization') === 'on', autoEmailAt: null,
-      } });
-      await refreshEvents(created.id);
-    } catch (reason) { setError(messageOf(reason)); } finally { setBusy(''); }
+      const info = inspectCsv(value);
+      const nextMapping = overrideMapping ?? info.autoMapping;
+      setInspected(info);
+      setColumnMapping(nextMapping);
+      saveDraft(value, nextMapping);
+    } catch (reason) {
+      setInspected(null);
+      setParsed([]);
+      setCsvError(messageOf(reason));
+      saveDraft(value, overrideMapping ?? columnMapping);
+    }
   }
-  function preview(value: string): void {
-    setError(''); setNotice(''); setParsed([]);
-    try {
-      const rows = parseRoster(value);
-      const collision = rows.find((row) => roster.some((team) => team.tableNumber === row.tableNumber));
-      if (collision) throw new Error(`Table #${collision.tableNumber} already exists in this event.`);
-      setParsed(rows); saveDraft(value, true);
-    } catch (reason) { setError(messageOf(reason)); }
+
+  function updateMapping(field: CanonicalField, header: string): void {
+    const next: ColumnMapping = { ...columnMapping };
+    if (header) next[field] = header;
+    else delete next[field];
+    setColumnMapping(next);
+    saveDraft(csv, next);
   }
+
   async function readFile(file?: File): Promise<void> {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.csv') || file.size > 1_000_000) { setError('Choose a CSV file smaller than 1 MB.'); return; }
-    try { const value = await file.text(); saveDraft(value); preview(value); } catch (reason) { setError(messageOf(reason)); }
+    if (!file.name.toLowerCase().endsWith('.csv') || file.size > 1_000_000) {
+      setCsvError('Choose a CSV file smaller than 1 MB.');
+      return;
+    }
+    try {
+      const value = await file.text();
+      handleCsvChange(value);
+    } catch (reason) {
+      setCsvError(messageOf(reason));
+    }
   }
+
+  function validateRoundsList(list: RoundInput[]): string | null {
+    if (!list.length || list.length > 5) return 'Configure 1 to 5 rounds.';
+    for (const round of list) {
+      if (!round.name.trim()) return `Round ${round.roundNumber} needs a name.`;
+      if (!Number.isFinite(round.weight) || round.weight <= 0 || round.weight > 1000) {
+        return `Round ${round.roundNumber} weight must be greater than 0 (max 1000).`;
+      }
+      if (!round.criteria.length) return `Round ${round.roundNumber} must have at least 1 criterion.`;
+      const ids = new Set<string>();
+      for (const criterion of round.criteria) {
+        if (!criterion.name.trim()) return `All criteria in Round ${round.roundNumber} must have a name.`;
+        if (!Number.isFinite(criterion.maxScore) || criterion.maxScore <= 0 || criterion.maxScore > 100_000) {
+          return `Max score for "${criterion.name || 'criterion'}" must be between 0.01 and 100000.`;
+        }
+        if (ids.has(criterion.id)) return `Duplicate criterion ID in Round ${round.roundNumber}.`;
+        ids.add(criterion.id);
+      }
+    }
+    return null;
+  }
+
+  function cleanRoundsPayload(list: RoundInput[]): RoundInput[] {
+    return list.map((round, idx) => ({
+      roundNumber: idx + 1,
+      name: round.name.trim(),
+      weight: Number(round.weight),
+      criteria: round.criteria.map((c) => ({
+        id: c.id,
+        name: c.name.trim(),
+        maxScore: Number(c.maxScore),
+      })),
+    }));
+  }
+
+  async function createHackathon(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (busy) return;
+    const validationErr = validateRoundsList(createRounds);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    const targetCount = Number(form.get('targetJudgeCount') || 1);
+    setBusy('create');
+    setError('');
+    setNotice('');
+    try {
+      const created = await api<Hackathon>('/api/organizer/hackathons', {
+        method: 'POST',
+        body: {
+          name: String(form.get('name')).trim(),
+          date: String(form.get('date')),
+          rounds: cleanRoundsPayload(createRounds),
+          targetJudgeCount: Number.isInteger(targetCount) && targetCount >= 1 && targetCount <= 100 ? targetCount : 1,
+          status: String(form.get('status') || 'draft') as 'draft' | 'live',
+          normalizationEnabled: form.get('normalization') === 'on',
+          autoEmailAt: null,
+        },
+      });
+      setCreateOpen(false);
+      setCreateRounds(defaultRoundsDraft());
+      await refreshEvents(created.id);
+      setNotice(`Created "${created.name}" (${created.status.toUpperCase()}).`);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function saveRounds(): Promise<void> {
+    if (!active || busy) return;
+    const validationErr = validateRoundsList(rounds);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    setBusy('rounds');
+    setError('');
+    setNotice('');
+    try {
+      await api(`${eventPath(active.id)}/rounds`, {
+        method: 'PATCH',
+        body: {
+          rounds: cleanRoundsPayload(rounds),
+          targetJudgeCount: Math.max(1, Math.min(100, Math.round(targetJudgeCount || 1))),
+        },
+      });
+      await refreshEvents(active.id);
+      setReload((v) => v + 1);
+      setNotice('Rounds, weights, and rubric criteria saved.');
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function switchActiveRound(nextRound: number): Promise<void> {
+    if (!active || busy || nextRound === active.activeRound) return;
+    setBusy('active-round');
+    setError('');
+    setNotice('');
+    try {
+      await api(`${eventPath(active.id)}/active-round`, {
+        method: 'PATCH',
+        body: { activeRound: nextRound },
+      });
+      await refreshEvents(active.id);
+      setNotice(`Active round switched to Round ${nextRound}. Judges & mentors now score Round ${nextRound}.`);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function goLive(): Promise<void> {
+    if (!active || busy) return;
+    setBusy('go-live');
+    setError('');
+    setNotice('');
+    try {
+      await api<Hackathon>(`${eventPath(active.id)}/go-live`, {
+        method: 'PATCH',
+        body: {},
+      });
+      await refreshEvents(active.id);
+      setReload((v) => v + 1);
+      setNotice(`${active.name} is now LIVE! Judges and mentors can discover the event by email and begin scoring.`);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function importTeams(): Promise<void> {
     if (!active || !parsed.length || importLock.current || loadingRoster || rosterError) return;
-    importLock.current = true; setBusy('import'); setError(''); setNotice('');
+    importLock.current = true;
+    setBusy('import');
+    setError('');
+    setNotice('');
     try {
-      const generated = await api<Credential[]>(`${eventPath(active.id)}/teams/bulk`, { method: 'POST', body: { teams: parsed }, timeout: 600_000 });
-      // The commit succeeded: clear only this event's draft, even if navigation occurred.
-      try { if (draftKey) sessionStorage.removeItem(draftKey); } catch {}
+      const mappingPayload = serializeColumnMapping(columnMapping);
+      const generated = await api<Credential[]>(`${eventPath(active.id)}/teams/bulk`, {
+        method: 'POST',
+        body: { csv, ...(mappingPayload ? { columnMapping: mappingPayload } : {}) },
+        timeout: 600_000,
+      });
+      try {
+        if (draftKey) sessionStorage.removeItem(draftKey);
+      } catch {}
       if (!mounted.current) return;
-      setParsed([]); setCsv(''); setRevealed(true);
-      setNotice(`${generated.length} teams saved to ${active.name}. Credentials and QR cards remain available after navigation.`);
+      setParsed([]);
+      setCsv('');
+      setInspected(null);
+      setColumnMapping({});
+      setRevealed(true);
+      setNotice(`${generated.length} teams saved to ${active.name}. Encrypted PINs and QR cards are ready below.`);
       try {
         const saved = await api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { timeout: 120_000 });
         if (mounted.current) setRoster(saved);
-      } catch (reason) { if (mounted.current) setRosterError(`Import succeeded, but reloading teams failed: ${messageOf(reason)}`); }
-    } catch (reason) { if (mounted.current) { setError(messageOf(reason)); setReload((value) => value + 1); } }
-    finally { importLock.current = false; if (mounted.current) setBusy(''); }
+      } catch (reason) {
+        if (mounted.current) setRosterError(`Import succeeded, but reloading teams failed: ${messageOf(reason)}`);
+      }
+    } catch (reason) {
+      if (mounted.current) {
+        setError(messageOf(reason));
+        setReload((value) => value + 1);
+      }
+    } finally {
+      importLock.current = false;
+      if (mounted.current) setBusy('');
+    }
   }
 
   function exportCredentials(): void {
-    const content = Papa.unparse({ fields: ['Team Name', 'Table #', 'Team ID', 'PIN'], data: credentials.map((team) => [team.name, team.tableNumber, team.teamCode, team.pin]) }, { escapeFormulae: true });
+    const content = Papa.unparse(
+      {
+        fields: ['Team Name', 'Room / Table', 'Team ID', 'PIN', 'Leader Email', 'Track', 'Members'],
+        data: roster
+          .filter((team) => team.pin)
+          .map((team) => [
+            team.name,
+            team.tableNumber,
+            team.teamCode,
+            team.pin ?? '',
+            team.leaderEmail,
+            team.track ?? '',
+            team.members.join('; '),
+          ]),
+      },
+      { escapeFormulae: true },
+    );
     const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'team-credentials.csv'; link.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(active?.name ?? 'hackmate').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase()}-team-credentials.csv`;
+    link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
   async function exportPdf(): Promise<void> {
     if (!active || !roster.length) return;
-    setBusy('pdf'); setError('');
+    setBusy('pdf');
+    setError('');
     try {
       const [{ jsPDF }, QRCode] = await Promise.all([import('jspdf'), import('qrcode')]);
       await document.fonts.ready;
       const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-      const width = 89; const height = (297 - 24 - 16) / 3; const scale = 12;
-      const family = getComputedStyle(document.body).fontFamily;
-      const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-jetbrains') || 'monospace';
+      const width = 89;
+      const height = (297 - 24 - 16) / 3;
+      const scale = 12;
+      const family = getComputedStyle(document.body).fontFamily || 'sans-serif';
+      const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-jetbrains').trim() || 'monospace';
+
       for (const [index, team] of roster.entries()) {
         if (index > 0 && index % 6 === 0) pdf.addPage();
-        const canvas = document.createElement('canvas'); canvas.width = width * scale; canvas.height = Math.ceil(height * scale);
-        const context = canvas.getContext('2d'); if (!context) throw new Error('Printable cards are unavailable in this browser.');
-        context.fillStyle = '#FFFFFF'; context.fillRect(0, 0, canvas.width, canvas.height);
-        context.strokeStyle = '#A1A1AA'; context.lineWidth = 2; context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
-        context.fillStyle = '#18181B'; context.textAlign = 'center';
-        const line = (text: string, y: number, size: number, font: string): void => {
-          context.font = `600 ${size * scale}px ${font}`;
-          let fitted = text;
-          while (context.measureText(fitted).width > (width - 10) * scale && fitted.length > 1) fitted = fitted.slice(0, -1);
-          context.fillText(fitted === text ? fitted : `${fitted.slice(0, -1)}…`, width * scale / 2, y * scale);
-        };
-        line(active.name, 8, 3.2, family); line(team.name, 17, 4, family); line(`TABLE #${String(team.tableNumber).padStart(2, '0')}`, 27, 5, mono);
-        const qr = document.createElement('canvas'); await QRCode.toCanvas(qr, team.teamCode, { width: 480, margin: 2, errorCorrectionLevel: 'M' });
-        context.drawImage(qr, (width - 40) * scale / 2, 31 * scale, 40 * scale, 40 * scale);
-        line(team.teamCode, 79, 3, mono);
-        const position = index % 6;
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 12 + position % 2 * (width + 8), 12 + Math.floor(position / 2) * (height + 8), width, height);
-      }
-      pdf.save('table-qr-cards-a4.pdf');
-    } catch (reason) { setError(messageOf(reason)); } finally { setBusy(''); }
-  }
-  const copy = (value: string): void => { void copyText(value).then(() => setNotice('Copied to clipboard.')).catch((reason: unknown) => setError(messageOf(reason))); };
+        const canvas = document.createElement('canvas');
+        canvas.width = width * scale;
+        canvas.height = Math.ceil(height * scale);
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Printable cards are unavailable in this browser.');
 
-  return <div className="space-y-5">
-    {active && <div className="panel flex flex-wrap items-center justify-between gap-4 px-5 py-4"><div><p className="font-semibold">{active.name}</p><button onClick={() => copy(active.id)} className="mt-1 flex items-center gap-2 rounded text-xs text-muted"><span className="font-mono">{active.id}</span><Copy size={12} /><span>Event ID for judges</span></button></div><div className="flex items-center gap-3"><span className="pill font-mono uppercase">{active.status}</span>{active.status === 'draft' && <button className="btn-primary" disabled={Boolean(busy)} onClick={() => { setBusy('open'); void api(`${eventPath(active.id)}/open`, { method: 'PATCH' }).then(() => refreshEvents()).catch((reason: unknown) => setError(messageOf(reason))).finally(() => setBusy('')); }}>Open judging</button>}</div></div>}
-    <div className="grid items-start gap-6 xl:grid-cols-12"><section className="panel p-5 xl:col-span-5"><div className="mb-6 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold">Create Hackathon</h2><p className="mt-1 text-sm text-muted">{active ? 'Create another event only if needed. Imports use the active event shown above.' : 'Set up the event and its scoring rubric.'}</p></div><span className={`pill whitespace-nowrap font-mono ${validRubric ? 'bg-emerald-dim text-emerald-ink' : 'text-rose'}`}>{validRubric && <Check size={13} />}{Number(total.toFixed(2))} / 100</span></div>
-      <form onSubmit={(event) => { void create(event); }} className="space-y-5"><label className="block"><span className="label">Hackathon name</span><input name="name" required maxLength={120} placeholder="e.g. XYZ Hackathon 2026" /></label><div className="grid grid-cols-2 gap-3"><label><span className="label">Event date</span><input type="date" name="date" required /></label><label><span className="label">Initial status</span><select name="status" defaultValue="live"><option value="live">Live • ready for judging</option><option value="draft">Draft • setup only</option></select></label></div>
-        <div className="flex items-center justify-between"><h3 className="text-base font-semibold">Custom Rubric Builder</h3><span className="text-xs text-muted">100 points required</span></div>
-        <div className="space-y-3">{rubric.map((item, index) => <div key={item.id} className="flex items-center gap-2 rounded-control border border-outline bg-surface p-3"><input aria-label={`Criterion ${index + 1} label`} value={item.label} required maxLength={120} onChange={(event) => setRubric((current) => current.map((row) => row.id === item.id ? { ...row, label: event.target.value } : row))} className="min-w-0 flex-1 border-0 bg-transparent px-1 font-semibold" /><input aria-label={`${item.label} maximum points`} type="number" min="0.01" max="100" step="0.01" required value={Number.isNaN(item.maxScore) ? '' : item.maxScore} onChange={(event) => setRubric((current) => current.map((row) => row.id === item.id ? { ...row, maxScore: Number(event.target.value) } : row))} className="w-20 text-center font-mono text-amber" /><span className="text-xs text-muted">pts</span><button type="button" aria-label={`Remove ${item.label}`} disabled={rubric.length === 1} onClick={() => setRubric((current) => current.filter((row) => row.id !== item.id))} className="rounded-lg p-2 text-muted hover:text-rose"><Trash2 size={16} /></button></div>)}</div>
-        <button type="button" className="btn w-full" disabled={rubric.length >= 50} onClick={() => setRubric((current) => [...current, { id: `criterion_${crypto.randomUUID().replaceAll('-', '')}`, label: '', maxScore: 0 }])}><Plus size={16} />Add criterion</button>
-        <label className="flex items-start gap-3 text-sm text-muted"><input name="normalization" type="checkbox" className="mt-1" /><span>Use judge Z-score normalization for published rankings<span className="mt-1 block text-xs">Judges with fewer than 3 scores or zero variance retain raw scores.</span></span></label>
-        <button disabled={!validRubric || Boolean(busy)} className="btn-primary w-full">{busy === 'create' && <LoaderCircle size={17} className="animate-spin" />}Create Hackathon & Lock Rubric</button>
-      </form></section>
-      <section className="panel min-w-0 p-5 xl:col-span-7"><div className="mb-5 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold">Bulk Team Importer <span className="text-muted">(50+ Teams)</span></h2><p className="mt-2 text-sm leading-6 text-muted">Generate Team IDs, 6-character PINs, and printable table QRs.</p></div><span className="pill whitespace-nowrap font-mono text-amber">{loadingRoster ? 'LOADING…' : `${roster.length} TEAMS`}</span></div>
-        {active && <p className="mb-3 text-sm text-muted">Importing into <strong>{active.name}</strong> · <span className="font-mono text-xs">{active.id}</span></p>}
-        {rosterError && <div role="alert" className="error mb-3">{rosterError}<button className="btn mt-2" onClick={() => setReload((value) => value + 1)}>Reload saved teams</button></div>}
-        {!active ? <p className="notice">Create a hackathon to import its roster.</p> : active.status === 'published' ? <p className="notice">This event is published. Team imports are closed.</p> : <><div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); if (!busy) void readFile(event.dataTransfer.files[0]); }} className={`flex flex-col items-center rounded-control border border-dashed px-4 py-7 text-center ${dragging ? 'border-amber bg-amber-dim' : 'border-outline bg-surface'}`}><UploadCloud className="mb-3 text-amber" size={30} /><p className="text-sm font-semibold">Drop your CSV roster here</p><p className="mt-1 text-xs text-muted">1–500 teams per import • CSV up to 1 MB</p><button type="button" disabled={Boolean(busy)} onClick={() => fileInput.current?.click()} className="btn mt-4">Browse File</button><input ref={fileInput} aria-label="Upload CSV roster" type="file" accept=".csv,text/csv" className="sr-only" onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = ''; }} /></div>
-          <label className="mt-4 block"><span className="label">Or paste CSV</span><textarea value={csv} disabled={Boolean(busy)} onChange={(event) => { saveDraft(event.target.value); setParsed([]); setError(''); setNotice(''); }} rows={4} placeholder="name,tableNumber,githubUrl,liveUrl,leaderEmail" className="font-mono text-xs leading-6" /></label><p className="mt-2 text-xs leading-5 text-muted">Required headers: name, tableNumber, leaderEmail. Optional: githubUrl, liveUrl, leaderName, members, projectTitle. Extra metadata columns are ignored.</p><div className="mt-4 flex flex-wrap gap-3"><button className="btn" disabled={!csv.trim() || Boolean(busy)} onClick={() => preview(csv)}><FileSpreadsheet size={16} />Validate & Preview</button><button className="btn-primary" disabled={!parsed.length || Boolean(busy) || loadingRoster || Boolean(rosterError)} onClick={() => { void importTeams(); }}>{busy === 'import' ? <LoaderCircle className="animate-spin" size={16} /> : <Plus size={16} />}{busy === 'import' ? 'Creating secure credentials…' : `+ Import ${parsed.length || ''} Teams`}</button></div></>}
-        <div aria-live="polite" className="mt-4 space-y-3">
-          {error && <p role="alert" className="error">{error}</p>}
-          {notice && <p role="status" className="notice text-emerald">{notice}</p>}
-          {parsed.length > 0 && <p className="notice text-emerald">{parsed.length} valid rows ready · Preview below</p>}
-          {busy === 'import' && <p role="status" className="notice">Saving teams and generating secure PINs. A cold server or large roster may take several minutes. Keep this page open.</p>}
+        context.fillStyle = '#FFFFFF';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.strokeStyle = '#D4D4D8';
+        context.lineWidth = 2;
+        context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+        context.textAlign = 'center';
+
+        const fitLine = (text: string, y: number, sizeMm: number, font: string, color: string, weight = 700): void => {
+          let fontSize = sizeMm * scale;
+          context.fillStyle = color;
+          context.font = `${weight} ${fontSize}px ${font}`;
+          while (context.measureText(text).width > (width - 10) * scale && fontSize > 2.4 * scale) {
+            fontSize -= 0.25 * scale;
+            context.font = `${weight} ${fontSize}px ${font}`;
+          }
+          let fitted = text;
+          while (context.measureText(fitted).width > (width - 10) * scale && fitted.length > 1) {
+            fitted = fitted.slice(0, -1);
+          }
+          context.fillText(fitted === text ? fitted : `${fitted.slice(0, -1)}…`, (width * scale) / 2, y * scale);
+        };
+
+        // Top event label
+        fitLine(active.name.toUpperCase(), 7.5, 2.7, mono, '#52525B', 600);
+
+        // Centered QR code
+        const qrPayload = JSON.stringify({ hackathonId: active.id, teamId: team.id, teamCode: team.teamCode });
+        const qr = document.createElement('canvas');
+        await QRCode.toCanvas(qr, qrPayload, { width: 480, margin: 1, errorCorrectionLevel: 'M' });
+        const qrSize = 40 * scale;
+        context.drawImage(qr, (width * scale - qrSize) / 2, 11 * scale, qrSize, qrSize);
+
+        // Team Name + alphanumeric Room/Table label cleanly UNDER each QR
+        fitLine(team.name, 58.5, 4.1, family, '#09090B', 700);
+        fitLine(team.tableNumber, 67.5, 4.6, mono, '#B45309', 700);
+        fitLine(team.teamCode, 76, 2.8, mono, '#52525B', 500);
+
+        const position = index % 6;
+        pdf.addImage(
+          canvas.toDataURL('image/png'),
+          'PNG',
+          12 + (position % 2) * (width + 8),
+          12 + Math.floor(position / 2) * (height + 8),
+          width,
+          height,
+        );
+      }
+      pdf.save(`${active.name.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase()}-room-qr-cards-a4.pdf`);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const copy = (value: string): void => {
+    void copyText(value)
+      .then(() => setNotice('Copied to clipboard.'))
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  };
+
+  const roundsLocked = !active || active.status !== 'draft' || (overview?.evaluationCount ?? 0) > 0;
+  const activeRoundList = active?.rounds?.length ? active.rounds : [];
+  const filteredRoster = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    if (!q) return roster;
+    return roster.filter((team) =>
+      `${team.name} ${team.tableNumber} ${team.teamCode} ${team.track} ${team.projectTitle}`.toLowerCase().includes(q),
+    );
+  }, [roster, rosterSearch]);
+
+  const roundValidationError = validateRoundsList(rounds);
+
+  return (
+    <div className="space-y-6">
+      {/* Active Event Command Bar */}
+      <section className="panel p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-xl font-bold">{active ? active.name : 'No Hackathon Selected'}</h2>
+              {active && (
+                <span
+                  className={`pill font-mono text-xs font-bold uppercase ${
+                    active.status === 'published'
+                      ? 'border-emerald/40 bg-emerald-dim text-emerald-ink'
+                      : active.status === 'live'
+                        ? 'border-amber/40 bg-amber-dim text-amber'
+                        : 'text-muted'
+                  }`}
+                >
+                  {active.status === 'live' && <Radio size={12} />}
+                  {active.status}
+                </span>
+              )}
+            </div>
+            {active ? (
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+                <span>Event date: {new Date(active.date).toLocaleDateString()}</span>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => copy(active.id)}
+                  className="inline-flex items-center gap-1.5 rounded font-mono text-muted hover:text-amber"
+                  title="Copy Event ID"
+                >
+                  ID: {active.id}
+                  <Copy size={12} />
+                </button>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-muted">Create a hackathon to configure rounds, import teams, and invite staff.</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="btn" onClick={() => setCreateOpen(true)}>
+              <Plus size={16} />
+              New Event
+            </button>
+            {active?.status === 'draft' && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={Boolean(busy)}
+                onClick={() => { void goLive(); }}
+              >
+                {busy === 'go-live' ? <LoaderCircle size={16} className="animate-spin" /> : <Radio size={16} />}
+                Publish Event (Go Live)
+              </button>
+            )}
+            {active?.status === 'live' && (
+              <Link href="/organizer/leaderboard" className="btn-primary">
+                Open Live Leaderboard
+              </Link>
+            )}
+          </div>
         </div>
-        {parsed.length > 0 && <div className="mt-5 max-h-60 overflow-auto rounded-control border border-outline"><table className="w-full"><thead><tr><th>Table</th><th>Team</th><th>Leader email</th></tr></thead><tbody>{parsed.map((team) => <tr key={team.tableNumber}><td className="font-mono text-amber">#{team.tableNumber}</td><td>{team.name}</td><td className="text-muted">{team.leaderEmail}</td></tr>)}</tbody></table></div>}
-        {roster.length > 0 && <><div className="mb-2 mt-6 flex items-center justify-between"><h3 className="font-semibold">Team roster</h3><button onClick={() => setRevealed((value) => !value)} disabled={!credentials.length} className="btn min-h-8 py-1 text-xs">{revealed ? <EyeOff size={14} /> : <Eye size={14} />}{revealed ? 'Hide PINs' : 'Reveal PINs'}</button></div>{credentials.length > 0 && <p className="mb-3 text-xs leading-5 text-amber">Saved PINs are available only to the event organizer. Keep exported credentials private.</p>}<div className="max-h-96 overflow-auto rounded-control border border-outline"><table className="w-full"><thead className="sticky top-0 bg-raised"><tr><th>Table</th><th>Team / Team ID</th><th>Access PIN</th></tr></thead><tbody>{roster.map((team) => { const credential = credentials.find((value) => value.id === team.id); return <tr key={team.id}><td className="font-mono text-amber">#{String(team.tableNumber).padStart(2, '0')}</td><td><p className="font-semibold">{team.name}</p><p className="mt-1 whitespace-nowrap font-mono text-xs text-muted">{team.teamCode}</p></td><td>{credential ? <button onClick={() => copy(credential.pin)} title="Copy PIN" aria-label={`Copy PIN for ${team.name}`} className="flex items-center gap-2 rounded font-mono text-amber"><span>{revealed ? credential.pin : '••••••'}</span><Copy size={13} /></button> : <span className="text-xs text-muted">Legacy PIN unavailable</span>}</td></tr>; })}</tbody></table></div>
-          <div className="mt-5 flex flex-col gap-3"><button className="btn" disabled={!credentials.length || Boolean(busy)} onClick={exportCredentials}><Download size={16} />Download Credentials CSV ({credentials.length})</button><button className="btn-primary" disabled={Boolean(busy)} onClick={() => { void exportPdf(); }}>{busy === 'pdf' ? <LoaderCircle className="animate-spin" size={16} /> : <QrCode size={16} />}Download Printable Table QR PDF (A4)</button></div></>}
-        {active && <Link href="/organizer/judges" className="mt-5 block rounded p-2 text-center text-sm font-semibold text-muted hover:text-amber">Continue to Verified Judges</Link>}
-      </section></div>
-  </div>;
+
+        {active && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-outline pt-4">
+            {/* Active Round Switcher */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs uppercase tracking-wider text-muted">Active Round:</span>
+              <div className="flex flex-wrap gap-1.5 rounded-control border border-outline bg-surface p-1">
+                {activeRoundList.map((round) => {
+                  const isCurrent = round.roundNumber === active.activeRound;
+                  return (
+                    <button
+                      key={round.roundNumber}
+                      type="button"
+                      disabled={Boolean(busy) || active.status === 'published'}
+                      onClick={() => { void switchActiveRound(round.roundNumber); }}
+                      aria-pressed={isCurrent}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        isCurrent ? 'bg-amber text-surface' : 'text-muted hover:bg-raised hover:text-ink'
+                      }`}
+                    >
+                      R{round.roundNumber}: {round.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Readiness Indicator */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className={`pill ${activeRoundList.length > 0 ? 'border-emerald/30 text-emerald-ink' : 'text-muted'}`}>
+                <CheckCircle2 size={13} />
+                {activeRoundList.length} {activeRoundList.length === 1 ? 'Round' : 'Rounds'} saved
+              </span>
+              <span className={`pill ${roster.length > 0 ? 'border-emerald/30 text-emerald-ink' : 'text-amber'}`}>
+                <Users size={13} />
+                {loadingRoster ? 'Loading teams…' : `${roster.length} Teams imported`}
+              </span>
+              <span className={`pill ${staffCount > 0 ? 'border-emerald/30 text-emerald-ink' : 'text-amber'}`}>
+                <Sparkles size={13} />
+                {staffCount} Staff invited
+              </span>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="notice border-emerald/30 text-emerald-ink">{notice}</p>}
+
+      {active && (
+        <div className="grid items-start gap-6 xl:grid-cols-12">
+          {/* Left Column: Multi-Round Builder */}
+          <section className="panel p-5 xl:col-span-5">
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Layers size={18} className="text-amber" />
+                  <h2 className="text-lg font-bold">Multi-Round Builder</h2>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Configure 1–5 weighted rounds with custom criteria and point totals.
+                </p>
+              </div>
+              <span className="pill font-mono text-amber">{rounds.length} / 5 ROUNDS</span>
+            </div>
+
+            {roundsLocked && (
+              <p className="notice mb-4 text-xs">
+                {active.status !== 'draft'
+                  ? `Event is ${active.status.toUpperCase()}. Rounds and criteria are locked, though you can switch the Active Round above while live.`
+                  : 'Evaluations already exist for this draft, so rounds cannot be replaced.'}
+              </p>
+            )}
+
+            <div className="mb-4 rounded-control border border-outline bg-surface p-3">
+              <label className="flex items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs font-semibold text-ink">Target Judges per Team</span>
+                  <span className="mt-0.5 block text-[11px] text-muted">
+                    Teams below this threshold trigger under-judged coverage alerts.
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  disabled={roundsLocked || Boolean(busy)}
+                  value={targetJudgeCount}
+                  onChange={(e) => setTargetJudgeCount(Number(e.target.value))}
+                  className="w-20 text-center font-mono text-amber"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-4">
+              {rounds.map((round, rIdx) => {
+                const roundTotal = round.criteria.reduce((sum, c) => sum + (Number.isFinite(c.maxScore) ? c.maxScore : 0), 0);
+                return (
+                  <div key={round.roundNumber} className="rounded-control border border-outline bg-surface p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-amber-dim px-2 py-1 font-mono text-xs font-bold text-amber">
+                        R{round.roundNumber}
+                      </span>
+                      <input
+                        aria-label={`Round ${round.roundNumber} name`}
+                        value={round.name}
+                        disabled={roundsLocked || Boolean(busy)}
+                        maxLength={120}
+                        placeholder="Round name"
+                        onChange={(e) =>
+                          setRounds((curr) =>
+                            curr.map((item, idx) => (idx === rIdx ? { ...item, name: e.target.value } : item)),
+                          )
+                        }
+                        className="min-w-0 flex-1 bg-raised py-2 text-sm font-semibold"
+                      />
+                      <label className="flex items-center gap-1.5 text-xs text-muted">
+                        <span>Wt</span>
+                        <input
+                          aria-label={`Round ${round.roundNumber} weight`}
+                          type="number"
+                          min="0.1"
+                          max="1000"
+                          step="0.1"
+                          disabled={roundsLocked || Boolean(busy)}
+                          value={Number.isNaN(round.weight) ? '' : round.weight}
+                          onChange={(e) =>
+                            setRounds((curr) =>
+                              curr.map((item, idx) => (idx === rIdx ? { ...item, weight: Number(e.target.value) } : item)),
+                            )
+                          }
+                          className="w-16 bg-raised py-2 text-center font-mono text-xs text-amber"
+                        />
+                      </label>
+                      {!roundsLocked && (
+                        <button
+                          type="button"
+                          aria-label={`Remove Round ${round.roundNumber}`}
+                          disabled={rounds.length <= 1 || Boolean(busy)}
+                          onClick={() =>
+                            setRounds((curr) =>
+                              curr
+                                .filter((_, idx) => idx !== rIdx)
+                                .map((item, idx) => ({ ...item, roundNumber: idx + 1 })),
+                            )
+                          }
+                          className="rounded-lg p-2 text-muted hover:text-rose"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-3 space-y-2">
+                      {round.criteria.map((criterion, cIdx) => (
+                        <div key={criterion.id} className="flex items-center gap-2 rounded-lg border border-outline/70 bg-raised/60 px-2.5 py-2">
+                          <input
+                            aria-label={`Round ${round.roundNumber} criterion ${cIdx + 1} name`}
+                            value={criterion.name}
+                            disabled={roundsLocked || Boolean(busy)}
+                            maxLength={120}
+                            placeholder="Criterion name"
+                            onChange={(e) =>
+                              setRounds((curr) =>
+                                curr.map((item, idx) =>
+                                  idx === rIdx
+                                    ? {
+                                        ...item,
+                                        criteria: item.criteria.map((c) =>
+                                          c.id === criterion.id ? { ...c, name: e.target.value } : c,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className="min-w-0 flex-1 border-0 bg-transparent px-1 py-1 text-sm"
+                          />
+                          <input
+                            aria-label={`${criterion.name || 'Criterion'} max points`}
+                            type="number"
+                            min="0.01"
+                            max="100000"
+                            step="0.01"
+                            disabled={roundsLocked || Boolean(busy)}
+                            value={Number.isNaN(criterion.maxScore) ? '' : criterion.maxScore}
+                            onChange={(e) =>
+                              setRounds((curr) =>
+                                curr.map((item, idx) =>
+                                  idx === rIdx
+                                    ? {
+                                        ...item,
+                                        criteria: item.criteria.map((c) =>
+                                          c.id === criterion.id ? { ...c, maxScore: Number(e.target.value) } : c,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className="w-20 bg-surface py-1.5 text-center font-mono text-xs text-amber"
+                          />
+                          <span className="text-[11px] text-muted">pts</span>
+                          {!roundsLocked && (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${criterion.name || 'criterion'}`}
+                              disabled={round.criteria.length <= 1 || Boolean(busy)}
+                              onClick={() =>
+                                setRounds((curr) =>
+                                  curr.map((item, idx) =>
+                                    idx === rIdx
+                                      ? { ...item, criteria: item.criteria.filter((c) => c.id !== criterion.id) }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className="rounded p-1.5 text-muted hover:text-rose"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs text-muted">
+                        Round Max: <strong className="text-ink">{Number(roundTotal.toFixed(2))} pts</strong>
+                      </span>
+                      {!roundsLocked && (
+                        <button
+                          type="button"
+                          disabled={round.criteria.length >= 50 || Boolean(busy)}
+                          onClick={() =>
+                            setRounds((curr) =>
+                              curr.map((item, idx) =>
+                                idx === rIdx
+                                  ? {
+                                      ...item,
+                                      criteria: [...item.criteria, { id: makeCriterionId(), name: '', maxScore: 25 }],
+                                    }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="btn min-h-8 px-3 py-1 text-xs"
+                        >
+                          <Plus size={13} />
+                          Add Criterion
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {!roundsLocked && (
+              <div className="mt-4 space-y-3">
+                <button
+                  type="button"
+                  className="btn w-full"
+                  disabled={rounds.length >= 5 || Boolean(busy)}
+                  onClick={() =>
+                    setRounds((curr) => [
+                      ...curr,
+                      {
+                        roundNumber: curr.length + 1,
+                        name: `Round ${curr.length + 1}`,
+                        weight: 1,
+                        criteria: [{ id: makeCriterionId(), name: 'Demo & Execution', maxScore: 100 }],
+                      },
+                    ])
+                  }
+                >
+                  <Plus size={16} />
+                  Add Round ({rounds.length}/5)
+                </button>
+                {roundValidationError && <p className="text-xs text-rose">{roundValidationError}</p>}
+                <button
+                  type="button"
+                  disabled={Boolean(roundValidationError) || Boolean(busy)}
+                  onClick={() => { void saveRounds(); }}
+                  className="btn-primary w-full"
+                >
+                  {busy === 'rounds' ? <LoaderCircle size={16} className="animate-spin" /> : <Check size={16} />}
+                  Save Rounds &amp; Criteria
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Right Column: Flexible Room/Table CSV Importer & Saved Roster */}
+          <section className="panel min-w-0 p-5 xl:col-span-7">
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold">Flexible Room / Table CSV Importer</h2>
+                <p className="mt-1 text-sm leading-6 text-muted">
+                  Import any real-world CSV with custom headers and alphanumeric locations (e.g. <span className="font-mono text-amber">Room-204 / T-12</span>).
+                </p>
+              </div>
+              <span className="pill whitespace-nowrap font-mono text-amber">
+                {loadingRoster ? 'LOADING…' : `${roster.length} TEAMS`}
+              </span>
+            </div>
+
+            {rosterError && (
+              <div role="alert" className="error mb-4 flex items-center justify-between gap-3">
+                <span>{rosterError}</span>
+                <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>
+                  Reload teams
+                </button>
+              </div>
+            )}
+
+            {active.status === 'published' ? (
+              <p className="notice">This event is published. Team imports are closed.</p>
+            ) : (
+              <>
+                <div
+                  onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    if (!busy) void readFile(e.dataTransfer.files[0]);
+                  }}
+                  className={`flex flex-col items-center rounded-control border border-dashed px-4 py-6 text-center ${
+                    dragging ? 'border-amber bg-amber-dim' : 'border-outline bg-surface'
+                  }`}
+                >
+                  <UploadCloud className="mb-2 text-amber" size={28} />
+                  <p className="text-sm font-semibold">Drop any team roster CSV here</p>
+                  <p className="mt-1 text-xs text-muted">
+                    1–500 teams • Arbitrary headers auto-detected • Members separated by <span className="font-mono">;</span> or <span className="font-mono">|</span>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => fileInput.current?.click()}
+                    className="btn mt-3"
+                  >
+                    Browse CSV File
+                  </button>
+                  <input
+                    ref={fileInput}
+                    aria-label="Upload CSV roster"
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="sr-only"
+                    onChange={(e) => {
+                      void readFile(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+
+                <label className="mt-4 block">
+                  <span className="label">Or paste CSV</span>
+                  <textarea
+                    value={csv}
+                    disabled={Boolean(busy)}
+                    onChange={(e) => handleCsvChange(e.target.value)}
+                    rows={4}
+                    placeholder={'Squad,Room_Table,Contact,Members,Project,GitHub,Live\nAlpha,Room-204 / T-12,a@example.com,Alice;Bob,NeuralGrid,https://github.com/org/repo,https://demo.app'}
+                    className="font-mono text-xs leading-6"
+                  />
+                </label>
+
+                {/* Compact Column Mapper */}
+                {inspected && (
+                  <div className="mt-4 rounded-control border border-outline bg-surface p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <FileSpreadsheet size={16} className="text-amber" />
+                        <h3 className="text-sm font-bold">Column Mapper</h3>
+                      </div>
+                      <span className="font-mono text-xs text-muted">
+                        {inspected.headers.length} headers • {inspected.rows.length} rows detected
+                      </span>
+                    </div>
+
+                    {inspected.ambiguousFields.length > 0 && (
+                      <p className="mb-3 rounded border border-amber/40 bg-amber-dim px-3 py-2 text-xs text-amber">
+                        Multiple columns matched {inspected.ambiguousFields.join(', ')}. Choose the exact source column below.
+                      </p>
+                    )}
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {CANONICAL_FIELDS.map((field) => {
+                        const mapped = columnMapping[field.key] ?? '';
+                        const missingRequired = field.required && !mapped;
+                        return (
+                          <label key={field.key} className="block">
+                            <span className={`mb-1 block text-[11px] font-semibold ${missingRequired ? 'text-rose' : 'text-muted'}`}>
+                              {field.label} {field.required ? '*' : ''}
+                            </span>
+                            <select
+                              value={mapped}
+                              onChange={(e) => updateMapping(field.key, e.target.value)}
+                              className={`py-2 text-xs ${missingRequired ? 'border-rose/60' : ''}`}
+                            >
+                              <option value="">-- Not mapped --</option>
+                              {inspected.headers.map((header) => (
+                                <option key={header} value={header}>
+                                  {header}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div aria-live="polite" className="mt-4 space-y-2">
+                  {csvError && <p role="alert" className="error text-xs">{csvError}</p>}
+                  {parsed.length > 0 && (
+                    <p className="notice border-emerald/30 text-xs text-emerald-ink">
+                      {parsed.length} valid teams mapped &amp; ready for import • Preview below
+                    </p>
+                  )}
+                  {busy === 'import' && (
+                    <p role="status" className="notice text-xs text-amber">
+                      Saving teams and generating encrypted PINs. Free-tier cold starts or large rosters can take a minute.
+                    </p>
+                  )}
+                </div>
+
+                {parsed.length > 0 && (
+                  <>
+                    <div className="mt-4 max-h-60 overflow-auto rounded-control border border-outline">
+                      <table className="w-full">
+                        <thead className="sticky top-0 bg-raised">
+                          <tr>
+                            <th>Room / Table</th>
+                            <th>Team</th>
+                            <th>Leader Email</th>
+                            <th>Members</th>
+                            <th>Project / Track</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {parsed.map((team) => (
+                            <tr key={team.tableNumber}>
+                              <td className="whitespace-nowrap font-mono text-xs text-amber">{team.tableNumber}</td>
+                              <td className="font-semibold">{team.name}</td>
+                              <td className="text-xs text-muted">{team.leaderEmail}</td>
+                              <td className="text-xs text-muted">
+                                {team.members.length ? team.members.join(', ') : team.leaderName || '—'}
+                              </td>
+                              <td className="text-xs text-muted">
+                                {[team.projectTitle, team.track].filter(Boolean).join(' · ') || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={!parsed.length || Boolean(busy) || loadingRoster || Boolean(rosterError)}
+                        onClick={() => { void importTeams(); }}
+                      >
+                        {busy === 'import' ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={16} />}
+                        {busy === 'import' ? 'Generating Credentials…' : `Import ${parsed.length} Teams`}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+
+            {/* Saved Team Roster */}
+            {roster.length > 0 && (
+              <div className="mt-7 border-t border-outline pt-6">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold">Saved Team Roster ({roster.length})</h3>
+                    <p className="text-xs text-muted">Keep exported team PINs private. Only organizers can view decrypted PINs.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="relative">
+                      <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-muted" />
+                      <input
+                        aria-label="Filter saved teams"
+                        value={rosterSearch}
+                        onChange={(e) => setRosterSearch(e.target.value)}
+                        placeholder="Filter team or room…"
+                        className="w-44 py-1.5 pl-8 text-xs"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setRevealed((value) => !value)}
+                      disabled={!credentials.length}
+                      className="btn min-h-8 py-1 text-xs"
+                    >
+                      {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
+                      {revealed ? 'Hide PINs' : 'Reveal PINs'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-96 overflow-auto rounded-control border border-outline">
+                  <table className="w-full">
+                    <thead className="sticky top-0 bg-raised">
+                      <tr>
+                        <th>Room / Table</th>
+                        <th>Team &amp; Details</th>
+                        <th>Access PIN</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRoster.map((team) => {
+                        const credential = credentials.find((value) => value.id === team.id);
+                        return (
+                          <tr key={team.id}>
+                            <td className="whitespace-nowrap align-top">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber/30 bg-amber-dim px-2 py-1 font-mono text-xs font-semibold text-amber">
+                                <MapPin size={12} />
+                                {team.tableNumber}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold">{team.name}</p>
+                                {team.track && (
+                                  <span className="rounded bg-raised px-2 py-0.5 text-[11px] text-muted">
+                                    {team.track}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 font-mono text-xs text-muted">{team.teamCode}</p>
+                              {team.projectTitle && (
+                                <p className="mt-1 text-xs text-ink/80">{team.projectTitle}</p>
+                              )}
+                              {team.members.length > 0 && (
+                                <p className="mt-1 text-xs text-muted">Members: {team.members.join(', ')}</p>
+                              )}
+                              {(team.githubUrl || team.liveUrl) && (
+                                <div className="mt-1.5 flex gap-3 text-xs">
+                                  {team.githubUrl && (
+                                    <a href={team.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sky-400 hover:underline">
+                                      GitHub <ExternalLink size={11} />
+                                    </a>
+                                  )}
+                                  {team.liveUrl && (
+                                    <a href={team.liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-emerald hover:underline">
+                                      Live Demo <ExternalLink size={11} />
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="align-top">
+                              {credential ? (
+                                <button
+                                  type="button"
+                                  onClick={() => copy(credential.pin)}
+                                  title="Copy PIN"
+                                  aria-label={`Copy PIN for ${team.name}`}
+                                  className="flex items-center gap-2 rounded font-mono text-amber hover:underline"
+                                >
+                                  <span>{revealed ? credential.pin : '••••••'}</span>
+                                  <Copy size={13} />
+                                </button>
+                              ) : (
+                                <span className="text-xs text-muted">Legacy PIN unavailable</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!credentials.length || Boolean(busy)}
+                    onClick={exportCredentials}
+                  >
+                    <Download size={16} />
+                    Download Credentials CSV ({credentials.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={Boolean(busy)}
+                    onClick={() => { void exportPdf(); }}
+                  >
+                    {busy === 'pdf' ? <LoaderCircle size={16} className="animate-spin" /> : <QrCode size={16} />}
+                    Printable Room / Table QR PDF (A4)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <Link href="/organizer/judges" className="mt-5 block rounded p-2 text-center text-sm font-semibold text-muted hover:text-amber">
+              Continue to Judges &amp; Mentors →
+            </Link>
+          </section>
+        </div>
+      )}
+
+      {/* Separated Create New Hackathon Dialog */}
+      <dialog
+        ref={createDialog}
+        onCancel={(e) => {
+          if (busy || events.length === 0) e.preventDefault();
+          else setCreateOpen(false);
+        }}
+        aria-labelledby="create-event-title"
+        className="max-w-xl"
+      >
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <div>
+            <h2 id="create-event-title" className="text-lg font-bold">Create New Hackathon</h2>
+            <p className="mt-1 text-xs text-muted">
+              Start as Draft to customize rounds, import rooms, and invite judges &amp; mentors before going live.
+            </p>
+          </div>
+          {events.length > 0 && (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => setCreateOpen(false)}
+              aria-label="Close new event modal"
+              className="rounded-full border border-outline bg-raised p-2 hover:text-amber"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={(e) => { void createHackathon(e); }} className="space-y-4">
+          <label className="block">
+            <span className="label">Hackathon name</span>
+            <input name="name" required maxLength={120} placeholder="e.g. HackMate Global 2026" />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label>
+              <span className="label">Event date</span>
+              <input type="date" name="date" required defaultValue={new Date().toISOString().slice(0, 10)} />
+            </label>
+            <label>
+              <span className="label">Initial status</span>
+              <select name="status" defaultValue="draft">
+                <option value="draft">Draft (Recommended)</option>
+                <option value="live">Live immediately</option>
+              </select>
+            </label>
+            <label>
+              <span className="label">Target judges / team</span>
+              <input type="number" name="targetJudgeCount" min={1} max={100} defaultValue={2} className="font-mono" />
+            </label>
+          </div>
+
+          <div className="rounded-control border border-outline bg-surface p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold">Initial Round 1 Criteria</span>
+              <span className="font-mono text-xs text-muted">Editable while Draft</span>
+            </div>
+            <div className="space-y-2">
+              {createRounds[0]!.criteria.map((item, idx) => (
+                <div key={item.id} className="flex items-center gap-2">
+                  <input
+                    aria-label={`Initial criterion ${idx + 1} name`}
+                    value={item.name}
+                    required
+                    maxLength={120}
+                    onChange={(e) =>
+                      setCreateRounds((curr) =>
+                        curr.map((r, rI) =>
+                          rI === 0
+                            ? { ...r, criteria: r.criteria.map((c) => (c.id === item.id ? { ...c, name: e.target.value } : c)) }
+                            : r,
+                        ),
+                      )
+                    }
+                    className="flex-1 bg-raised py-2 text-xs"
+                  />
+                  <input
+                    aria-label={`${item.name} max score`}
+                    type="number"
+                    min="0.01"
+                    max="100000"
+                    step="0.01"
+                    required
+                    value={Number.isNaN(item.maxScore) ? '' : item.maxScore}
+                    onChange={(e) =>
+                      setCreateRounds((curr) =>
+                        curr.map((r, rI) =>
+                          rI === 0
+                            ? {
+                                ...r,
+                                criteria: r.criteria.map((c) =>
+                                  c.id === item.id ? { ...c, maxScore: Number(e.target.value) } : c,
+                                ),
+                              }
+                            : r,
+                        ),
+                      )
+                    }
+                    className="w-20 bg-raised py-2 text-center font-mono text-xs text-amber"
+                  />
+                  <button
+                    type="button"
+                    disabled={createRounds[0]!.criteria.length <= 1}
+                    onClick={() =>
+                      setCreateRounds((curr) =>
+                        curr.map((r, rI) =>
+                          rI === 0 ? { ...r, criteria: r.criteria.filter((c) => c.id !== item.id) } : r,
+                        ),
+                      )
+                    }
+                    className="p-1.5 text-muted hover:text-rose"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setCreateRounds((curr) =>
+                  curr.map((r, rI) =>
+                    rI === 0
+                      ? { ...r, criteria: [...r.criteria, { id: makeCriterionId(), name: '', maxScore: 25 }] }
+                      : r,
+                  ),
+                )
+              }
+              className="btn mt-3 min-h-8 w-full py-1 text-xs"
+            >
+              <Plus size={13} />
+              Add Criterion
+            </button>
+          </div>
+
+          <label className="flex items-start gap-3 text-xs text-muted">
+            <input name="normalization" type="checkbox" className="mt-0.5" />
+            <span>
+              Enable per-judge Z-score normalization by default for published rankings
+            </span>
+          </label>
+
+          {error && <p role="alert" className="error text-xs">{error}</p>}
+
+          <div className="flex justify-end gap-3 pt-2">
+            {events.length > 0 && (
+              <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => setCreateOpen(false)}>
+                Cancel
+              </button>
+            )}
+            <button type="submit" disabled={Boolean(busy)} className="btn-primary">
+              {busy === 'create' && <LoaderCircle size={16} className="animate-spin" />}
+              Create Hackathon
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  );
 }

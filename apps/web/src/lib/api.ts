@@ -1,26 +1,330 @@
 'use client';
 
 import { createContext, useContext } from 'react';
-import type { Hackathon, Judge, Team } from '@hackmate/shared/types';
+import type { RubricItem } from '@hackmate/shared/types';
+import { NEGATIVE_CHIPS, POSITIVE_CHIPS } from '@hackmate/shared/constants';
 
-export type { Hackathon, Judge, Team } from '@hackmate/shared/types';
-export interface Session { token: string; organizer: { id: string; name: string; email: string } }
-export interface TeamInput { name: string; tableNumber: number; githubUrl: string; liveUrl: string; leaderEmail: string; leaderName?: string; members?: string; projectTitle?: string }
-export type SavedTeam = Team & { pin: string | null };
-export interface Credential { id: string; name: string; teamCode: string; tableNumber: number; pin: string; qrPayload: string }
-export interface JudgeProgress extends Judge { evaluationCount: number; lastSyncedAt: string | null }
+export type { RubricItem };
+export { POSITIVE_CHIPS, NEGATIVE_CHIPS };
+
+export type StaffRole = 'judge' | 'mentor';
+export type CheckpointStatus = 'on_track' | 'needs_help' | 'blocked';
+
+export interface RoundCriterion {
+  id: string;
+  name: string;
+  maxScore: number;
+}
+
+export interface Round {
+  roundNumber: number;
+  name: string;
+  criteria: RoundCriterion[];
+  isActive: boolean;
+  totalMaxScore: number;
+  weight: number;
+}
+
+export interface RoundInput {
+  roundNumber: number;
+  name: string;
+  criteria: RoundCriterion[];
+  weight: number;
+}
+
+export interface Hackathon {
+  id: string;
+  organizerId: string;
+  name: string;
+  date: string;
+  rubric: RubricItem[];
+  rounds: Round[];
+  activeRound: number;
+  targetJudgeCount: number;
+  status: 'draft' | 'live' | 'published';
+  normalizationEnabled: boolean;
+  autoEmailAt: string | null;
+}
+
+export interface Session {
+  token: string;
+  organizer: { id: string; name: string; email: string };
+}
+
+export interface StaffIdentity {
+  id: string;
+  hackathonId: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  verified: boolean;
+}
+
+export interface StaffSession {
+  token: string;
+  staff: StaffIdentity;
+}
+
+export interface TeamInput {
+  name: string;
+  tableNumber: string;
+  leaderEmail: string;
+  leaderName: string;
+  members: string[];
+  projectTitle: string;
+  track: string;
+  githubUrl: string;
+  liveUrl: string;
+}
+
+export interface SavedTeam {
+  id: string;
+  hackathonId: string;
+  teamCode: string;
+  name: string;
+  tableNumber: string;
+  githubUrl: string;
+  liveUrl: string;
+  leaderEmail: string;
+  leaderName: string;
+  members: string[];
+  projectTitle: string;
+  track: string;
+  pin: string | null;
+}
+
+export interface Credential {
+  id: string;
+  name: string;
+  tableNumber: string;
+  teamCode: string;
+  pin: string;
+  qrPayload: string;
+}
+
+export interface StaffRoundStats {
+  roundNumber: number;
+  count: number;
+  teamCount: number;
+}
+
+export interface StaffMember {
+  id: string;
+  hackathonId: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  track: string;
+  expertise: string[];
+  verified: boolean;
+  revokedAt: string | null;
+  totalTeams: number;
+  evaluationCount: number;
+  rounds: StaffRoundStats[];
+  lastActivityAt: string | null;
+  lastSyncedAt: string | null;
+}
+
+export interface CreatedStaff {
+  id: string;
+  hackathonId: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  track: string;
+  expertise: string[];
+  verified: boolean;
+  pin: string;
+  emailStatus: 'sent' | 'failed' | 'disabled';
+}
+
+export interface RoundScore {
+  teamId: string;
+  roundNumber: number;
+  weight: number;
+  totalMaxScore: number;
+  coveredMaxScore: number;
+  roundScore: number;
+  rawAvgScore: number;
+  normalizedScore: number;
+  zScore: number;
+  evaluationCount: number;
+  normalizationFallbackCount: number;
+  categoryScores: Record<string, number>;
+  criterionJudgeCounts: Record<string, number>;
+}
+
 export interface LeaderboardRow {
-  teamId: string; name: string; teamCode: string; tableNumber: number; rank: number;
-  rawAvgScore: number; normalizedScore: number; zScore: number; evaluationCount: number;
-  categoryScores: Record<string, number>; feedbackStatus: 'ready' | 'pending';
+  teamId: string;
+  name: string;
+  teamCode: string;
+  tableNumber: string;
+  rank: number;
+  rawAvgScore: number;
+  normalizedScore: number;
+  zScore: number;
+  evaluationCount: number;
+  categoryScores: Record<string, number>;
+  roundScores: RoundScore[];
+  feedbackStatus: 'ready' | 'pending';
 }
+
+export interface TeamCoverage {
+  teamId: string;
+  name: string;
+  tableNumber: string;
+  judgeCount: number;
+  judgeNames: string[];
+  mentorNoteCount: number;
+  isUnderJudged: boolean;
+}
+
+export interface JudgeCoverage {
+  judgeId: string;
+  name: string;
+  verified: boolean;
+  evaluatedCount: number;
+  teamCount: number;
+  evaluationCount: number;
+  roundsCovered: number[];
+  averageRawScore: number | null;
+}
+
+export interface CoverageSummary {
+  totalTeams: number;
+  judgedTeams: number;
+  unjudgedTeams: number;
+  totalEvaluations: number;
+  totalJudges: number;
+  totalMentors: number;
+}
+
+export interface LeaderboardResponse {
+  leaderboard: LeaderboardRow[];
+  roundNumber: number | 'all';
+  targetJudgeCount: number;
+  teamCoverage: TeamCoverage[];
+  judgeCoverage: JudgeCoverage[];
+  summary: CoverageSummary;
+}
+
+export interface MentorNote {
+  _id: string;
+  hackathonId: string;
+  teamId: string;
+  mentorId: string;
+  mentorName: string;
+  roundNumber: number;
+  checkpointStatus: CheckpointStatus;
+  note: string;
+  suggestions: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrganizerEvaluation {
+  id: string;
+  hackathonId: string;
+  teamId: string;
+  judgeId: string;
+  judgeName: string;
+  roundNumber: number;
+  scores: Record<string, number | null>;
+  quickTags: string[];
+  rawComment: string;
+  voiceAudioUrl: string;
+  clientUpdatedAt: string;
+  updatedAt: string;
+}
+
 export interface Overview {
-  hackathon: Hackathon; totalTeams: number; verifiedJudges: number; evaluationCount: number;
-  judgedTeams: number; judgingProgress: number; emailEnabled: boolean; emailed: number; emailErrors: number;
+  hackathon: Hackathon;
+  totalTeams: number;
+  verifiedJudges: number;
+  evaluationCount: number;
+  judgedTeams: number;
+  judgingProgress: number;
+  emailEnabled: boolean;
+  emailed: number;
+  emailErrors: number;
 }
-const base = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000').replace(/\/$/, '');
-const sessionKey = `hackmate.organizer:${base}`;
-export const activeKey = (id: string): string => `hackmate.active:${base}:${id}`;
+
+export interface DiscoveredEvent {
+  hackathonId: string;
+  hackathonName: string;
+  eventDate: string;
+  status: 'live' | 'published';
+  activeRound: number;
+  role: StaffRole;
+  staffName: string;
+}
+
+export interface BundleTeam {
+  id: string;
+  hackathonId: string;
+  teamCode: string;
+  name: string;
+  tableNumber: string;
+  githubUrl: string;
+  liveUrl: string;
+  track: string;
+  projectTitle: string;
+  members?: string[];
+  leaderName?: string;
+}
+
+export interface JudgeBundle {
+  hackathon: {
+    id: string;
+    name: string;
+    date: string;
+    rubric: RubricItem[];
+    rounds: Round[];
+    activeRound: number;
+    status: 'draft' | 'live' | 'published';
+    normalizationEnabled: boolean;
+  };
+  teams: BundleTeam[];
+}
+
+export interface EvaluationSyncInput {
+  teamId: string;
+  roundNumber: number;
+  scores: Record<string, number | null>;
+  quickTags: string[];
+  rawComment: string;
+  voiceAudioUrl?: string;
+  clientUpdatedAt: string;
+}
+
+export interface EvaluationSyncResult {
+  teamId: string;
+  roundNumber: number;
+  clientUpdatedAt: string;
+  status: 'synced' | 'ignored';
+}
+
+export interface MyEvaluation {
+  id: string;
+  serialNumber: number;
+  teamId: string;
+  teamName?: string;
+  tableNumber?: string;
+  roundNumber: number;
+  scores: Record<string, number | null>;
+  scoreGiven: number | null;
+  quickTags: string[];
+  note: string;
+  rawComment: string;
+  voiceAudioUrl: string;
+  clientUpdatedAt: string;
+  updatedAt: string;
+}
+
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000').replace(/\/$/, '');
+const sessionKey = `hackmate.organizer:${API_BASE}`;
+const staffSessionKey = `hackmate.staff:${API_BASE}`;
+export const activeKey = (id: string): string => `hackmate.active:${API_BASE}:${id}`;
 
 export function readSession(): Session | null {
   if (typeof window === 'undefined') return null;
@@ -30,55 +334,190 @@ export function readSession(): Session | null {
     const organizer = value.organizer;
     if (!organizer || typeof organizer !== 'object' || !('id' in organizer) || typeof organizer.id !== 'string' || !('name' in organizer) || typeof organizer.name !== 'string' || !('email' in organizer) || typeof organizer.email !== 'string') return null;
     return { token: value.token, organizer: { id: organizer.id, name: organizer.name, email: organizer.email } };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
-export function storeSession(value: Session): void { localStorage.setItem(sessionKey, JSON.stringify(value)); }
+
+export function storeSession(value: Session): void {
+  localStorage.setItem(sessionKey, JSON.stringify(value));
+}
+
 export function logout(): void {
   try { localStorage.removeItem(sessionKey); } catch {} finally { window.location.replace('/login'); }
 }
 
-export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+export function readStaffSession(): StaffSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(staffSessionKey) ?? 'null');
+    if (!value || typeof value !== 'object' || !('token' in value) || typeof value.token !== 'string' || !('staff' in value)) return null;
+    const staff = value.staff;
+    if (!staff || typeof staff !== 'object' || !('id' in staff) || typeof staff.id !== 'string' || !('hackathonId' in staff) || typeof staff.hackathonId !== 'string' || !('name' in staff) || typeof staff.name !== 'string' || !('email' in staff) || typeof staff.email !== 'string' || !('role' in staff) || (staff.role !== 'judge' && staff.role !== 'mentor')) return null;
+    return {
+      token: value.token,
+      staff: {
+        id: staff.id,
+        hackathonId: staff.hackathonId,
+        name: staff.name,
+        email: staff.email,
+        role: staff.role,
+        verified: 'verified' in staff ? Boolean(staff.verified) : true,
+      },
+    };
+  } catch {
+    return null;
+  }
 }
+
+export function storeStaffSession(value: StaffSession): void {
+  localStorage.setItem(staffSessionKey, JSON.stringify(value));
+}
+
+export function logoutStaff(): void {
+  try { localStorage.removeItem(staffSessionKey); } catch {} finally { window.location.replace('/judge/login'); }
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
 export const messageOf = (error: unknown): string => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 
-export async function api<T>(path: string, options: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; signal?: AbortSignal; public?: boolean; timeout?: number } = {}): Promise<T> {
-  const session = options.public ? null : readSession();
-  if (!options.public && !session) { logout(); throw new ApiError(401, 'Sign in to continue'); }
-  const controller = new AbortController();
-  const cancel = (): void => controller.abort();
-  if (options.signal?.aborted) controller.abort();
-  options.signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(cancel, options.timeout ?? 30_000);
-  try {
-    const response = await fetch(`${base}${path}`, {
-      method: options.method ?? 'GET', signal: controller.signal, cache: 'no-store',
-      headers: { Accept: 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-    });
-    if (response.status === 401 && !options.public && readSession()?.token === session?.token) logout();
-    const result: unknown = await response.json().catch(() => null);
-    if (!result || typeof result !== 'object' || !('success' in result)) throw new ApiError(response.status, 'The API returned an invalid response');
-    if (!response.ok || !result.success) {
-      const error = 'error' in result ? result.error : null;
-      const detail = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Request failed';
-      const issues = error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues) ? error.issues as { path?: (string | number)[]; message?: string }[] : [];
-      throw new ApiError(response.status, issues.length ? `${detail}: ${issues.map((issue) => `${issue.path?.join('.') ?? ''} ${issue.message ?? ''}`).join('; ')}` : detail);
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  signal?: AbortSignal;
+  public?: boolean;
+  timeout?: number;
+  retries?: number;
+  onColdStart?: () => void;
+}
+
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    const onAbort = (): void => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function executeRequest<T>(path: string, token: string | null, onUnauthorized: (() => void) | null, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? 'GET';
+  const maxRetries = options.retries ?? (method === 'GET' ? 2 : 0);
+  const timeoutMs = options.timeout ?? 60_000;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const controller = new AbortController();
+    const cancel = (): void => controller.abort();
+    options.signal?.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, timeoutMs);
+    const coldTimer = options.onColdStart ? setTimeout(() => { options.onColdStart?.(); }, 3_500) : null;
+
+    try {
+      const response = await fetch(`${API_BASE}${path}`, {
+        method,
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      });
+
+      if (response.status === 401 && !options.public && onUnauthorized) onUnauthorized();
+
+      if (TRANSIENT_STATUSES.has(response.status) && attempt < maxRetries) {
+        lastError = new ApiError(response.status, 'Server is waking up. Retrying…');
+        await sleep(1_800 * (attempt + 1), options.signal);
+        continue;
+      }
+
+      const result: unknown = await response.json().catch(() => null);
+      if (!result || typeof result !== 'object' || !('success' in result)) {
+        throw new ApiError(response.status, 'The API returned an invalid response');
+      }
+      if (!response.ok || !result.success) {
+        const error = 'error' in result ? result.error : null;
+        const detail = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Request failed';
+        const issues = error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues)
+          ? (error.issues as { path?: (string | number)[]; message?: string }[])
+          : [];
+        throw new ApiError(response.status, issues.length ? `${detail}: ${issues.map((issue) => `${issue.path?.join('.') ?? ''} ${issue.message ?? ''}`.trim()).join('; ')}` : detail);
+      }
+      if (!('data' in result)) throw new ApiError(response.status, 'The API response is missing data');
+      return result.data as T;
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      if (controller.signal.aborted) {
+        throw new Error('Request timed out while waiting for the API server. Refresh and try again.');
+      }
+      const isNetworkError = error instanceof TypeError;
+      if (isNetworkError && attempt < maxRetries) {
+        lastError = error;
+        await sleep(1_800 * (attempt + 1), options.signal);
+        continue;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (coldTimer) clearTimeout(coldTimer);
+      options.signal?.removeEventListener('abort', cancel);
     }
-    if (!('data' in result)) throw new ApiError(response.status, 'The API response is missing data');
-    return result.data as T;
-  } catch (error) {
-    if (controller.signal.aborted && !options.signal?.aborted) throw new Error('Request timed out. Refresh the roster before retrying an import.');
-    throw error;
-  } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', cancel); }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Request failed after retries.');
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const session = options.public ? null : readSession();
+  if (!options.public && !session) {
+    logout();
+    throw new ApiError(401, 'Sign in to continue');
+  }
+  return executeRequest<T>(
+    path,
+    session?.token ?? null,
+    () => { if (!options.public && readSession()?.token === session?.token) logout(); },
+    options,
+  );
+}
+
+export async function staffApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const session = options.public ? null : readStaffSession();
+  if (!options.public && !session) {
+    logoutStaff();
+    throw new ApiError(401, 'Sign in to continue');
+  }
+  return executeRequest<T>(
+    path,
+    session?.token ?? null,
+    () => { if (!options.public && readStaffSession()?.token === session?.token) logoutStaff(); },
+    options,
+  );
 }
 
 export const eventPath = (id: string): string => `/api/organizer/hackathons/${encodeURIComponent(id)}`;
+
 export interface ConsoleState {
-  session: Session; events: Hackathon[]; active: Hackathon | null; emailEnabled: boolean;
-  selectEvent: (id: string) => void; refreshEvents: (selectedId?: string) => Promise<void>;
+  session: Session;
+  events: Hackathon[];
+  active: Hackathon | null;
+  emailEnabled: boolean;
+  selectEvent: (id: string) => void;
+  refreshEvents: (selectedId?: string) => Promise<void>;
 }
+
 export const ConsoleContext = createContext<ConsoleState | null>(null);
+
 export function useConsole(): ConsoleState {
   const context = useContext(ConsoleContext);
   if (!context) throw new Error('Organizer shell is required');

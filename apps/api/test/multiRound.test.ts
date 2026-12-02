@@ -108,6 +108,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 2 })).statusCode, 200);
     const bundle = (await req('/api/judge/hackathon-bundle?version=2', 'GET', undefined, ja)).data;
     assert.equal(bundle.hackathon.rubric[0].id, 'demo');
+    assert.deepEqual(bundle.teams.find((t: { id: string }) => t.id === teams[0].id).members, ['Alice', 'Bob']);
     assert.equal((await sync(ja, ea)).statusCode, 409);
     assert.equal((await sync(ja, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 100 }, clientUpdatedAt: timestamp }])).statusCode, 200);
     assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, clientUpdatedAt: timestamp }])).statusCode, 200);
@@ -124,6 +125,8 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await login(reinvited, 'judge')).statusCode, 200);
     const alien = signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() });
     assert.equal((await req(`${path}/coverage`, 'GET', undefined, alien)).statusCode, 404);
+    assert.equal((await req(`${path}/evaluations?roundNumber=2`)).data.length, 2);
+    assert.equal((await req(`${path}/evaluations`, 'GET', undefined, alien)).statusCode, 404);
     const reports = await req(`${path}/generate-reports`, 'POST');
     assert.equal(reports.statusCode, 200, JSON.stringify(reports));
     assert.equal(reports.data.generated, 4);

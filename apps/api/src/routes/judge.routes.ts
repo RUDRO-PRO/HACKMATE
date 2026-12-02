@@ -86,7 +86,8 @@ router.get('/hackathon-bundle', async (req, res) => {
     hackathon: { id: hackathon.id, name: hackathon.name, date: hackathon.date.toISOString(), rubric: legacyRubric(selected), rounds, activeRound: hackathon.activeRound ?? 1, status: hackathon.status, normalizationEnabled: hackathon.normalizationEnabled },
     teams: teams.map((team) => ({ id: team.id, hackathonId: team.hackathonId.toString(), teamCode: team.teamCode, name: team.name,
       tableNumber: query.version === '1' && /^\d+$/.test(team.tableNumber) ? Number(team.tableNumber) : team.tableNumber,
-      githubUrl: team.githubUrl, liveUrl: team.liveUrl, track: team.track, projectTitle: team.projectTitle })),
+      githubUrl: team.githubUrl, liveUrl: team.liveUrl, track: team.track, projectTitle: team.projectTitle,
+      ...(query.version === '2' ? { members: team.members ?? [], leaderName: team.leaderName ?? '' } : {}) })),
   } });
 });
 
