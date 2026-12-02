@@ -91,7 +91,7 @@ async function audioBytes(url: string, hackathonId: string, judgeId: string): Pr
     try {
       for await (const value of stream) { const chunk = Buffer.from(value as Uint8Array); size += chunk.length; if (size > 8 * 1024 * 1024) throw new Error('Audio exceeds size limit'); chunks.push(chunk); }
     } finally { clearTimeout(timer); stream.destroy(); }
-    return { bytes: Buffer.concat(chunks), type: 'audio/mp4' };
+    return { bytes: Buffer.concat(chunks), type: typeof file.metadata?.contentType === 'string' ? file.metadata.contentType : 'audio/mp4' };
   }
   const response = await publicResource(url, 'GET');
   if (response.status < 200 || response.status >= 300) throw new Error('Audio download failed');

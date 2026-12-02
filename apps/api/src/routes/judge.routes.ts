@@ -28,8 +28,27 @@ router.use(async (req, _res, next) => {
   next();
 });
 
-router.post('/audio', raw({ type: ['audio/mp4', 'audio/x-m4a'], limit: '8mb' }), async (req, res) => {
-  const { body } = validateRequest(req, z.instanceof(Buffer).refine((value) => value.length >= 12 && value.toString('ascii', 4, 8) === 'ftyp', 'An M4A audio file is required'));
+function detectAudioFormat(value: Buffer, headerType: string | undefined): { ext: string; contentType: string } | null {
+  const normalized = String(headerType ?? '').split(';')[0]!.trim().toLowerCase();
+  if (value.length >= 4 && value[0] === 0x1a && value[1] === 0x45 && value[2] === 0xdf && value[3] === 0xa3) {
+    if (normalized && normalized !== 'audio/webm') return null;
+    return { ext: 'webm', contentType: 'audio/webm' };
+  }
+  if (value.length >= 4 && value.toString('ascii', 0, 4) === 'OggS') {
+    if (normalized && normalized !== 'audio/ogg') return null;
+    return { ext: 'ogg', contentType: 'audio/ogg' };
+  }
+  if (value.length >= 12 && value.toString('ascii', 4, 8) === 'ftyp') {
+    if (normalized && !['audio/mp4', 'audio/x-m4a'].includes(normalized)) return null;
+    return { ext: 'm4a', contentType: normalized === 'audio/x-m4a' ? 'audio/x-m4a' : 'audio/mp4' };
+  }
+  return null;
+}
+
+router.post('/audio', raw({ type: ['audio/mp4', 'audio/x-m4a', 'audio/webm', 'audio/ogg'], limit: '8mb' }), async (req, res) => {
+  const { body } = validateRequest(req, z.instanceof(Buffer).refine((value) => value.length >= 4, 'An audio file is required'));
+  const format = detectAudioFormat(body, req.headers['content-type']);
+  if (!format) throw new ApiError(400, 'A valid MP4, M4A, WebM, or Ogg audio file is required');
   const uploadKey = z.string().regex(/^[a-f0-9]{24}-\d{13}$/).parse(req.headers['x-upload-key']);
   if (req.auth?.role !== 'judge') throw new ApiError(403, 'Forbidden');
   const db = mongoose.connection.db;
@@ -44,7 +63,7 @@ router.post('/audio', raw({ type: ['audio/mp4', 'audio/x-m4a'], limit: '8mb' }),
     res.json({ success: true, data: { path: `/api/judge/audio/${existing._id.toString()}` } });
     return;
   }
-  const upload = bucket.openUploadStream(`${uploadKey}.m4a`, { metadata: { ownerId, hackathonId, uploadKey, contentType: 'audio/mp4' } });
+  const upload = bucket.openUploadStream(`${uploadKey}.${format.ext}`, { metadata: { ownerId, hackathonId, uploadKey, contentType: format.contentType } });
   try { await pipeline(Readable.from(body), upload); }
   catch (error) {
     await upload.abort().catch(() => undefined);
@@ -65,7 +84,8 @@ router.get('/audio/:id', async (req, res, next) => {
   const bucket = new mongoose.mongo.GridFSBucket(db, { bucketName: 'judgeAudio' });
   const file = await bucket.find({ _id: new mongoose.Types.ObjectId(params.id), 'metadata.ownerId': new mongoose.Types.ObjectId(req.auth.sub), 'metadata.hackathonId': new mongoose.Types.ObjectId(req.auth.hackathonId) }).next();
   if (!file) throw new ApiError(404, 'Audio not found');
-  res.setHeader('Content-Type', 'audio/mp4');
+  const contentType = typeof file.metadata?.contentType === 'string' ? file.metadata.contentType : 'audio/mp4';
+  res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Length', file.length);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const stream = bucket.openDownloadStream(file._id);

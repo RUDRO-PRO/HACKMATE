@@ -32,6 +32,33 @@ export interface RoundInput {
   weight: number;
 }
 
+export type CertificateFieldKey =
+  | 'participantName'
+  | 'teamName'
+  | 'eventName'
+  | 'rank'
+  | 'projectTitle'
+  | 'date';
+
+export interface CertificateField {
+  key: CertificateFieldKey;
+  enabled: boolean;
+  xPercent: number;
+  yPercent: number;
+  fontSize: number;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  fontWeight: 'normal' | 'bold';
+}
+
+export interface CertificateTemplate {
+  contentType: 'image/png' | 'image/jpeg';
+  originalName: string;
+  width: number;
+  height: number;
+  fields: CertificateField[];
+}
+
 export interface Hackathon {
   id: string;
   organizerId: string;
@@ -44,6 +71,7 @@ export interface Hackathon {
   status: 'draft' | 'live' | 'published';
   normalizationEnabled: boolean;
   autoEmailAt: string | null;
+  certificateTemplate?: CertificateTemplate | null;
 }
 
 export interface Session {
@@ -503,6 +531,44 @@ export async function staffApi<T>(path: string, options: RequestOptions = {}): P
     () => { if (!options.public && readStaffSession()?.token === session?.token) logoutStaff(); },
     options,
   );
+}
+
+export async function uploadStaffAudio(blob: Blob, teamId: string): Promise<string> {
+  const session = readStaffSession();
+  if (!session) {
+    logoutStaff();
+    throw new ApiError(401, 'Sign in to continue');
+  }
+  const baseMime = (blob.type || 'audio/webm').split(';')[0]!.trim().toLowerCase();
+  const uploadKey = `${teamId}-${Date.now()}`;
+  const response = await fetch(`${API_BASE}/api/judge/audio`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(90_000),
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': baseMime,
+      'X-Upload-Key': uploadKey,
+    },
+    body: blob,
+  });
+  const result = (await response.json().catch(() => null)) as { success?: boolean; data?: { path?: string }; error?: { message?: string } } | null;
+  if (!response.ok || !result?.success || !result.data?.path) {
+    throw new ApiError(response.status, result?.error?.message ?? 'Audio upload failed');
+  }
+  return `${API_BASE}${result.data.path}`;
+}
+
+export async function fetchAuthBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const err = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new ApiError(response.status, err?.error?.message ?? 'Could not download file');
+  }
+  return response.blob();
 }
 
 export const eventPath = (id: string): string => `/api/organizer/hackathons/${encodeURIComponent(id)}`;

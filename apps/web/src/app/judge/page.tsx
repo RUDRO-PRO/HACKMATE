@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,14 +13,21 @@ import {
   LogOut,
   MapPin,
   MessageSquarePlus,
+  Mic,
   Plus,
   QrCode,
   RefreshCw,
   Search,
   Send,
   SlidersHorizontal,
+  Square,
+  Trash2,
+  UploadCloud,
   UserCheck,
   Users,
+  Volume2,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import QrScannerModal from '@/components/QrScannerModal';
@@ -31,8 +38,10 @@ import {
   POSITIVE_CHIPS,
   readStaffSession,
   staffApi,
+  uploadStaffAudio,
   type BundleTeam,
   type CheckpointStatus,
+  type EvaluationSyncInput,
   type EvaluationSyncResult,
   type JudgeBundle,
   type MentorNote,
@@ -40,8 +49,20 @@ import {
   type Round,
   type StaffSession,
 } from '@/lib/api';
+import {
+  enqueueMentorOutboxItem,
+  listOfflineOutbox,
+  loadJudgeSnapshot,
+  removeOfflineOutboxItem,
+  saveEvaluationOutboxItem,
+  saveJudgeSnapshot,
+  staffScopeKey,
+  type OfflineOutboxItem,
+} from '@/lib/offlineJudge';
 
 type WorkspaceTab = 'finder' | 'checklist';
+
+const MAX_VOICE_SECONDS = 30;
 
 const CHECKPOINT_OPTIONS: { value: CheckpointStatus; label: string; desc: string; activeCls: string }[] = [
   { value: 'on_track', label: 'On Track', desc: 'Healthy progress', activeCls: 'border-emerald bg-emerald-dim text-emerald-ink' },
@@ -49,8 +70,39 @@ const CHECKPOINT_OPTIONS: { value: CheckpointStatus; label: string; desc: string
   { value: 'blocked', label: 'Blocked', desc: 'Urgent attention', activeCls: 'border-rose bg-rose-dim text-rose' },
 ];
 
-export default function JudgeWorkspacePage() {
+function buildJudgeLoginRedirect(eventId?: string | null, teamCode?: string | null): string {
+  const qs = new URLSearchParams();
+  if (eventId) qs.set('e', eventId);
+  if (teamCode) qs.set('t', teamCode);
+  const query = qs.toString();
+  return query ? `/judge/login?${query}` : '/judge/login';
+}
+
+function isNetworkFailure(reason: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  if (reason instanceof TypeError) return true;
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  return /failed to fetch|networkerror|network request failed|timed out|abort|err_internet_disconnected/i.test(msg);
+}
+
+function resolveTeamQuery(raw: string, teams: BundleTeam[]): BundleTeam | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+  const upper = value.toUpperCase();
+  const lower = value.toLowerCase();
+  return (
+    teams.find((t) => t.teamCode.toUpperCase() === upper) ??
+    teams.find((t) => t.id === value) ??
+    teams.find((t) => t.tableNumber.trim().toLowerCase() === lower)
+  );
+}
+
+function JudgeWorkspaceContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetEventId = searchParams.get('e')?.trim() || '';
+  const targetTeamParam = searchParams.get('t')?.trim() || '';
+
   const [session, setSession] = useState<StaffSession | null>(null);
   const [bundle, setBundle] = useState<JudgeBundle | null>(null);
   const [myEvaluations, setMyEvaluations] = useState<MyEvaluation[]>([]);
@@ -59,6 +111,12 @@ export default function JudgeWorkspacePage() {
   const [coldStart, setColdStart] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+
+  // Network & IndexedDB offline queue state
+  const [isOnline, setIsOnline] = useState(true);
+  const [usingOfflineCache, setUsingOfflineCache] = useState(false);
+  const [outbox, setOutbox] = useState<OfflineOutboxItem[]>([]);
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
 
   // Navigation & filter state
   const [tab, setTab] = useState<WorkspaceTab>('finder');
@@ -73,16 +131,100 @@ export default function JudgeWorkspacePage() {
   const [rawComment, setRawComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Optional Voice Note (MediaRecorder) state
+  const [canRecordVoice, setCanRecordVoice] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
+  const [voicePreviewUrl, setVoicePreviewUrl] = useState('');
+  const [voiceError, setVoiceError] = useState('');
+
   // Mentor Check-in form state
   const [checkpointStatus, setCheckpointStatus] = useState<CheckpointStatus>('on_track');
   const [mentorNote, setMentorNote] = useState('');
   const [suggestionDraft, setSuggestionDraft] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
+  const consumedTeamParamRef = useRef<string>('');
+  const syncingRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopRecordingHardware = useCallback((): void => {
+    if (recordIntervalRef.current) {
+      clearInterval(recordIntervalRef.current);
+      recordIntervalRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.onstop = null;
+        recorder.stop();
+      } catch {
+        // Ignore stop race
+      }
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    setRecording(false);
+  }, []);
+
+  const clearVoiceRecording = useCallback((): void => {
+    stopRecordingHardware();
+    setVoiceBlob(null);
+    setRecordSeconds(0);
+    setVoiceError('');
+    setVoicePreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+  }, [stopRecordingHardware]);
+
+  useEffect(() => {
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    setCanRecordVoice(
+      typeof window !== 'undefined' &&
+        typeof MediaRecorder !== 'undefined' &&
+        Boolean(navigator.mediaDevices?.getUserMedia),
+    );
+    return () => {
+      stopRecordingHardware();
+    };
+  }, [stopRecordingHardware]);
+
+  useEffect(() => {
+    return () => {
+      if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+    };
+  }, [voicePreviewUrl]);
+
   const loadWorkspace = useCallback(async (currentSession: StaffSession, preserveRound = false): Promise<void> => {
+    const scope = staffScopeKey(currentSession.staff);
     setColdStart(false);
     setError('');
     try {
+      const queued = await listOfflineOutbox(scope);
+      setOutbox(queued);
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const cached = await loadJudgeSnapshot(scope);
+        if (cached) {
+          setBundle(cached.bundle);
+          setMyEvaluations(cached.myEvaluations);
+          setMyNotes(cached.myMentorNotes);
+          if (!preserveRound) {
+            setSelectedRoundNum(cached.bundle.hackathon.activeRound || 1);
+          }
+          setUsingOfflineCache(true);
+          return;
+        }
+        throw new Error('You are offline and no cached hackathon data is stored on this device yet.');
+      }
+
       const [bundleRes, historyRes] = await Promise.all([
         staffApi<JudgeBundle>('/api/judge/hackathon-bundle?version=2', {
           timeout: 120_000,
@@ -92,16 +234,37 @@ export default function JudgeWorkspacePage() {
           ? staffApi<MyEvaluation[]>('/api/judge/my-evaluations', { timeout: 60_000 })
           : staffApi<MentorNote[]>('/api/judge/my-mentor-notes', { timeout: 60_000 }),
       ]);
+      const nextEvaluations = currentSession.staff.role === 'judge' ? (historyRes as MyEvaluation[]) : [];
+      const nextNotes = currentSession.staff.role === 'mentor' ? (historyRes as MentorNote[]) : [];
       setBundle(bundleRes);
       if (!preserveRound) {
         setSelectedRoundNum(bundleRes.hackathon.activeRound || 1);
       }
       if (currentSession.staff.role === 'judge') {
-        setMyEvaluations(historyRes as MyEvaluation[]);
+        setMyEvaluations(nextEvaluations);
       } else {
-        setMyNotes(historyRes as MentorNote[]);
+        setMyNotes(nextNotes);
       }
+      setUsingOfflineCache(false);
+      await saveJudgeSnapshot(scope, {
+        bundle: bundleRes,
+        myEvaluations: nextEvaluations,
+        myMentorNotes: nextNotes,
+      });
     } catch (reason) {
+      if (isNetworkFailure(reason)) {
+        const cached = await loadJudgeSnapshot(scope);
+        if (cached) {
+          setBundle(cached.bundle);
+          setMyEvaluations(cached.myEvaluations);
+          setMyNotes(cached.myMentorNotes);
+          if (!preserveRound) {
+            setSelectedRoundNum(cached.bundle.hackathon.activeRound || 1);
+          }
+          setUsingOfflineCache(true);
+          return;
+        }
+      }
       setError(messageOf(reason));
     } finally {
       setLoading(false);
@@ -109,22 +272,101 @@ export default function JudgeWorkspacePage() {
     }
   }, []);
 
+  const flushOutbox = useCallback(
+    async (currentSession: StaffSession, silent = false): Promise<void> => {
+      if (syncingRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!silent) setError('Still offline — queued submissions will sync automatically once connected.');
+        return;
+      }
+      const scope = staffScopeKey(currentSession.staff);
+      const pending = await listOfflineOutbox(scope);
+      setOutbox(pending);
+      if (pending.length === 0) return;
+
+      syncingRef.current = true;
+      setSyncingOutbox(true);
+      let syncedCount = 0;
+      let failedCount = 0;
+
+      try {
+        for (const item of pending) {
+          try {
+            if (item.kind === 'evaluation') {
+              let voiceAudioUrl = item.payload.voiceAudioUrl ?? '';
+              if (item.audioBlob) {
+                voiceAudioUrl = await uploadStaffAudio(item.audioBlob, item.teamId);
+              }
+              await staffApi<EvaluationSyncResult[]>('/api/judge/evaluations/sync', {
+                method: 'POST',
+                body: {
+                  evaluations: [{ ...item.payload, voiceAudioUrl }],
+                },
+              });
+            } else {
+              await staffApi<MentorNote>('/api/judge/mentor-notes', {
+                method: 'POST',
+                body: item.payload,
+              });
+            }
+            await removeOfflineOutboxItem(item.id);
+            syncedCount++;
+          } catch (reason) {
+            failedCount++;
+            if (isNetworkFailure(reason)) break;
+          }
+        }
+        const remaining = await listOfflineOutbox(scope);
+        setOutbox(remaining);
+        if (syncedCount > 0) {
+          setToast(`Synced ${syncedCount} offline submission${syncedCount === 1 ? '' : 's'}!`);
+          await loadWorkspace(currentSession, true);
+        } else if (failedCount > 0 && !silent) {
+          setError('Could not sync all offline items yet. Will retry automatically when connectivity stabilizes.');
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncingOutbox(false);
+      }
+    },
+    [loadWorkspace],
+  );
+
   useEffect(() => {
     const saved = readStaffSession();
-    if (!saved) {
-      router.replace('/judge/login');
+    if (!saved || (targetEventId && saved.staff.hackathonId !== targetEventId)) {
+      router.replace(buildJudgeLoginRedirect(targetEventId || null, targetTeamParam || null));
       return;
     }
     setSession(saved);
-    void loadWorkspace(saved);
+    void loadWorkspace(saved).then(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        void flushOutbox(saved, true);
+      }
+    });
+
+    const onOnline = (): void => {
+      setIsOnline(true);
+      void flushOutbox(saved, true);
+    };
+    const onOffline = (): void => {
+      setIsOnline(false);
+    };
     const onStorage = (): void => {
-      if (!readStaffSession() || readStaffSession()?.token !== saved.token) {
-        window.location.replace('/judge/login');
+      const current = readStaffSession();
+      if (!current || current.token !== saved.token) {
+        window.location.replace(buildJudgeLoginRedirect(targetEventId || null, targetTeamParam || null));
       }
     };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [loadWorkspace, router]);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [flushOutbox, loadWorkspace, router, targetEventId, targetTeamParam]);
 
   useEffect(() => {
     if (!toast) return;
@@ -142,6 +384,45 @@ export default function JudgeWorkspacePage() {
     );
   }, [bundle, selectedRoundNum]);
 
+  const hydrateJudgeForm = useCallback(
+    (team: BundleTeam, roundObj: Round): void => {
+      clearVoiceRecording();
+      const queuedItem = outbox.find(
+        (item) => item.kind === 'evaluation' && item.teamId === team.id && item.roundNumber === roundObj.roundNumber,
+      );
+      const existing = myEvaluations.find(
+        (ev) => ev.teamId === team.id && ev.roundNumber === roundObj.roundNumber,
+      );
+      const sourceScores = queuedItem?.kind === 'evaluation' ? queuedItem.payload.scores : existing?.scores;
+      const sourceTags = queuedItem?.kind === 'evaluation' ? queuedItem.payload.quickTags : existing?.quickTags;
+      const sourceComment = queuedItem?.kind === 'evaluation' ? queuedItem.payload.rawComment : existing?.rawComment;
+      const hasSource = Boolean(queuedItem || existing);
+
+      const initialScores: Record<string, number | null> = {};
+      for (const crit of roundObj.criteria) {
+        const savedVal = sourceScores?.[crit.id];
+        if (hasSource) {
+          initialScores[crit.id] =
+            typeof savedVal === 'number'
+              ? Math.min(crit.maxScore, Math.max(0, savedVal))
+              : null;
+        } else {
+          initialScores[crit.id] = Math.round(crit.maxScore * 0.5);
+        }
+      }
+      setScores(initialScores);
+      setQuickTags(sourceTags ?? []);
+      setRawComment(sourceComment ?? '');
+
+      if (queuedItem?.kind === 'evaluation' && queuedItem.audioBlob) {
+        const preview = URL.createObjectURL(queuedItem.audioBlob);
+        setVoiceBlob(queuedItem.audioBlob);
+        setVoicePreviewUrl(preview);
+      }
+    },
+    [clearVoiceRecording, myEvaluations, outbox],
+  );
+
   const openTeamForScoring = useCallback(
     (team: BundleTeam, targetRound?: number): void => {
       if (!bundle || !session) return;
@@ -155,25 +436,9 @@ export default function JudgeWorkspacePage() {
       setError('');
 
       if (session.staff.role === 'judge' && roundObj) {
-        const existing = myEvaluations.find(
-          (ev) => ev.teamId === team.id && ev.roundNumber === roundObj.roundNumber,
-        );
-        const initialScores: Record<string, number | null> = {};
-        for (const crit of roundObj.criteria) {
-          const savedVal = existing?.scores?.[crit.id];
-          if (existing) {
-            initialScores[crit.id] =
-              typeof savedVal === 'number'
-                ? Math.min(crit.maxScore, Math.max(0, savedVal))
-                : null;
-          } else {
-            initialScores[crit.id] = Math.round(crit.maxScore * 0.5);
-          }
-        }
-        setScores(initialScores);
-        setQuickTags(existing?.quickTags ?? []);
-        setRawComment(existing?.rawComment ?? '');
+        hydrateJudgeForm(team, roundObj);
       } else {
+        clearVoiceRecording();
         setCheckpointStatus('on_track');
         setMentorNote('');
         setSuggestionDraft('');
@@ -181,31 +446,107 @@ export default function JudgeWorkspacePage() {
       }
       setTab('finder');
     },
-    [bundle, myEvaluations, selectedRoundNum, session],
+    [bundle, clearVoiceRecording, hydrateJudgeForm, selectedRoundNum, session],
   );
+
+  // Automatically open team scanned via Smart Table QR (?e=...&t=...)
+  useEffect(() => {
+    if (!bundle || !session || !targetTeamParam) return;
+    if (consumedTeamParamRef.current === targetTeamParam) return;
+    consumedTeamParamRef.current = targetTeamParam;
+    const matched = resolveTeamQuery(targetTeamParam, bundle.teams);
+    if (matched) {
+      openTeamForScoring(matched);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/judge');
+      }
+    } else {
+      setError(`No team matched "${targetTeamParam}" in this event.`);
+    }
+  }, [bundle, openTeamForScoring, session, targetTeamParam]);
 
   // Sync scoring inputs if judge switches round while a team is open
   useEffect(() => {
     if (!selectedTeam || !activeRound || session?.staff.role !== 'judge') return;
-    const existing = myEvaluations.find(
-      (ev) => ev.teamId === selectedTeam.id && ev.roundNumber === activeRound.roundNumber,
-    );
-    const nextScores: Record<string, number | null> = {};
-    for (const crit of activeRound.criteria) {
-      const savedVal = existing?.scores?.[crit.id];
-      if (existing) {
-        nextScores[crit.id] =
-          typeof savedVal === 'number'
-            ? Math.min(crit.maxScore, Math.max(0, savedVal))
-            : null;
-      } else {
-        nextScores[crit.id] = Math.round(crit.maxScore * 0.5);
-      }
-    }
-    setScores(nextScores);
-    setQuickTags(existing?.quickTags ?? []);
-    setRawComment(existing?.rawComment ?? '');
+    hydrateJudgeForm(selectedTeam, activeRound);
   }, [activeRound?.roundNumber, selectedTeam?.id]);
+
+  async function startVoiceRecording(): Promise<void> {
+    if (!canRecordVoice || recording || submitting) return;
+    clearVoiceRecording();
+    setVoiceError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+        'audio/mp4',
+      ];
+      const chosenType = preferred.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = chosenType ? new MediaRecorder(stream, { mimeType: chosenType }) : new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          chunks.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const mime = recorder.mimeType || chosenType || 'audio/webm';
+        const recorded = new Blob(chunks, { type: mime });
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        if (recordIntervalRef.current) {
+          clearInterval(recordIntervalRef.current);
+          recordIntervalRef.current = null;
+        }
+        setRecording(false);
+        if (recorded.size > 0) {
+          const preview = URL.createObjectURL(recorded);
+          setVoiceBlob(recorded);
+          setVoicePreviewUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return preview;
+          });
+        }
+      };
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      setRecordSeconds(0);
+      setRecording(true);
+      recorder.start();
+
+      let elapsed = 0;
+      recordIntervalRef.current = setInterval(() => {
+        elapsed += 1;
+        setRecordSeconds(elapsed);
+        if (elapsed >= MAX_VOICE_SECONDS && recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      }, 1000);
+    } catch (reason) {
+      stopRecordingHardware();
+      setVoiceError(
+        reason instanceof Error && /permission|notallowed/i.test(reason.message)
+          ? 'Microphone permission was denied. Enable mic access in browser settings or type notes below.'
+          : messageOf(reason),
+      );
+    }
+  }
+
+  function stopVoiceRecording(): void {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      stopRecordingHardware();
+    }
+  }
 
   const filteredTeams = useMemo(() => {
     const teams = bundle?.teams ?? [];
@@ -251,30 +592,68 @@ export default function JudgeWorkspacePage() {
       setError('Score at least one criterion (or un-skip one) before submitting.');
       return;
     }
+    if (recording) {
+      setError('Stop the active voice recording before saving this evaluation.');
+      return;
+    }
     setSubmitting(true);
     setError('');
+    const scope = staffScopeKey(session.staff);
+    const existing = myEvaluations.find(
+      (ev) => ev.teamId === selectedTeam.id && ev.roundNumber === activeRound.roundNumber,
+    );
+    const basePayload: EvaluationSyncInput = {
+      teamId: selectedTeam.id,
+      roundNumber: activeRound.roundNumber,
+      scores,
+      quickTags,
+      rawComment: rawComment.trim(),
+      voiceAudioUrl: existing?.voiceAudioUrl ?? '',
+      clientUpdatedAt: new Date().toISOString(),
+    };
+
+    const queueOffline = async (): Promise<void> => {
+      await saveEvaluationOutboxItem({
+        scopeKey: scope,
+        hackathonId: session.staff.hackathonId,
+        staffEmail: session.staff.email,
+        teamId: selectedTeam.id,
+        teamName: selectedTeam.name,
+        tableNumber: selectedTeam.tableNumber,
+        roundNumber: activeRound.roundNumber,
+        createdAt: basePayload.clientUpdatedAt,
+        payload: basePayload,
+        audioBlob: voiceBlob ?? undefined,
+      });
+      const updatedQueue = await listOfflineOutbox(scope);
+      setOutbox(updatedQueue);
+      clearVoiceRecording();
+      setToast(`Offline — saved score for ${selectedTeam.name} (${selectedTeam.tableNumber}) to device queue.`);
+      setSelectedTeam(null);
+    };
+
     try {
-      const existing = myEvaluations.find(
-        (ev) => ev.teamId === selectedTeam.id && ev.roundNumber === activeRound.roundNumber,
-      );
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueOffline();
+        return;
+      }
+
+      let voiceAudioUrl = existing?.voiceAudioUrl ?? '';
+      if (voiceBlob) {
+        voiceAudioUrl = await uploadStaffAudio(voiceBlob, selectedTeam.id);
+      }
       const res = await staffApi<EvaluationSyncResult[]>('/api/judge/evaluations/sync', {
         method: 'POST',
         body: {
-          evaluations: [
-            {
-              teamId: selectedTeam.id,
-              roundNumber: activeRound.roundNumber,
-              scores,
-              quickTags,
-              rawComment: rawComment.trim(),
-              voiceAudioUrl: existing?.voiceAudioUrl ?? '',
-              clientUpdatedAt: new Date().toISOString(),
-            },
-          ],
+          evaluations: [{ ...basePayload, voiceAudioUrl }],
         },
       });
       const updated = await staffApi<MyEvaluation[]>('/api/judge/my-evaluations');
       setMyEvaluations(updated);
+      if (bundle) {
+        await saveJudgeSnapshot(scope, { bundle, myEvaluations: updated, myMentorNotes: myNotes });
+      }
+      clearVoiceRecording();
       const status = res[0]?.status;
       setToast(
         status === 'ignored'
@@ -283,7 +662,11 @@ export default function JudgeWorkspacePage() {
       );
       setSelectedTeam(null);
     } catch (reason) {
-      setError(messageOf(reason));
+      if (isNetworkFailure(reason)) {
+        await queueOffline();
+      } else {
+        setError(messageOf(reason));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -296,23 +679,55 @@ export default function JudgeWorkspacePage() {
       : suggestions;
     setSubmitting(true);
     setError('');
+    const scope = staffScopeKey(session.staff);
+    const payload = {
+      teamId: selectedTeam.id,
+      roundNumber: activeRound.roundNumber,
+      checkpointStatus,
+      note: mentorNote.trim(),
+      suggestions: pendingSuggestions,
+    };
+
+    const queueOffline = async (): Promise<void> => {
+      await enqueueMentorOutboxItem({
+        scopeKey: scope,
+        hackathonId: session.staff.hackathonId,
+        staffEmail: session.staff.email,
+        teamId: selectedTeam.id,
+        teamName: selectedTeam.name,
+        tableNumber: selectedTeam.tableNumber,
+        roundNumber: activeRound.roundNumber,
+        createdAt: new Date().toISOString(),
+        payload,
+      });
+      const updatedQueue = await listOfflineOutbox(scope);
+      setOutbox(updatedQueue);
+      setToast(`Offline — queued check-in for ${selectedTeam.name} (${selectedTeam.tableNumber}).`);
+      setSelectedTeam(null);
+    };
+
     try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueOffline();
+        return;
+      }
       await staffApi<MentorNote>('/api/judge/mentor-notes', {
         method: 'POST',
-        body: {
-          teamId: selectedTeam.id,
-          roundNumber: activeRound.roundNumber,
-          checkpointStatus,
-          note: mentorNote.trim(),
-          suggestions: pendingSuggestions,
-        },
+        body: payload,
       });
       const notes = await staffApi<MentorNote[]>('/api/judge/my-mentor-notes');
       setMyNotes(notes);
+      if (bundle) {
+        await saveJudgeSnapshot(scope, { bundle, myEvaluations, myMentorNotes: notes });
+      }
       setToast(`Check-in logged for ${selectedTeam.name} (${selectedTeam.tableNumber})!`);
       setSelectedTeam(null);
     } catch (reason) {
-      setError(messageOf(reason));
+      if (isNetworkFailure(reason)) {
+        await queueOffline();
+      } else {
+        setError(messageOf(reason));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -332,7 +747,19 @@ export default function JudgeWorkspacePage() {
   }
 
   const isMentor = session.staff.role === 'mentor';
-  const checklistCount = isMentor ? myNotes.length : myEvaluations.length;
+  const checklistCount = (isMentor ? myNotes.length : myEvaluations.length) + outbox.length;
+  const queuedEvalKeys = useMemo(
+    () =>
+      new Set(
+        outbox
+          .filter((item) => item.kind === 'evaluation')
+          .map((item) => `${item.teamId}:${item.roundNumber}`),
+      ),
+    [outbox],
+  );
+  const existingTeamEval = selectedTeam && activeRound
+    ? myEvaluations.find((ev) => ev.teamId === selectedTeam.id && ev.roundNumber === activeRound.roundNumber)
+    : undefined;
 
   return (
     <div className="min-h-screen bg-surface pb-20">
@@ -340,7 +767,7 @@ export default function JudgeWorkspacePage() {
       <header className="sticky top-0 z-20 border-b border-outline bg-surface/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
                   isMentor ? 'bg-sky-500/15 text-sky-400' : 'bg-amber-dim text-amber'
@@ -349,6 +776,22 @@ export default function JudgeWorkspacePage() {
                 {session.staff.role}
               </span>
               <span className="truncate text-xs text-muted">{session.staff.name}</span>
+              <span
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  !isOnline
+                    ? 'border border-amber/40 bg-amber-dim text-amber'
+                    : outbox.length > 0
+                      ? 'border border-amber/40 bg-amber-dim text-amber'
+                      : 'border border-emerald/30 bg-emerald-dim text-emerald-ink'
+                }`}
+              >
+                {!isOnline ? <WifiOff size={10} /> : <Wifi size={10} />}
+                {!isOnline
+                  ? `Offline${outbox.length > 0 ? ` · ${outbox.length} queued` : ''}`
+                  : outbox.length > 0
+                    ? `Online · ${outbox.length} queued`
+                    : 'Online'}
+              </span>
             </div>
             <h1 className="mt-1 truncate text-base font-bold">
               {bundle?.hackathon.name ?? 'HackMate Staff Workspace'}
@@ -356,6 +799,17 @@ export default function JudgeWorkspacePage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {outbox.length > 0 && (
+              <button
+                type="button"
+                disabled={syncingOutbox || !isOnline}
+                onClick={() => { void flushOutbox(session, false); }}
+                className="btn min-h-9 border-amber/40 bg-amber-dim px-2.5 py-1.5 text-xs text-amber"
+              >
+                {syncingOutbox ? <LoaderCircle size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+                <span className="hidden sm:inline">{syncingOutbox ? 'Syncing…' : 'Sync Now'}</span>
+              </button>
+            )}
             <button
               type="button"
               aria-label="Refresh workspace"
@@ -366,7 +820,10 @@ export default function JudgeWorkspacePage() {
             </button>
             <button
               type="button"
-              onClick={logoutStaff}
+              onClick={() => {
+                clearVoiceRecording();
+                logoutStaff();
+              }}
               aria-label="Log out"
               className="btn min-h-9 px-2.5 py-1.5 text-xs"
             >
@@ -379,6 +836,14 @@ export default function JudgeWorkspacePage() {
 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
         {/* Toast & Error Alerts */}
+        {usingOfflineCache && (
+          <div role="status" className="notice flex items-center gap-2 border-amber/40 bg-amber-dim/40 text-xs text-amber">
+            <WifiOff size={15} className="shrink-0" />
+            <span>
+              Viewing cached event data offline. Any new scores or check-ins save to this device and sync automatically once connected.
+            </span>
+          </div>
+        )}
         {toast && (
           <div role="status" className="notice flex items-center gap-2 border-emerald/40 bg-emerald-dim text-sm text-emerald-ink">
             <CheckCircle2 size={16} className="shrink-0" />
@@ -467,7 +932,11 @@ export default function JudgeWorkspacePage() {
           <section className="space-y-4">
             <button
               type="button"
-              onClick={() => { setSelectedTeam(null); setError(''); }}
+              onClick={() => {
+                clearVoiceRecording();
+                setSelectedTeam(null);
+                setError('');
+              }}
               className="inline-flex items-center gap-2 text-sm font-semibold text-muted hover:text-amber"
             >
               <ArrowLeft size={16} />
@@ -692,16 +1161,81 @@ export default function JudgeWorkspacePage() {
                       className="text-sm"
                     />
                   </label>
+
+                  {(canRecordVoice || Boolean(existingTeamEval?.voiceAudioUrl)) && (
+                    <div className="mt-4 rounded-control border border-outline bg-surface p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] uppercase tracking-wider text-muted">
+                          Voice Note (Optional, max 30s)
+                        </span>
+                        {existingTeamEval?.voiceAudioUrl && !voiceBlob && !recording && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-ink">
+                            <Volume2 size={12} />
+                            Voice note attached
+                          </span>
+                        )}
+                      </div>
+
+                      {canRecordVoice && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          {recording ? (
+                            <button
+                              type="button"
+                              onClick={stopVoiceRecording}
+                              className="inline-flex items-center gap-2 rounded-lg border border-rose/50 bg-rose-dim px-3.5 py-2 text-xs font-bold text-rose"
+                            >
+                              <Square size={13} />
+                              Stop Recording ({String(recordSeconds).padStart(2, '0')}s / {MAX_VOICE_SECONDS}s)
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!isRoundEditable || submitting}
+                              onClick={() => { void startVoiceRecording(); }}
+                              className="btn min-h-9 px-3 py-1.5 text-xs"
+                            >
+                              <Mic size={14} className="text-amber" />
+                              {voiceBlob || existingTeamEval?.voiceAudioUrl ? 'Re-record Voice Note' : 'Record Voice Note (max 30s)'}
+                            </button>
+                          )}
+
+                          {voiceBlob && !recording && (
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={clearVoiceRecording}
+                              className="inline-flex items-center gap-1 rounded-lg border border-outline bg-raised px-2.5 py-1.5 text-xs text-muted hover:text-rose"
+                            >
+                              <Trash2 size={13} />
+                              Discard
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {voicePreviewUrl && !recording && (
+                        <div className="mt-3">
+                          <audio controls src={voicePreviewUrl} className="h-9 w-full" />
+                        </div>
+                      )}
+
+                      {voiceError && <p className="mt-2 text-xs text-rose">{voiceError}</p>}
+                    </div>
+                  )}
                 </div>
 
                 <button
                   type="button"
-                  disabled={!isRoundEditable || submitting || scoredStats.scoredCount === 0}
+                  disabled={!isRoundEditable || submitting || recording || scoredStats.scoredCount === 0}
                   onClick={() => { void submitEvaluation(); }}
                   className="btn-primary w-full py-4 text-base"
                 >
                   {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <Send size={18} />}
-                  {submitting ? 'Syncing Evaluation…' : 'Save & Sync Evaluation'}
+                  {submitting
+                    ? 'Syncing Evaluation…'
+                    : isOnline
+                      ? 'Save & Sync Evaluation'
+                      : 'Save Offline to Device Queue'}
                 </button>
               </div>
             ) : (
@@ -803,7 +1337,11 @@ export default function JudgeWorkspacePage() {
                   className="btn-primary w-full bg-sky-400 py-4 text-base text-surface hover:bg-sky-300"
                 >
                   {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <MessageSquarePlus size={18} />}
-                  {submitting ? 'Saving Check-In…' : 'Log Mentor Check-In'}
+                  {submitting
+                    ? 'Saving Check-In…'
+                    : isOnline
+                      ? 'Log Mentor Check-In'
+                      : 'Save Check-In to Offline Queue'}
                 </button>
               </div>
             )}
@@ -847,6 +1385,7 @@ export default function JudgeWorkspacePage() {
                         (e) => e.teamId === team.id && e.roundNumber === selectedRoundNum,
                       )
                     : null;
+                  const hasQueuedOffline = !isMentor && queuedEvalKeys.has(`${team.id}:${selectedRoundNum}`);
                   const teamMentorNotesCount = isMentor
                     ? myNotes.filter((n) => n.teamId === team.id && n.roundNumber === selectedRoundNum).length
                     : 0;
@@ -878,7 +1417,12 @@ export default function JudgeWorkspacePage() {
 
                       <div className="shrink-0 text-right">
                         {!isMentor ? (
-                          roundEval ? (
+                          hasQueuedOffline ? (
+                            <span className="pill border-amber/40 bg-amber-dim font-mono text-xs text-amber">
+                              <UploadCloud size={12} />
+                              Queued offline
+                            </span>
+                          ) : roundEval ? (
                             <span className="pill border-emerald/40 bg-emerald-dim font-mono text-xs text-emerald-ink">
                               <CheckCircle2 size={12} />
                               {roundEval.scoreGiven !== null ? `${roundEval.scoreGiven.toFixed(1)}%` : 'Scored'}
@@ -904,6 +1448,44 @@ export default function JudgeWorkspacePage() {
         ) : (
           /* MY CHECKLIST TAB */
           <section className="space-y-3">
+            {outbox.length > 0 && (
+              <div className="panel border-amber/40 bg-amber-dim/30 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-mono text-xs font-bold uppercase tracking-wider text-amber">
+                      Pending Offline Queue ({outbox.length})
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      Stored safely in IndexedDB. Auto-syncs when your connection restores.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingOutbox || !isOnline}
+                    onClick={() => { void flushOutbox(session, false); }}
+                    className="btn border-amber/40 bg-surface text-xs text-amber"
+                  >
+                    {syncingOutbox ? <LoaderCircle size={13} className="animate-spin" /> : <UploadCloud size={13} />}
+                    Sync Now
+                  </button>
+                </div>
+                <ul className="mt-3 space-y-2">
+                  {outbox.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-outline bg-surface px-3 py-2 text-xs"
+                    >
+                      <span className="truncate font-semibold text-ink">
+                        {item.teamName} ({item.tableNumber}) • R{item.roundNumber}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-amber">
+                        {item.kind === 'evaluation' && item.audioBlob ? 'Score + Audio' : item.kind === 'evaluation' ? 'Score' : 'Mentor Note'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {!isMentor ? (
               myEvaluations.length === 0 ? (
                 <div className="panel p-10 text-center">
@@ -961,6 +1543,13 @@ export default function JudgeWorkspacePage() {
 
                       {ev.rawComment && (
                         <p className="mt-2 text-xs leading-5 text-muted">“{ev.rawComment}”</p>
+                      )}
+
+                      {ev.voiceAudioUrl && (
+                        <p className="mt-2 inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-ink">
+                          <Volume2 size={12} />
+                          Voice note attached
+                        </p>
                       )}
 
                       {team && (
@@ -1057,5 +1646,19 @@ export default function JudgeWorkspacePage() {
         />
       )}
     </div>
+  );
+}
+
+export default function JudgeWorkspacePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="grid min-h-screen place-items-center bg-surface px-4">
+          <LoaderCircle className="animate-spin text-amber" size={28} />
+        </main>
+      }
+    >
+      <JudgeWorkspaceContent />
+    </Suspense>
   );
 }

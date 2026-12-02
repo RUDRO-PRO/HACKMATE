@@ -1,5 +1,7 @@
 import { randomInt } from 'node:crypto';
-import { Router } from 'express';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import express, { Router, raw } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
@@ -20,6 +22,14 @@ import { roundsInput, getRounds, prepareRounds, legacyRubric, roundQuery } from 
 import { floorCoverage } from '../services/coverage.service.js';
 import { emailEnabled } from '../services/email.service.js';
 import { requireTransactions, withTransaction } from '../config/db.js';
+import {
+  CERTIFICATE_BUCKET,
+  certificateFieldsSchema,
+  defaultCertificateFields,
+  inspectTemplateImage,
+  serializeTemplateMetadata,
+  type CertificateField,
+} from '../services/certificate.service.js';
 
 const router = Router();
 router.use(authenticate, requireRole('organizer'));
@@ -110,7 +120,20 @@ export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | '
 }
 
 function eventData(event: mongoose.HydratedDocument<mongoose.InferSchemaType<typeof Hackathon.schema>>) {
-  return { id: event.id as string, organizerId: event.organizerId.toString(), name: event.name, date: event.date.toISOString(), rubric: event.rubric, rounds: getRounds(event), activeRound: event.activeRound ?? 1, targetJudgeCount: event.targetJudgeCount ?? 1, status: event.status, normalizationEnabled: event.normalizationEnabled, autoEmailAt: event.autoEmailAt?.toISOString() ?? null };
+  return {
+    id: event.id as string,
+    organizerId: event.organizerId.toString(),
+    name: event.name,
+    date: event.date.toISOString(),
+    rubric: event.rubric,
+    rounds: getRounds(event),
+    activeRound: event.activeRound ?? 1,
+    targetJudgeCount: event.targetJudgeCount ?? 1,
+    status: event.status,
+    normalizationEnabled: event.normalizationEnabled,
+    autoEmailAt: event.autoEmailAt?.toISOString() ?? null,
+    certificateTemplate: serializeTemplateMetadata(event.certificateTemplate),
+  };
 }
 
 router.get('/hackathons', async (req, res) => {
@@ -258,6 +281,135 @@ router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], asy
     return hackathon;
   });
   res.json({ success: true, data: { id: event.id, status: event.status } });
+});
+
+const templateJson = express.json({ limit: '8mb' });
+const templateRaw = raw({ type: ['image/png', 'image/jpeg'], limit: '5mb' });
+const templateJsonBody = z.object({
+  imageBase64: z.string().min(1),
+  originalName: z.string().trim().min(1).max(255).default('template.png'),
+  width: z.number().int().min(1).max(20000).optional(),
+  height: z.number().int().min(1).max(20000).optional(),
+  fields: certificateFieldsSchema.optional(),
+}).strict();
+
+router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, async (req, res) => {
+  if (!req.is(['application/json', 'image/png', 'image/jpeg'])) {
+    throw new ApiError(415, 'Upload a PNG/JPEG binary image or JSON with imageBase64');
+  }
+  const { params } = validateRequest(req, z.unknown(), idParams);
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
+  if (!event) throw new ApiError(404, 'Hackathon not found');
+
+  const db = mongoose.connection.db;
+  if (!db) throw new ApiError(503, 'Certificate template storage unavailable');
+
+  let buffer: Buffer;
+  let originalName: string;
+  let fieldsInput: CertificateField[] | undefined;
+
+  if (Buffer.isBuffer(req.body)) {
+    buffer = req.body;
+    const rawHeader = typeof req.headers['x-template-name'] === 'string' ? req.headers['x-template-name'].trim() : '';
+    originalName = rawHeader.slice(0, 255) || 'certificate-template';
+  } else {
+    const parsed = templateJsonBody.parse(req.body ?? {});
+    const cleaned = parsed.imageBase64.replace(/^data:image\/(?:png|jpeg|jpg);base64,/i, '');
+    buffer = Buffer.from(cleaned, 'base64');
+    originalName = parsed.originalName;
+    fieldsInput = parsed.fields;
+  }
+
+  const info = inspectTemplateImage(buffer);
+  const bucket = new mongoose.mongo.GridFSBucket(db, { bucketName: CERTIFICATE_BUCKET });
+  const upload = bucket.openUploadStream(
+    `${event.id}-${Date.now()}.${info.contentType === 'image/png' ? 'png' : 'jpg'}`,
+    { metadata: { hackathonId: event._id, contentType: info.contentType, originalName } },
+  );
+
+  try {
+    await pipeline(Readable.from(buffer), upload);
+  } catch (error) {
+    await upload.abort().catch(() => undefined);
+    throw error;
+  }
+
+  const oldFileId = event.certificateTemplate?.fileId;
+  const fields = fieldsInput ?? defaultCertificateFields(info.width);
+  event.set('certificateTemplate', {
+    fileId: upload.id,
+    contentType: info.contentType,
+    originalName,
+    width: info.width,
+    height: info.height,
+    fields,
+  });
+  event.revision = (event.revision ?? 0) + 1;
+
+  try {
+    await event.save();
+  } catch (error) {
+    await bucket.delete(upload.id).catch(() => undefined);
+    throw error;
+  }
+
+  if (oldFileId) {
+    await bucket.delete(oldFileId).catch(() => undefined);
+  }
+
+  res.status(201).json({ success: true, data: serializeTemplateMetadata(event.certificateTemplate) });
+});
+
+router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => {
+  const { params, body } = validateRequest(req, z.object({ fields: certificateFieldsSchema }).strict(), idParams);
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
+  if (!event) throw new ApiError(404, 'Hackathon not found');
+  if (!event.certificateTemplate) throw new ApiError(404, 'Upload a certificate template first');
+
+  event.set('certificateTemplate.fields', body.fields);
+  event.revision = (event.revision ?? 0) + 1;
+  await event.save();
+
+  res.json({ success: true, data: serializeTemplateMetadata(event.certificateTemplate) });
+});
+
+router.get('/hackathons/:id/certificate-template/image', async (req, res, next) => {
+  const { params } = validateRequest(req, empty, idParams);
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub }).select('certificateTemplate');
+  if (!event) throw new ApiError(404, 'Hackathon not found');
+  if (!event.certificateTemplate) throw new ApiError(404, 'Certificate template not found');
+
+  const db = mongoose.connection.db;
+  if (!db) throw new ApiError(503, 'Certificate template storage unavailable');
+  const bucket = new mongoose.mongo.GridFSBucket(db, { bucketName: CERTIFICATE_BUCKET });
+  const file = await bucket.find({ _id: event.certificateTemplate.fileId }).next();
+  if (!file) throw new ApiError(404, 'Certificate template image not found');
+
+  res.setHeader('Content-Type', event.certificateTemplate.contentType);
+  res.setHeader('Content-Length', file.length);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const stream = bucket.openDownloadStream(file._id);
+  res.on('close', () => stream.destroy());
+  stream.on('error', (error: Error) => { if (res.headersSent) res.destroy(error); else next(error); });
+  stream.pipe(res);
+});
+
+router.delete('/hackathons/:id/certificate-template', async (req, res) => {
+  const { params } = validateRequest(req, empty, idParams);
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
+  if (!event) throw new ApiError(404, 'Hackathon not found');
+
+  const oldFileId = event.certificateTemplate?.fileId;
+  event.set('certificateTemplate', null);
+  event.revision = (event.revision ?? 0) + 1;
+  await event.save();
+
+  if (oldFileId && mongoose.connection.db) {
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: CERTIFICATE_BUCKET });
+    await bucket.delete(oldFileId).catch(() => undefined);
+  }
+
+  res.json({ success: true, data: { deleted: true, certificateTemplate: null } });
 });
 
 export default router;

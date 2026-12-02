@@ -23,10 +23,15 @@ import { TeamReport } from './models/TeamReport.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key'] }));
-app.use(express.json({ limit: '1mb' }));
+app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'X-Template-Name'] }));
+const json1mb = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (/^\/api\/organizer\/hackathons\/[a-f0-9]{24}\/certificate-template$/i.test(req.path)) return next();
+  return json1mb(req, res, next);
+});
 app.use(express.text({ type: ['text/csv', 'application/csv'], limit: '1mb' }));
 app.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+app.get('/health', (_req, res) => { res.status(200).json({ ok: true, service: 'hackmate-api' }); });
 app.use('/api/auth', authRoutes);
 app.use('/api/organizer', organizerRoutes);
 app.use('/api/judge', judgeRoutes);

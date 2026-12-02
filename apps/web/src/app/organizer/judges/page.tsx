@@ -5,11 +5,15 @@ import Link from 'next/link';
 import {
   Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Copy,
+  Link2,
   LoaderCircle,
   Mail,
   Plus,
+  QrCode,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -46,9 +50,38 @@ export default function JudgesPage() {
   const [inviteRole, setInviteRole] = useState<StaffRole>('judge');
   const [created, setCreated] = useState<CreatedStaff | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+  const [showDeskQr, setShowDeskQr] = useState(false);
+  const [deskQrDataUrl, setDeskQrDataUrl] = useState('');
+  const [origin, setOrigin] = useState('');
   const [refresh, setRefresh] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+
+  const deskCheckInUrl = active && origin ? `${origin}/judge/login?e=${encodeURIComponent(active.id)}` : '';
+
+  useEffect(() => {
+    if (!showDeskQr || !deskCheckInUrl) {
+      setDeskQrDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    void import('qrcode')
+      .then((QRCode) => QRCode.toDataURL(deskCheckInUrl, { width: 320, margin: 1, errorCorrectionLevel: 'M' }))
+      .then((url) => {
+        if (!cancelled) setDeskQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setDeskQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showDeskQr, deskCheckInUrl]);
 
   useEffect(() => {
     if (!active) {
@@ -156,6 +189,19 @@ export default function JudgesPage() {
     }
   }
 
+  const copyLoginLink = (email: string, id: string, label?: string): void => {
+    if (!active) return;
+    const base = origin || window.location.origin;
+    const link = `${base}/judge/login?email=${encodeURIComponent(email)}&e=${encodeURIComponent(active.id)}`;
+    void copyText(link)
+      .then(() => {
+        setCopiedLinkId(id);
+        setNotice(label ? `Direct login link copied for ${label}.` : 'Direct login link copied.');
+        setTimeout(() => setCopiedLinkId((current) => (current === id ? null : current)), 2500);
+      })
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  };
+
   const judges = useMemo(() => staff.filter((s) => s.role === 'judge'), [staff]);
   const mentors = useMemo(() => staff.filter((s) => s.role === 'mentor'), [staff]);
   const activeJudgesCount = judges.filter((s) => s.verified && !s.revokedAt).length;
@@ -234,6 +280,16 @@ export default function JudgesPage() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
+            aria-expanded={showDeskQr}
+            onClick={() => setShowDeskQr((prev) => !prev)}
+            className="btn"
+          >
+            <QrCode size={16} />
+            Judge Desk Check-In QR
+            {showDeskQr ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+          <button
+            type="button"
             aria-label="Refresh staff list"
             onClick={() => setRefresh((value) => value + 1)}
             className="btn"
@@ -251,6 +307,49 @@ export default function JudgesPage() {
           </button>
         </div>
       </div>
+
+      {showDeskQr && (
+        <section className="panel border-amber/30 p-5">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+            <div className="grid size-40 shrink-0 place-items-center rounded-xl border border-outline bg-white p-2">
+              {deskQrDataUrl ? (
+                <img src={deskQrDataUrl} alt={`Check-in QR code for ${active.name}`} className="h-full w-full object-contain" />
+              ) : (
+                <LoaderCircle className="animate-spin text-zinc-500" size={24} />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-3">
+              <div>
+                <p className="font-mono text-xs uppercase tracking-wider text-amber">Zero-Install Check-In Desk QR</p>
+                <h2 className="mt-1 text-lg font-bold">Judge &amp; Mentor Desk QR</h2>
+                <p className="mt-1 text-sm text-muted">
+                  Display at the judging desk so staff can scan with their phone camera to open{' '}
+                  <strong className="text-ink">{active.name}</strong> check-in directly in Safari or Chrome.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="max-w-full truncate rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-xs text-muted">
+                  {deskCheckInUrl}
+                </code>
+                <button
+                  type="button"
+                  disabled={!deskCheckInUrl}
+                  onClick={() => {
+                    if (!deskCheckInUrl) return;
+                    void copyText(deskCheckInUrl)
+                      .then(() => setNotice('Desk check-in URL copied to clipboard.'))
+                      .catch((reason: unknown) => setError(messageOf(reason)));
+                  }}
+                  className="btn"
+                >
+                  <Copy size={15} />
+                  Copy URL
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status" className="notice border-emerald/30 text-emerald-ink">{notice}</p>}
@@ -444,14 +543,24 @@ export default function JudgesPage() {
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRevokeId(member.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-outline bg-raised px-3 py-1.5 text-xs font-semibold text-muted hover:border-rose/40 hover:text-rose"
-                      >
-                        <Ban size={13} />
-                        Revoke
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => copyLoginLink(member.email, member.id, member.name)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-outline bg-raised px-3 py-1.5 text-xs font-semibold text-ink hover:border-amber/40 hover:text-amber"
+                        >
+                          <Link2 size={13} />
+                          {copiedLinkId === member.id ? 'Link Copied' : 'Copy Login Link'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeId(member.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-outline bg-raised px-3 py-1.5 text-xs font-semibold text-muted hover:border-rose/40 hover:text-rose"
+                        >
+                          <Ban size={13} />
+                          Revoke
+                        </button>
+                      </div>
                     )
                   ) : (
                     <span className="font-mono text-[11px] text-rose">
@@ -533,9 +642,19 @@ export default function JudgesPage() {
               {created.emailStatus !== 'sent' && ' SMTP email delivery is inactive or failed; share this PIN directly.'}
             </div>
 
-            <button type="button" className="btn-primary w-full" onClick={closeDialog}>
-              Done
-            </button>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="btn flex-1"
+                onClick={() => copyLoginLink(created.email, created.id, created.name)}
+              >
+                <Link2 size={16} />
+                {copiedLinkId === created.id ? 'Login Link Copied' : 'Copy Login Link'}
+              </button>
+              <button type="button" className="btn-primary flex-1" onClick={closeDialog}>
+                Done
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={(event) => { void invite(event); }} className="space-y-4">

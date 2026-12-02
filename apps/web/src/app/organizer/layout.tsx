@@ -92,7 +92,9 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     ? 'Judges & Mentors'
     : pathname.endsWith('/leaderboard')
       ? 'Live Leaderboard & Coverage'
-      : 'Setup, Rounds & Team Roster';
+      : pathname.endsWith('/certificates')
+        ? 'Certificate Template Studio'
+        : 'Setup, Rounds & Team Roster';
 
   return (
     <ConsoleContext.Provider value={{ session, events, active, selectEvent, refreshEvents, emailEnabled }}>

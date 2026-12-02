@@ -45,6 +45,32 @@ export function resolveTeamFromScan(raw: string, teams: BundleTeam[], hackathonI
     throw new Error('Table not found in this event.');
   }
 
+  if (/^(https?:\/\/|\/)/i.test(value) || /[?&](e|t)=/i.test(value)) {
+    let url: URL;
+    try {
+      const normalized = /^(https?:\/\/|\/)/i.test(value) ? value : `/?${value.replace(/^[?&]/, '')}`;
+      url = new URL(normalized, 'https://hackmate.local');
+    } catch {
+      throw new Error('Could not parse QR URL payload.');
+    }
+    const eventParam = url.searchParams.get('e')?.trim();
+    if (eventParam && eventParam !== hackathonId) {
+      throw new Error('This table QR belongs to a different hackathon.');
+    }
+    const teamParam = url.searchParams.get('t')?.trim();
+    if (teamParam) {
+      const upperTeam = teamParam.toUpperCase();
+      const byCode = teams.find((t) => t.teamCode.toUpperCase() === upperTeam);
+      if (byCode) return byCode;
+      const byId = teams.find((t) => t.id === teamParam);
+      if (byId) return byId;
+      const lowerTeam = teamParam.toLowerCase();
+      const byTable = teams.find((t) => t.tableNumber.trim().toLowerCase() === lowerTeam);
+      if (byTable) return byTable;
+    }
+    throw new Error('Table not found in this event.');
+  }
+
   const upper = value.toUpperCase();
   const byCode = teams.find((t) => t.teamCode.toUpperCase() === upper);
   if (byCode) return byCode;

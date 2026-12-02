@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   KeyRound,
   LoaderCircle,
   Mail,
+  QrCode,
   Radio,
   ShieldCheck,
   UserCheck,
@@ -24,55 +25,99 @@ import {
   type StaffIdentity,
 } from '@/lib/api';
 
-export default function JudgeLoginPage() {
+function buildJudgeRedirect(eventId?: string | null, teamCode?: string | null): string {
+  const qs = new URLSearchParams();
+  if (eventId) qs.set('e', eventId);
+  if (teamCode) qs.set('t', teamCode);
+  const query = qs.toString();
+  return query ? `/judge?${query}` : '/judge';
+}
+
+function JudgeLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetEventId = searchParams.get('e')?.trim() || '';
+  const targetTeamCode = searchParams.get('t')?.trim() || '';
+  const initialEmail = searchParams.get('email')?.trim().toLowerCase() || '';
+
   const [step, setStep] = useState<'email' | 'pin'>('email');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [events, setEvents] = useState<DiscoveredEvent[]>([]);
   const [selected, setSelected] = useState<DiscoveredEvent | null>(null);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [coldStart, setColdStart] = useState(false);
   const [error, setError] = useState('');
+  const autoDiscoveredRef = useRef(false);
 
-  useEffect(() => {
-    if (readStaffSession()) router.replace('/judge');
-  }, [router]);
-
-  async function discover(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (busy) return;
-    const normalized = email.trim().toLowerCase();
-    if (!normalized) return;
-    setBusy(true);
-    setColdStart(false);
-    setError('');
-    try {
-      const list = await staffApi<DiscoveredEvent[]>('/api/judge/discover', {
-        method: 'POST',
-        public: true,
-        retries: 1,
-        timeout: 90_000,
-        onColdStart: () => setColdStart(true),
-        body: { email: normalized },
-      });
-      setEvents(list);
-      if (list.length === 0) {
-        setError('No live hackathons found for this email. Draft events remain hidden until the organizer goes live.');
-      }
-    } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setBusy(false);
-      setColdStart(false);
-    }
-  }
-
-  function pickEvent(ev: DiscoveredEvent): void {
+  const pickEvent = useCallback((ev: DiscoveredEvent): void => {
     setSelected(ev);
     setPin('');
     setError('');
     setStep('pin');
+  }, []);
+
+  const runDiscover = useCallback(
+    async (rawEmail: string): Promise<void> => {
+      const normalized = rawEmail.trim().toLowerCase();
+      if (!normalized) return;
+      setBusy(true);
+      setColdStart(false);
+      setError('');
+      try {
+        const list = await staffApi<DiscoveredEvent[]>('/api/judge/discover', {
+          method: 'POST',
+          public: true,
+          retries: 1,
+          timeout: 90_000,
+          onColdStart: () => setColdStart(true),
+          body: { email: normalized },
+        });
+        setEvents(list);
+        if (list.length === 0) {
+          setError('No live hackathons found for this email. Draft events remain hidden until the organizer goes live.');
+          return;
+        }
+        if (targetEventId) {
+          const matching = list.filter((ev) => ev.hackathonId === targetEventId);
+          const firstMatch = matching[0];
+          if (matching.length === 1 && firstMatch) {
+            pickEvent(firstMatch);
+          } else if (matching.length === 0) {
+            setError('Your email is not assigned to the requested hackathon, or that hackathon is not live yet.');
+          }
+        }
+      } catch (reason) {
+        setError(messageOf(reason));
+      } finally {
+        setBusy(false);
+        setColdStart(false);
+      }
+    },
+    [pickEvent, targetEventId],
+  );
+
+  useEffect(() => {
+    const existing = readStaffSession();
+    if (existing) {
+      const emailMatches = !initialEmail || existing.staff.email.toLowerCase() === initialEmail;
+      const eventMatches = !targetEventId || existing.staff.hackathonId === targetEventId;
+      if (emailMatches && eventMatches) {
+        router.replace(buildJudgeRedirect(targetEventId || existing.staff.hackathonId, targetTeamCode || null));
+        return;
+      }
+    }
+    if (initialEmail && !autoDiscoveredRef.current) {
+      autoDiscoveredRef.current = true;
+      setEmail(initialEmail);
+      void runDiscover(initialEmail);
+    }
+  }, [initialEmail, router, runDiscover, targetEventId, targetTeamCode]);
+
+  async function discover(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (busy) return;
+    await runDiscover(email);
   }
 
   async function loginWithPin(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -97,7 +142,8 @@ export default function JudgeLoginPage() {
       const staff = data.staff ?? data.judge;
       if (!data.token || !staff) throw new Error('Invalid staff login response.');
       storeStaffSession({ token: data.token, staff });
-      router.replace('/judge');
+      const redirectTeam = !targetEventId || selected.hackathonId === targetEventId ? targetTeamCode || null : null;
+      router.replace(buildJudgeRedirect(selected.hackathonId, redirectTeam));
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -131,6 +177,16 @@ export default function JudgeLoginPage() {
         </div>
 
         <section className="panel p-6 sm:p-7">
+          {(targetEventId || targetTeamCode) && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-amber/30 bg-amber-dim/40 px-3 py-2 text-xs text-amber">
+              <QrCode size={14} className="shrink-0" />
+              <span>
+                {targetTeamCode
+                  ? `Table code ${targetTeamCode} queued — sign in to open this team immediately.`
+                  : 'Event check-in link detected — sign in to enter this hackathon.'}
+              </span>
+            </div>
+          )}
           {step === 'email' ? (
             <>
               <div className="flex items-center justify-between">
@@ -293,5 +349,19 @@ export default function JudgeLoginPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function JudgeLoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="grid min-h-screen place-items-center bg-surface">
+          <LoaderCircle className="animate-spin text-amber" size={28} />
+        </main>
+      }
+    >
+      <JudgeLoginContent />
+    </Suspense>
   );
 }

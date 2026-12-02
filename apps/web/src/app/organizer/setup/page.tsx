@@ -605,7 +605,7 @@ export default function SetupPage() {
 
         fitLine(active.name.toUpperCase(), 7.5, 2.7, mono, '#52525B', 600);
 
-        const qrPayload = JSON.stringify({ hackathonId: active.id, teamId: team.id, teamCode: team.teamCode });
+        const qrPayload = `${window.location.origin}/judge?e=${encodeURIComponent(active.id)}&t=${encodeURIComponent(team.teamCode)}`;
         const qr = document.createElement('canvas');
         await QRCode.toCanvas(qr, qrPayload, { width: 480, margin: 1, errorCorrectionLevel: 'M' });
         const qrSize = 40 * scale;

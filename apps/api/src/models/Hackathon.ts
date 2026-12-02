@@ -15,6 +15,26 @@ const roundSchema = new Schema({
   weight: { type: Number, default: 1, min: Number.EPSILON },
 }, { _id: false });
 
+const certificateFieldSchema = new Schema({
+  key: { type: String, enum: ['participantName', 'teamName', 'eventName', 'rank', 'projectTitle', 'date'], required: true },
+  enabled: { type: Boolean, default: true, required: true },
+  xPercent: { type: Number, required: true, min: 0, max: 100 },
+  yPercent: { type: Number, required: true, min: 0, max: 100 },
+  fontSize: { type: Number, required: true, min: 6, max: 400 },
+  color: { type: String, required: true, match: /^#[0-9a-fA-F]{6}$/ },
+  align: { type: String, enum: ['left', 'center', 'right'], default: 'center', required: true },
+  fontWeight: { type: String, enum: ['normal', 'bold'], default: 'bold', required: true },
+}, { _id: false });
+
+const certificateTemplateSchema = new Schema({
+  fileId: { type: Schema.Types.ObjectId, required: true },
+  contentType: { type: String, enum: ['image/png', 'image/jpeg'], required: true },
+  originalName: { type: String, required: true, maxlength: 255 },
+  width: { type: Number, required: true, min: 1, max: 20000 },
+  height: { type: Number, required: true, min: 1, max: 20000 },
+  fields: { type: [certificateFieldSchema], default: [] },
+}, { _id: false });
+
 const hackathonSchema = new Schema({
   organizerId: { type: Schema.Types.ObjectId, required: true, ref: 'Organizer', index: true },
   name: { type: String, required: true, trim: true },
@@ -34,6 +54,7 @@ const hackathonSchema = new Schema({
   status: { type: String, enum: ['draft', 'live', 'published'], default: 'draft', required: true },
   normalizationEnabled: { type: Boolean, default: false, required: true },
   autoEmailAt: { type: Date, default: null },
+  certificateTemplate: { type: certificateTemplateSchema, default: null },
   teamSequence: { type: Number, default: 0, select: false },
   revision: { type: Number, default: 0, select: false },
 }, { timestamps: true });

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BarChart3, Home, LogOut, ShieldCheck, SlidersHorizontal, UsersRound } from 'lucide-react';
+import { Award, BarChart3, Home, LogOut, ShieldCheck, SlidersHorizontal, UsersRound } from 'lucide-react';
 import { logout, useConsole } from '@/lib/api';
 
 export default function Sidebar() {
@@ -12,6 +12,7 @@ export default function Sidebar() {
     { href: '/organizer/setup', title: 'Setup & Teams', icon: SlidersHorizontal },
     { href: '/organizer/judges', title: 'Judges & Mentors', icon: UsersRound },
     { href: '/organizer/leaderboard', title: 'Live Leaderboard', icon: BarChart3 },
+    { href: '/organizer/certificates', title: 'Certificates', icon: Award },
   ];
 
   return (
