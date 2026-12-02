@@ -8,7 +8,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc --noEmit false",
     "start": "node dist/apps/api/src/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@hackmate/shared": "file:../../packages/shared",

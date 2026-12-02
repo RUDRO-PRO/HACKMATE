@@ -5,7 +5,8 @@ import type { Hackathon, Judge, Team } from '@hackmate/shared/types';
 
 export type { Hackathon, Judge, Team } from '@hackmate/shared/types';
 export interface Session { token: string; organizer: { id: string; name: string; email: string } }
-export interface TeamInput { name: string; tableNumber: number; githubUrl: string; liveUrl: string; leaderEmail: string }
+export interface TeamInput { name: string; tableNumber: number; githubUrl: string; liveUrl: string; leaderEmail: string; leaderName?: string; members?: string; projectTitle?: string }
+export type SavedTeam = Team & { pin: string | null };
 export interface Credential { id: string; name: string; teamCode: string; tableNumber: number; pin: string; qrPayload: string }
 export interface JudgeProgress extends Judge { evaluationCount: number; lastSyncedAt: string | null }
 export interface LeaderboardRow {

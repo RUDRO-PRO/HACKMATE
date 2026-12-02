@@ -2,9 +2,10 @@ import { randomInt } from 'node:crypto';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { parse } from 'csv-parse/sync';
+import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
+import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
-import { ApiError, authenticate, email, httpUrl, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
+import { ApiError, authenticate, email, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Team } from '../models/Team.js';
 import { Judge } from '../models/Judge.js';
@@ -24,15 +25,6 @@ const rubric = z.array(z.object({ id: rubricId, label: z.string().trim().min(1).
   .min(1).max(50)
   .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Rubric IDs must be unique')
   .refine((items) => Math.abs(items.reduce((sum, item) => sum + item.maxScore, 0) - 100) < 1e-8, 'Rubric maximum scores must total 100');
-const teamInput = z.object({
-  name: z.string().trim().min(1).max(120),
-  tableNumber: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().positive().max(100_000)),
-  githubUrl: httpUrl.or(z.literal('')).default(''),
-  liveUrl: httpUrl.or(z.literal('')).default(''),
-  leaderEmail: email,
-}).strict();
-const teamArray = z.array(teamInput).min(1).max(500)
-  .refine((teams) => new Set(teams.map((team) => team.tableNumber)).size === teams.length, 'Table numbers must be unique');
 
 function generatePin(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -57,27 +49,17 @@ router.post('/hackathons', async (req, res) => {
 });
 
 router.post('/hackathons/:id/teams/bulk', async (req, res) => {
-  const { body, params } = validateRequest(req, z.union([
-    teamArray, z.object({ teams: teamArray }).strict(),
-    z.object({ csv: z.string().min(1).max(1_000_000) }).strict(), z.string().min(1).max(1_000_000),
-  ]), idParams);
-  let input: unknown;
-  if (typeof body === 'string' || ('csv' in body)) {
-    try {
-      input = parse(typeof body === 'string' ? body : body.csv, {
-        bom: true, columns: (headers: string[]) => {
-          if (new Set(headers).size !== headers.length) throw new Error('Duplicate headers');
-          return headers;
-        }, trim: true, skip_empty_lines: true, max_record_size: 10_000, to: 501,
-      });
-    } catch {
-      throw new ApiError(400, 'Invalid CSV; use name,tableNumber,githubUrl,liveUrl,leaderEmail headers');
-    }
-  } else input = Array.isArray(body) ? body : body.teams;
-  const teams = teamArray.parse(input);
+  if (!req.is(['application/json', 'text/csv', 'application/csv'])) {
+    throw new ApiError(415, 'Use application/json with { teams: [...] } or text/csv with a CSV roster.');
+  }
+  const { params } = validateRequest(req, z.unknown(), idParams);
+  const teams = parseTeamImport(req.body);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' } })) {
     throw new ApiError(404, 'Editable hackathon not found');
   }
+  await requireTransactions();
+  const collision = await Team.findOne({ hackathonId: params.id, tableNumber: { $in: teams.map((team) => team.tableNumber) } }).select('tableNumber');
+  if (collision) throw new ApiError(409, `Table #${collision.tableNumber} already exists in this event. Reload saved teams before retrying.`);
   const credentials: (z.infer<typeof teamInput> & { pin: string; pinHash: string })[] = [];
   for (const team of teams) {
     const pin = generatePin();
@@ -92,7 +74,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     const start = hackathon.teamSequence - teams.length + 1;
     const prefix = hackathon.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'HACK';
     const created = await Team.insertMany(credentials.map(({ pin: _pin, ...team }, index) => ({
-      ...team, hackathonId: hackathon._id,
+      ...team, pinEncrypted: encryptPin(_pin), hackathonId: hackathon._id,
       teamCode: `${prefix}-${hackathon.id.slice(-8).toUpperCase()}-T${String(start + index).padStart(2, '0')}`,
     })), { session });
     return created.map((team, index) => ({
@@ -166,8 +148,8 @@ router.get('/hackathons/:id/overview', async (req, res) => {
 router.get('/hackathons/:id/teams', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  const teams = await Team.find({ hackathonId: params.id }).sort({ tableNumber: 1 });
-  res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail })) });
+  const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 });
+  res.json({ success: true, data: teams.map((team) => ({ id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber, githubUrl: team.githubUrl, liveUrl: team.liveUrl, leaderEmail: team.leaderEmail, leaderName: team.leaderName, members: team.members, projectTitle: team.projectTitle, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null })) });
 });
 
 router.get('/hackathons/:id/judges', async (req, res) => {

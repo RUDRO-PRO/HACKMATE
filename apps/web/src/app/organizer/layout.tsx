@@ -18,7 +18,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   const refreshEvents = useCallback(async (selectedId?: string): Promise<void> => {
     const saved = readSession();
     if (!saved) return;
-    const response = await api<{ hackathons: Hackathon[]; emailEnabled: boolean }>('/api/organizer/hackathons');
+    const response = await api<{ hackathons: Hackathon[]; emailEnabled: boolean }>('/api/organizer/hackathons', { timeout: 120_000 });
     if (readSession()?.token !== saved.token) return;
     setEvents(response.hackathons); setEmailEnabled(response.emailEnabled);
     setActiveId((current) => {
@@ -38,6 +38,9 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     window.addEventListener('storage', check);
     return () => window.removeEventListener('storage', check);
   }, [refreshEvents, router]);
+  useEffect(() => {
+    if (session && activeId) { try { localStorage.setItem(activeKey(session.organizer.id), activeId); } catch {} }
+  }, [session, activeId]);
   const selectEvent = (id: string): void => {
     setActiveId(id);
     if (session) { try { localStorage.setItem(activeKey(session.organizer.id), id); } catch {} }
