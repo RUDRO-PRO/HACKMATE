@@ -169,6 +169,8 @@ npm --prefix apps/mobile install
 #### Backend (`apps/api/.env`)
 ```env
 PORT=5000
+# Optional number of trusted reverse proxies. Direct connections default to 0, Render to 1.
+# TRUST_PROXY_HOPS=1
 MONGO_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/hackmate
 JWT_SECRET=<generate-a-strong-64-char-secret>
 TEAM_CREDENTIALS_KEY=<generate-a-64-char-hex-key-for-AES-PIN-encryption>

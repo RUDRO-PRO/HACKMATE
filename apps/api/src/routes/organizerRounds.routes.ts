@@ -10,6 +10,7 @@ import { Evaluation } from '../models/Evaluation.js';
 import { MentorNote } from '../models/MentorNote.js';
 import { roundsInput, prepareRounds, getRounds, legacyRubric } from '../services/rounds.service.js';
 import { staffRole } from '../services/staffAuth.service.js';
+import { groupBy } from '../services/eventContext.service.js';
 import { emailEnabled, emailStaffInvitation } from '../services/email.service.js';
 
 const router = Router(); // Mounted inside the authenticated organizer router.
@@ -70,9 +71,15 @@ router.get(['/hackathons/:id/staff', '/hackathons/:id/judges'], async (req, res)
   const { params, query } = validateRequest(req, empty, paramsSchema, z.object({ role: staffRole.optional() }).strict());
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   const role = query.role ?? (req.path.endsWith('/judges') ? 'judge' : undefined);
-  const [staff, evaluations, notes] = await Promise.all([Judge.find({ hackathonId: params.id }).sort({ name: 1 }), Evaluation.find({ hackathonId: params.id }).lean(), MentorNote.find({ hackathonId: params.id }).lean()]);
+  const [staff, evaluations, notes] = await Promise.all([
+    Judge.find({ hackathonId: params.id }).sort({ name: 1 }),
+    Evaluation.find({ hackathonId: params.id }).select('judgeId teamId roundNumber updatedAt').lean(),
+    MentorNote.find({ hackathonId: params.id }).select('mentorId teamId roundNumber updatedAt').lean(),
+  ]);
+  const notesByMentor = groupBy(notes, (note) => note.mentorId.toString());
+  const evaluationsByJudge = groupBy(evaluations, (evaluation) => evaluation.judgeId.toString());
   res.json({ success: true, data: staff.filter((s) => !role || (s.role ?? 'judge') === role).map((s) => {
-    const activity = s.role === 'mentor' ? notes.filter((n) => n.mentorId.equals(s._id)) : evaluations.filter((e) => e.judgeId.equals(s._id));
+    const activity = (s.role === 'mentor' ? notesByMentor.get(s.id) : evaluationsByJudge.get(s.id)) ?? [];
     const roundNumbers = [...new Set(activity.map((a) => a.roundNumber ?? 1))].sort();
     const last = activity.map((a) => a.updatedAt).sort((a, b) => b.getTime() - a.getTime())[0];
     return { id: s.id, hackathonId: params.id, name: s.name, email: s.email, role: s.role ?? 'judge', track: s.track, expertise: s.expertise, verified: s.verified, revokedAt: s.revokedAt,

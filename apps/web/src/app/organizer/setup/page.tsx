@@ -120,11 +120,7 @@ export default function SetupPage() {
   const createDialog = useRef<HTMLDialogElement>(null);
 
   const draftKey = active ? `hackmate.roster-draft:${active.id}` : null;
-  const credentials: Credential[] = roster.flatMap((team) =>
-    team.pin
-      ? [{ id: team.id, name: team.name, tableNumber: team.tableNumber, teamCode: team.teamCode, pin: team.pin, qrPayload: JSON.stringify({ hackathonId: team.hackathonId, teamId: team.id, teamCode: team.teamCode }) }]
-      : [],
-  );
+  const withPins = useMemo(() => roster.filter((team) => team.pin), [roster]);
 
   useEffect(() => {
     mounted.current = true;
@@ -515,7 +511,6 @@ export default function SetupPage() {
   }
 
   function exportCredentials(): void {
-    const withPins = roster.filter((team) => team.pin);
     const optionalColumns = populatedOptionalColumns(withPins);
 
     const fields = [
@@ -1199,7 +1194,7 @@ export default function SetupPage() {
                     <button
                       type="button"
                       onClick={() => setRevealed((value) => !value)}
-                      disabled={!credentials.length}
+                      disabled={!withPins.length}
                       className="btn min-h-8 py-1 text-xs"
                     >
                       {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -1253,7 +1248,7 @@ export default function SetupPage() {
                     </thead>
                     <tbody>
                       {filteredRoster.map((team) => {
-                        const credential = credentials.find((value) => value.id === team.id);
+                        const pin = team.pin;
                         const isConfirming = confirmDeleteTeamId === team.id;
                         const isDeleting = deletingTeamId === team.id;
                         return (
@@ -1271,15 +1266,15 @@ export default function SetupPage() {
                               <TeamDetails team={team} />
                             </td>
                             <td className="align-top">
-                              {credential ? (
+                              {pin ? (
                                 <button
                                   type="button"
-                                  onClick={() => copy(credential.pin)}
+                                  onClick={() => copy(pin)}
                                   title="Copy PIN"
                                   aria-label={`Copy PIN for ${team.name}`}
                                   className="flex items-center gap-2 rounded font-mono text-white hover:underline"
                                 >
-                                  <span>{revealed ? credential.pin : '••••••'}</span>
+                                  <span>{revealed ? pin : '••••••'}</span>
                                   <Copy size={13} />
                                 </button>
                               ) : (
@@ -1331,11 +1326,11 @@ export default function SetupPage() {
                   <button
                     type="button"
                     className="btn"
-                    disabled={!credentials.length || Boolean(busy)}
+                    disabled={!withPins.length || Boolean(busy)}
                     onClick={exportCredentials}
                   >
                     <Download size={16} />
-                    Download Credentials CSV ({credentials.length})
+                    Download Credentials CSV ({withPins.length})
                   </button>
                   <button
                     type="button"

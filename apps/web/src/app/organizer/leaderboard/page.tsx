@@ -146,6 +146,15 @@ export default function LeaderboardPage() {
   const activeRoundsFilter = roundFilter === 'all' ? rounds : rounds.filter((r) => r.roundNumber === roundFilter);
 
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+  const notesByTeam = useMemo(() => {
+    const grouped = new Map<string, MentorNote[]>();
+    for (const note of mentorNotes) {
+      const notes = grouped.get(note.teamId);
+      if (notes) notes.push(note);
+      else grouped.set(note.teamId, [note]);
+    }
+    return grouped;
+  }, [mentorNotes]);
 
   const displayRows = useMemo<DisplayRow[]>(() => {
     if (!board) return [];
@@ -547,8 +556,8 @@ export default function LeaderboardPage() {
                   const isExpanded = expandedId === team.teamId;
                   const judgeCount = team.coverage?.judgeCount ?? 0;
                   const isUnderJudged = team.coverage?.isUnderJudged ?? judgeCount === 0;
-                  const teamMentorNotes = mentorNotes.filter((n) => n.teamId === team.teamId);
-                  const teamEvals = evaluations?.filter((e) => e.teamId === team.teamId) ?? null;
+                  const teamMentorNotes = notesByTeam.get(team.teamId) ?? [];
+                  const teamEvals = isExpanded ? evaluations?.filter((e) => e.teamId === team.teamId) ?? null : null;
                   const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
 
                   return (

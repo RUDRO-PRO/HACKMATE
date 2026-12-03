@@ -141,6 +141,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.equal(publishedNoTplImg.status, 404);
 
     // Organizer uploads PNG template, replaces with JPEG, updates layout, team accesses image & metadata
+    const beforeTemplates = (await Hackathon.findById(eventId).select('+revision'))!.revision;
     const png = makePng(1600, 1200);
     const uploadPng = await fetch(base + `${eventPath}/certificate-template`, {
       method: 'POST',
@@ -193,6 +194,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     const deleted = await req(`${eventPath}/certificate-template`, 'DELETE');
     assert.equal(deleted.statusCode, 200);
     assert.equal(deleted.json.data.certificateTemplate, null);
+    assert.equal((await Hackathon.findById(eventId).select('+revision'))!.revision, beforeTemplates + 4);
     const scorecardAfterDelete = await req('/api/team/scorecard', 'GET', undefined, teamToken);
     assert.equal(scorecardAfterDelete.json.data.certificateTemplate, null);
   } finally {

@@ -22,6 +22,8 @@ test('legacy migration preserves documents, replaces obsolete unique indexes, an
     await db.collection('judges').createIndex({ hackathonId: 1, email: 1 }, { unique: true });
     await db.collection('evaluations').createIndex({ teamId: 1, judgeId: 1 }, { unique: true });
     await migrateMultiRound(); await migrateMultiRound();
+    assert.ok((await Judge.collection.indexes()).some((index) => index.key.email === 1 && Object.keys(index.key)[0] === 'email'));
+    assert.ok((await Evaluation.collection.indexes()).some((index) => index.key.judgeId === 1 && index.key.updatedAt === -1));
     const saved = await db.collection('teams').findOne({ _id: team });
     assert.equal(saved!.tableNumber, '12'); assert.equal(saved!.tableKey, '12');
     assert.equal(saved!.pinEncrypted, 'unchanged-ciphertext'); assert.equal(saved!.pinHash, 'unchanged-hash');

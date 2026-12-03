@@ -2,7 +2,7 @@ import { Hackathon } from '../models/Hackathon.js';
 import { TeamReport } from '../models/TeamReport.js';
 import { withTransaction } from '../config/db.js';
 import { ApiError } from '../middleware/auth.js';
-import { normalizeHackathon, makeEnvelope, fallbackFeedback } from './normalization.service.js';
+import { normalizeHackathon, makeEnvelope, fallbackFeedback, type NormalizedTeam } from './normalization.service.js';
 import { generateFeedback, judgeRedactor } from './aiFeedback.service.js';
 import { auditGithub } from './githubAudit.service.js';
 import { groupBy } from './eventContext.service.js';
@@ -18,19 +18,24 @@ export function reportJobStatus(id: string): ReportJobStatus {
   return job ? structuredClone(job) : { running: false, total: 0, completed: 0, failed: 0, startedAt: null, finishedAt: null, warnings: [], error: null };
 }
 
+function indexReports(reports: NormalizedTeam[]) {
+  return new Map(reports.map((team) => [team.teamId, team]));
+}
+
 export async function startReportJob(id: string, organizerId: string) {
   if (jobs.get(id)?.running) throw new ApiError(409, 'Report generation is already running');
   for (const [key, job] of jobs) if (!job.running && job.finishedAt && Date.now() - Date.parse(job.finishedAt) > 86400000) jobs.delete(key);
   const job: ReportJobStatus = { running: true, total: 0, completed: 0, failed: 0, startedAt: new Date().toISOString(), finishedAt: null, warnings: [], error: null };
   jobs.set(id, job);
   let snapshot: Awaited<ReturnType<typeof normalizeHackathon>>;
-  try { snapshot = await normalizeHackathon(id); job.total = snapshot.reports.length; }
+  try { snapshot = await withTransaction((session) => normalizeHackathon(id, session)); job.total = snapshot.reports.length; }
   catch (error) { job.running = false; job.finishedAt = new Date().toISOString(); job.error = 'Could not load report evidence'; throw error; }
 
   const completion = (async () => {
     try {
       const redact = await judgeRedactor(id);
       const byTeam = groupBy(snapshot.evaluations, (e) => e.teamId.toString());
+      let cached = { revision: snapshot.event.revision ?? 0, reports: indexReports(snapshot.reports) };
       let cursor = 0;
       await Promise.all(Array.from({ length: Math.min(3, job.total) }, async () => {
         while (cursor < job.total) {
@@ -42,10 +47,18 @@ export async function startReportJob(id: string, organizerId: string) {
             }));
             const [feedback, audit] = await Promise.all([generateFeedback(id, observations, team, redact), auditGithub(team)]);
             const saved = await withTransaction(async (session) => {
-              // Serialize with scoring/publication; unrelated revision increments never invalidate evidence.
-              if (!await Hackathon.findOneAndUpdate({ _id: id, organizerId }, { $inc: { revision: 1 } }, { session })) return false;
-              const current = await normalizeHackathon(id, session);
-              const latest = current.reports.find((r) => r.teamId === team.teamId);
+              // Take a document write lock against scoring and publication. Report writes
+              // advance the document version without changing the event evidence revision.
+              const event = await Hackathon.findOneAndUpdate({ _id: id, organizerId }, { $inc: { __v: 1 } }, { session }).select('revision');
+              if (!event) return false;
+              const revision = event.revision ?? 0;
+              let current = cached;
+              if (revision !== current.revision) {
+                const refreshed = await normalizeHackathon(id, session);
+                current = { revision, reports: indexReports(refreshed.reports) };
+                if (revision > cached.revision) cached = current;
+              }
+              const latest = current.reports.get(team.teamId);
               if (!latest || latest.sourceHash !== team.sourceHash) return false;
               const updatedFeedback = { ...feedback.feedback, winningGapSummary: JSON.stringify(latest.winnerGap) === JSON.stringify(team.winnerGap) ? feedback.feedback.winningGapSummary : fallbackFeedback(latest.winnerGap, latest.evaluationCount > 0).winningGapSummary };
               const envelope = makeEnvelope(latest, latest.sourceHash, updatedFeedback, feedback.status);

@@ -155,41 +155,38 @@ router.post('/evaluations/sync', async (req, res) => {
     const ids = [...new Set([...latest.values()].map((e) => e.teamId))];
     const teams = await Team.countDocuments({ hackathonId, _id: { $in: ids } }).session(session);
     if (teams !== ids.length) throw new ApiError(400, 'Every team must belong to this hackathon');
-    for (const evaluation of latest.values()) {
-      const round = getRounds(hackathon).find((r) => r.roundNumber === evaluation.roundNumber);
-      if (!round || !round.isActive) throw new ApiError(409, 'Only the active round can be scored. Legacy submissions belong to Round 1.');
+    const round = getRounds(hackathon).find((r) => r.isActive);
+    const submissions = [...latest.values()];
+    if (!round || submissions.some((entry) => entry.roundNumber !== round.roundNumber)) throw new ApiError(409, 'Only the active round can be scored. Legacy submissions belong to Round 1.');
+    for (const evaluation of submissions) {
       if (evaluationTotal(evaluation.scores, round) === null || Object.entries(evaluation.scores).some(([id, score]) => {
         const criterion = round.criteria.find((c) => c.id === id);
         return !criterion || (score !== null && score > criterion.maxScore);
       })) throw new ApiError(400, 'Score at least one valid criterion; values must not exceed its maximum');
     }
-    const synced = [];
-    for (const evaluation of latest.values()) {
-      const now = new Date();
-      const isNewer = { $or: [
-        { $eq: [{ $type: '$clientUpdatedAt' }, 'missing'] },
-        { $lt: ['$clientUpdatedAt', evaluation.clientUpdatedAt] },
-      ] };
-      const fields: Record<string, unknown> = {
-        hackathonId: new mongoose.Types.ObjectId(hackathonId), roundNumber: evaluation.roundNumber,
-        scores: evaluation.scores, quickTags: evaluation.quickTags, rawComment: evaluation.rawComment,
-        voiceAudioUrl: evaluation.voiceAudioUrl, clientUpdatedAt: evaluation.clientUpdatedAt, updatedAt: now,
-      };
-      const update = Object.fromEntries(Object.entries(fields).map(([key, value]) => [
-        key, { $cond: [isNewer, { $literal: value }, `$${key}`] },
-      ]));
-      const saved = await Evaluation.findOneAndUpdate(
-        { hackathonId: new mongoose.Types.ObjectId(hackathonId), teamId: new mongoose.Types.ObjectId(evaluation.teamId), judgeId: new mongoose.Types.ObjectId(judgeId), roundNumber: evaluation.roundNumber },
-        [{ $set: { ...update, createdAt: { $ifNull: ['$createdAt', now] } } }],
-        { upsert: true, new: true, session, timestamps: false },
-      );
-      if (!saved) throw new ApiError(500, 'Could not save evaluation');
-      synced.push({
-        teamId: evaluation.teamId, roundNumber: saved.roundNumber, clientUpdatedAt: saved.clientUpdatedAt.toISOString(),
-        status: saved.clientUpdatedAt.getTime() === evaluation.clientUpdatedAt.getTime() ? 'synced' : 'ignored',
-      });
-    }
-    return synced;
+    // The event write above serializes score updates and publication for this transaction.
+    const scope = { hackathonId: new mongoose.Types.ObjectId(hackathonId), judgeId: new mongoose.Types.ObjectId(judgeId), roundNumber: round.roundNumber };
+    const existing = await Evaluation.find({ ...scope, teamId: { $in: ids } }).select('teamId clientUpdatedAt').session(session).lean();
+    const timestamps = new Map(existing.map((row) => [row.teamId.toString(), row.clientUpdatedAt]));
+    const writes = submissions.filter((entry) => {
+      const saved = timestamps.get(entry.teamId);
+      return !saved || saved < entry.clientUpdatedAt;
+    }).map(({ teamId, scores, quickTags, rawComment, voiceAudioUrl, clientUpdatedAt }) => ({
+      updateOne: {
+        filter: { ...scope, teamId: new mongoose.Types.ObjectId(teamId) }, upsert: true, timestamps: false,
+        update: [{ $set: {
+          scores: { $literal: scores }, quickTags: { $literal: quickTags }, rawComment: { $literal: rawComment },
+          voiceAudioUrl: { $literal: voiceAudioUrl }, clientUpdatedAt, updatedAt: '$$NOW', createdAt: { $ifNull: ['$createdAt', '$$NOW'] },
+        } }],
+      },
+    }));
+    if (writes.length) await Evaluation.bulkWrite(writes, { session });
+    return submissions.map((entry) => {
+      const saved = timestamps.get(entry.teamId);
+      const ignored = saved && saved > entry.clientUpdatedAt;
+      return { teamId: entry.teamId, roundNumber: entry.roundNumber, clientUpdatedAt: (ignored ? saved : entry.clientUpdatedAt).toISOString(),
+        status: ignored ? 'ignored' : 'synced' };
+    });
   });
   res.json({ success: true, data: result });
 });
@@ -202,19 +199,30 @@ router.get('/my-evaluations', requireRole('judge'), async (req, res) => {
   if (!event) throw new ApiError(404, 'Hackathon not found');
   const rounds = getRounds(event);
   const evaluations = await Evaluation.find({ hackathonId: event.id, judgeId: req.auth.sub, ...(query.roundNumber ? { roundNumber: query.roundNumber } : {}) }).sort({ updatedAt: -1 }).lean();
-  const teams = await Team.find({ hackathonId: event.id, _id: { $in: evaluations.map((e) => e.teamId) } });
+  const teams = await Team.find({ hackathonId: event.id, _id: { $in: evaluations.map((e) => e.teamId) } }).select('name tableNumber').lean();
+  const teamsById = new Map(teams.map((team) => [team._id.toString(), team]));
   res.json({ success: true, data: evaluations.map((e, index) => {
-    const team = teams.find((t) => t._id.equals(e.teamId));
+    const team = teamsById.get(e.teamId.toString());
     const round = rounds.find((r) => r.roundNumber === (e.roundNumber ?? 1))!;
     return { id: e._id, serialNumber: index + 1, teamId: e.teamId, teamName: team?.name, tableNumber: team?.tableNumber, roundNumber: e.roundNumber ?? 1,
       scores: e.scores, scoreGiven: evaluationTotal(e.scores, round), quickTags: e.quickTags, note: e.rawComment, rawComment: e.rawComment, voiceAudioUrl: e.voiceAudioUrl, clientUpdatedAt: e.clientUpdatedAt, updatedAt: e.updatedAt };
   }) });
 });
 router.post('/mentor-notes', requireRole('mentor'), async (req, res) => {
-  const { body } = validateRequest(req, z.object({ teamId: objectId, roundNumber: z.number().int().min(1).max(5).default(1), checkpointStatus: z.enum(['on_track', 'needs_help', 'blocked']), note: z.string().trim().max(5000).default(''), suggestions: z.array(z.string().trim().min(1).max(2000)).max(20).default([]) }).strict());
+  const { body } = validateRequest(req, z.object({ teamId: objectId, roundNumber: z.number().int().min(1).max(5).default(1), checkpointStatus: z.enum(['on_track', 'needs_help', 'blocked']), note: z.string().trim().max(5000).default(''), suggestions: z.array(z.string().trim().min(1).max(2000)).max(20).default([]), clientSubmissionId: z.string().min(1).max(512).optional() }).strict());
   if (req.auth?.role !== 'mentor') throw new ApiError(403, 'Forbidden');
   const { sub: mentorId, hackathonId, staffVersion } = req.auth;
   const note = await withTransaction(async (session) => {
+    if (body.clientSubmissionId) {
+      const saved = await MentorNote.findOne({ hackathonId, mentorId, clientSubmissionId: body.clientSubmissionId }).session(session);
+      if (saved) {
+        if (!saved.teamId.equals(body.teamId) || saved.roundNumber !== body.roundNumber || saved.checkpointStatus !== body.checkpointStatus
+          || saved.note !== body.note || JSON.stringify(saved.suggestions) !== JSON.stringify(body.suggestions)) {
+          throw new ApiError(409, 'This check-in was already saved with different details');
+        }
+        return saved;
+      }
+    }
     const event = await Hackathon.findOneAndUpdate({ _id: hackathonId, status: 'live' }, { $inc: { revision: 1 } }, { session });
     if (!event || (event.activeRound ?? 1) !== body.roundNumber) throw new ApiError(409, 'Only the active round of a live event accepts mentor notes');
     const mentor = await Judge.findOneAndUpdate({ _id: mentorId, hackathonId, role: 'mentor', verified: true, revokedAt: null, $expr: { $eq: [{ $ifNull: ['$authVersion', 0] }, staffVersion ?? 0] } }, { $inc: { activityRevision: 1 } }, { session });

@@ -23,7 +23,7 @@ import { TeamReport } from './models/TeamReport.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', z.coerce.number().int().min(0).parse(process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER === 'true' ? 1 : 0)));
 app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'X-Template-Name'] }));
 const json1mb = express.json({ limit: '1mb' });
 app.use((req, res, next) => {

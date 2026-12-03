@@ -4,13 +4,15 @@ import { z } from 'zod';
 import { ApiError, email, objectId, signToken, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Judge } from '../models/Judge.js';
+import { groupBy } from './eventContext.service.js';
 
 export const staffRole = z.enum(['judge', 'mentor']);
 export const discoverStaff: RequestHandler = async (req, res) => {
   const { body } = validateRequest(req, z.object({ email: z.string().trim().pipe(email), role: staffRole.optional() }).strict());
-  const staff = await Judge.find({ email: body.email, verified: true, revokedAt: null });
-  const events = await Hackathon.find({ _id: { $in: staff.map((s) => s.hackathonId) }, status: { $in: ['live', 'published'] } }).sort({ date: -1 });
-  res.json({ success: true, data: events.flatMap((event) => staff.filter((s) => s.hackathonId.equals(event._id) && (!body.role || (s.role ?? 'judge') === body.role)).map((s) => ({
+  const staff = await Judge.find({ email: body.email, verified: true, revokedAt: null }).select('hackathonId name role').lean();
+  const invited = groupBy(staff.filter((s) => !body.role || (s.role ?? 'judge') === body.role), (s) => s.hackathonId.toString());
+  const events = await Hackathon.find({ _id: { $in: [...invited.keys()] }, status: { $in: ['live', 'published'] } }).select('name date status activeRound').sort({ date: -1 });
+  res.json({ success: true, data: events.flatMap((event) => (invited.get(event.id) ?? []).map((s) => ({
     hackathonId: event.id, hackathonName: event.name, eventDate: event.date.toISOString(), status: event.status,
     activeRound: event.activeRound ?? 1, role: s.role ?? 'judge', staffName: s.name,
   }))) });

@@ -337,20 +337,22 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
     throw error;
   }
 
-  const oldFileId = event.certificateTemplate?.fileId;
   const fields = fieldsInput ?? defaultCertificateFields(info.width);
-  event.set('certificateTemplate', {
+  const template = {
     fileId: upload.id,
     contentType: info.contentType,
     originalName,
     width: info.width,
     height: info.height,
     fields,
-  });
-  event.revision = (event.revision ?? 0) + 1;
+  };
 
+  let oldFileId;
   try {
-    await event.save();
+    const previous = await Hackathon.findOneAndUpdate({ _id: event._id, organizerId: req.auth!.sub },
+      { $set: { certificateTemplate: template }, $inc: { revision: 1 } }, { runValidators: true }).select('certificateTemplate.fileId');
+    if (!previous) throw new ApiError(404, 'Hackathon not found');
+    oldFileId = previous.certificateTemplate?.fileId;
   } catch (error) {
     await bucket.delete(upload.id).catch(() => undefined);
     throw error;
@@ -360,7 +362,7 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
     await bucket.delete(oldFileId).catch(() => undefined);
   }
 
-  res.status(201).json({ success: true, data: serializeTemplateMetadata(event.certificateTemplate) });
+  res.status(201).json({ success: true, data: serializeTemplateMetadata(template) });
 });
 
 router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => {
@@ -369,11 +371,10 @@ router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => 
   if (!event) throw new ApiError(404, 'Hackathon not found');
   if (!event.certificateTemplate) throw new ApiError(404, 'Upload a certificate template first');
 
-  event.set('certificateTemplate.fields', body.fields);
-  event.revision = (event.revision ?? 0) + 1;
-  await event.save();
-
-  res.json({ success: true, data: serializeTemplateMetadata(event.certificateTemplate) });
+  const updated = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, 'certificateTemplate.fileId': event.certificateTemplate.fileId },
+    { $set: { 'certificateTemplate.fields': body.fields }, $inc: { revision: 1 } }, { new: true, runValidators: true }).select('certificateTemplate');
+  if (!updated) throw new ApiError(409, 'The template changed. Reload it before saving the layout.');
+  res.json({ success: true, data: serializeTemplateMetadata(updated.certificateTemplate) });
 });
 
 router.get('/hackathons/:id/certificate-template/image', async (req, res, next) => {
@@ -399,13 +400,11 @@ router.get('/hackathons/:id/certificate-template/image', async (req, res, next) 
 
 router.delete('/hackathons/:id/certificate-template', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
-  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
+  const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub },
+    { $set: { certificateTemplate: null }, $inc: { revision: 1 } }).select('certificateTemplate.fileId');
   if (!event) throw new ApiError(404, 'Hackathon not found');
 
   const oldFileId = event.certificateTemplate?.fileId;
-  event.set('certificateTemplate', null);
-  event.revision = (event.revision ?? 0) + 1;
-  await event.save();
 
   if (oldFileId && mongoose.connection.db) {
     const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: CERTIFICATE_BUCKET });

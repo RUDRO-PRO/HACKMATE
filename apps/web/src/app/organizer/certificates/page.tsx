@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Award,
@@ -55,6 +55,7 @@ export default function CertificatesPage() {
   );
   const [selectedKey, setSelectedKey] = useState<CertificateFieldKey>('participantName');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageVersion, setImageVersion] = useState(0);
   const [loadingImage, setLoadingImage] = useState(false);
 
   const [teams, setTeams] = useState<SavedTeam[]>([]);
@@ -79,8 +80,6 @@ export default function CertificatesPage() {
     setTemplate(tpl);
     setFields(tpl ? normalizeFieldList(tpl.fields, tpl.width) : []);
     setConfirmDelete(false);
-    setError('');
-    setNotice('');
   }, [active?.id, active?.certificateTemplate]);
 
   // Measure preview stage width for proportional typography scaling
@@ -123,52 +122,30 @@ export default function CertificatesPage() {
   }, [active?.id]);
 
   // Fetch authenticated template image blob
-  const loadTemplateImage = useCallback(async (hackathonId: string, token: string, signal?: AbortSignal): Promise<void> => {
-    setLoadingImage(true);
-    try {
-      const blob = await fetchAuthBlob(`${eventPath(hackathonId)}/certificate-template/image`, token, signal);
-      if (signal?.aborted) return;
-      const nextUrl = URL.createObjectURL(blob);
-      setImageUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return nextUrl;
-      });
-    } catch (reason) {
-      if (signal?.aborted) return;
-      if (reason instanceof ApiError && reason.status === 404) {
-        setImageUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
-      } else {
-        setError(messageOf(reason));
-      }
-    } finally {
-      if (!signal?.aborted) setLoadingImage(false);
-    }
-  }, []);
-
   useEffect(() => {
+    setImageUrl(null);
     if (!active || !template) {
-      setImageUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      setLoadingImage(false);
       return;
     }
     const controller = new AbortController();
-    void loadTemplateImage(active.id, session.token, controller.signal);
-    return () => controller.abort();
-  }, [active?.id, Boolean(template), session.token, loadTemplateImage]);
-
-  useEffect(() => {
+    let objectUrl: string | undefined;
+    setLoadingImage(true);
+    void fetchAuthBlob(`${eventPath(active.id)}/certificate-template/image`, session.token, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setImageUrl(objectUrl);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted && !(reason instanceof ApiError && reason.status === 404)) setError(messageOf(reason));
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingImage(false); });
     return () => {
-      setImageUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, []);
+  }, [active?.id, Boolean(template), session.token, imageVersion]);
 
   async function uploadTemplate(file?: File): Promise<void> {
     if (!file || !active || busy) return;
@@ -205,8 +182,8 @@ export default function CertificatesPage() {
       }
       setTemplate(result.data);
       setFields(normalizeFieldList(result.data.fields, result.data.width));
+      setImageVersion((version) => version + 1);
       await refreshEvents(active.id);
-      await loadTemplateImage(active.id, session.token);
       setNotice(`Uploaded "${result.data.originalName}" (${result.data.width}×${result.data.height}px). Position fields below and save layout.`);
     } catch (reason) {
       setError(messageOf(reason));

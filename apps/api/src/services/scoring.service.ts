@@ -3,7 +3,7 @@ import type { Round } from './rounds.service.js';
 
 export interface ScoreRow { teamId: { toString(): string }; judgeId: { toString(): string }; roundNumber?: number; scores: Record<string, number | null | undefined> }
 export function evaluationTotal(scores: ScoreRow['scores'], round: Round): number | null {
-  const scored = round.criteria.filter((c) => typeof scores[c.id] === 'number');
+  const scored = round.criteria.filter((c) => Number.isFinite(scores[c.id]));
   const max = scored.reduce((sum, c) => sum + c.maxScore, 0);
   return max ? scored.reduce((sum, c) => sum + scores[c.id]!, 0) / max * 100 : null;
 }
@@ -33,7 +33,7 @@ export function aggregateScores(teamIds: string[], rounds: Round[], evaluations:
       const criterionJudgeCounts: Record<string, number> = {};
       let coveredMaxScore = 0, normalizedSum = 0;
       for (const criterion of round.criteria) {
-        const scored = teamRows.filter((r) => typeof r.evaluation.scores[criterion.id] === 'number');
+        const scored = teamRows.filter((r) => Number.isFinite(r.evaluation.scores[criterion.id]));
         criterionJudgeCounts[criterion.id] = scored.length;
         if (!scored.length) continue;
         coveredMaxScore += criterion.maxScore;

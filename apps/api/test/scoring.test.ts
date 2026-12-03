@@ -24,6 +24,22 @@ test('weighted overall scores use custom totals and only rounds with scores', ()
   assert.equal(aggregateScores(['a'], rounds, rows)[0]!.rawAvgScore, 62.5);
   assert.equal(aggregateScores(['a'], rounds, rows.slice(0, 1))[0]!.rawAvgScore, 100);
 });
+test('non-finite stored scores stay unscored and cannot poison judge statistics', () => {
+  const round = rounds[0]!;
+  const entries = [NaN, Infinity, -Infinity].map((tech, index) => ({
+    teamId: String(index), judgeId: 'j', scores: { pitch: 20, tech },
+  }));
+  for (const rows of [entries.slice(0, 1), entries]) {
+    for (const result of aggregateScores(rows.map((r) => r.teamId), [round], rows)) {
+      assert.equal(result.rawAvgScore, 80);
+      assert.equal(result.normalizedScore, 80);
+      assert.equal(result.zScore, 0);
+      assert.equal(result.normalizationFallbackCount, 1);
+      assert.deepEqual(result.categoryScores, { pitch: 20 });
+    }
+  }
+  assert.equal(evaluationTotal({ pitch: NaN, tech: Infinity }, round), null);
+});
 test('z normalization is per judge per round and corrects equivalent strict/lenient panels', () => {
   const round = rounds[1]!;
   const rows = [20, 40, 60].map((demo, i) => ({ teamId: `strict${i}`, judgeId: 'strict', roundNumber: 2, scores: { demo } }))

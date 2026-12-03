@@ -12,5 +12,6 @@ const evaluationSchema = new Schema({
   clientUpdatedAt: { type: Date, required: true },
 }, { timestamps: true, autoIndex: false });
 evaluationSchema.index({ hackathonId: 1, teamId: 1, judgeId: 1, roundNumber: 1 }, { unique: true });
+evaluationSchema.index({ hackathonId: 1, judgeId: 1, updatedAt: -1 });
 
 export const Evaluation = model('Evaluation', evaluationSchema);

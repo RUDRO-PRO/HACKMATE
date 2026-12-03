@@ -102,7 +102,14 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await sync(ja, [{ teamId: teams[0].id, scores: { unknown: 5 }, clientUpdatedAt: timestamp }])).statusCode, 400);
     const ea = teams.slice(0, 3).map((t: { id: string }, i: number) => ({ teamId: t.id, scores: { pitch: 10 + i * 5, tech: null }, clientUpdatedAt: timestamp }));
     const eb = teams.slice(0, 3).map((t: { id: string }, i: number) => ({ teamId: t.id, roundNumber: 1, scores: { tech: 30 + i * 15 }, clientUpdatedAt: timestamp }));
-    assert.equal((await sync(ja, ea)).statusCode, 200);
+    const firstSync = await sync(ja, ea);
+    assert.equal(firstSync.statusCode, 200);
+    assert.deepEqual(firstSync.data.map((row: { teamId: string }) => row.teamId), ea.map((row: { teamId: string }) => row.teamId));
+    const mixed = await sync(ja, [
+      { ...ea[0], scores: { pitch: 0 }, clientUpdatedAt: new Date(Date.parse(timestamp) - 1000).toISOString() },
+      { ...ea[1], clientUpdatedAt: new Date(Date.parse(timestamp) + 1).toISOString() },
+    ]);
+    assert.deepEqual(mixed.data.map((row: { status: string }) => row.status), ['ignored', 'synced']);
     assert.equal((await sync(jb, eb)).statusCode, 200);
     const stale = await sync(ja, [{ ...ea[0], scores: { pitch: 0 }, clientUpdatedAt: new Date(Date.now() - 60000).toISOString() }]);
     assert.equal(stale.data[0].status, 'ignored');
@@ -111,7 +118,13 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.ok(checklist.data.some((e: { tableNumber: string; scoreGiven: number }) => e.tableNumber === 'Room-204 / T-12' && e.scoreGiven === 40));
     const note = { teamId: teams[0].id, roundNumber: 1, checkpointStatus: 'needs_help', note: 'Demo needs work', suggestions: ['Prepare a demo'] };
     assert.equal((await req('/api/judge/mentor-notes', 'POST', note, ja)).statusCode, 403);
-    assert.equal((await req('/api/judge/mentor-notes', 'POST', note, mentor)).statusCode, 201);
+    const retryable = { ...note, clientSubmissionId: 'first-check-in' };
+    const [firstNote, retryNote] = await Promise.all([req('/api/judge/mentor-notes', 'POST', retryable, mentor), req('/api/judge/mentor-notes', 'POST', retryable, mentor)]);
+    assert.equal(firstNote.statusCode, 201);
+    assert.equal(retryNote.statusCode, 201);
+    assert.equal(firstNote.data._id, retryNote.data._id);
+    assert.ok(!('clientSubmissionId' in firstNote.data));
+    assert.equal((await req('/api/judge/mentor-notes', 'POST', { ...retryable, teamId: teams[1].id }, mentor)).statusCode, 409);
     assert.equal((await req('/api/judge/my-mentor-notes', 'GET', undefined, mentor)).data.length, 1);
     assert.equal((await req(`${path}/mentor-notes`)).data.length, 1);
     const board = (await req(`${path}/leaderboard?roundNumber=1&ranking=raw`)).data;
@@ -177,10 +190,18 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
       assert.ok(status.finishedAt);
       assert.equal(await TeamReport.countDocuments({ hackathonId: eventId }), 3);
     } finally { release(); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
-    const reports = await req(`${path}/generate-reports`, 'POST');
-    assert.equal(reports.statusCode, 200, JSON.stringify(reports));
-    assert.equal(reports.data.generated, 4);
+    const reads = { teams: 0, evaluations: 0 };
+    mongoose.set('debug', (collection: string, operation: string) => {
+      if (operation === 'find' && (collection === 'teams' || collection === 'evaluations')) reads[collection]++;
+    });
+    try {
+      const reports = await req(`${path}/generate-reports`, 'POST');
+      assert.equal(reports.statusCode, 200, JSON.stringify(reports));
+      assert.equal(reports.data.generated, 4);
+      assert.deepEqual(reads, { teams: 1, evaluations: 1 });
+    } finally { mongoose.set('debug', false); }
     assert.equal((await req(`${path}/publish-results`, 'PATCH')).statusCode, 200);
+    assert.equal((await req('/api/judge/mentor-notes', 'POST', retryable, mentor)).data._id, firstNote.data._id);
     assert.equal((await req(`${path}/teams/${teams[3].id}`, 'DELETE')).statusCode, 409);
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 1 })).statusCode, 409);
     assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, clientUpdatedAt: timestamp }])).statusCode, 409);

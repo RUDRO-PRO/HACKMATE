@@ -5,6 +5,11 @@ import { z } from 'zod';
 import { limitAuth } from '../src/routes/auth.routes.js';
 import { generateFeedback, strictJson } from '../src/services/aiFeedback.service.js';
 import { auditGithub } from '../src/services/githubAudit.service.js';
+import { app } from '../src/index.js';
+
+test('direct deployments use the socket peer for authentication limits', () => {
+  if (!process.env.TRUST_PROXY_HOPS && process.env.RENDER !== 'true') assert.equal(app.get('trust proxy'), 0);
+});
 
 test('campus authentication isolates accounts while enforcing both ceilings', () => {
   const attempt = (ip: string, email?: string) => limitAuth({ ip, body: { email } } as Request, {} as Response, () => {});
@@ -22,13 +27,19 @@ test('JSON providers try both Gemini models before Groq and reject invalid respo
   const gemini = process.env.GEMINI_API_KEY; const groq = process.env.GROQ_API_KEY;
   const calls: string[] = [];
   process.env.GEMINI_API_KEY = 'test-only'; process.env.GROQ_API_KEY = 'test-only';
-  globalThis.fetch = async (url) => { calls.push(String(url)); return new Response('{}', { status: 503 }); };
+  let groqModel: string | undefined;
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    if (String(url).includes('api.groq.com')) groqModel = JSON.parse(String(init?.body)).model;
+    return new Response('{}', { status: 503 });
+  };
   try {
     await assert.rejects(strictJson(z.object({ value: z.string() }), 'Validate response', {}), /No AI provider/);
     assert.equal(calls.length, 3);
-    assert.match(calls[0]!, /gemini-2.5-flash-lite:/);
-    assert.match(calls[1]!, /gemini-2.5-flash:/);
+    assert.match(calls[0]!, /gemini-flash-lite-latest:/);
+    assert.match(calls[1]!, /gemini-flash-latest:/);
     assert.match(calls[2]!, /groq.*chat\/completions/);
+    assert.equal(groqModel, 'openai/gpt-oss-20b');
   } finally {
     globalThis.fetch = original;
     if (gemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = gemini;

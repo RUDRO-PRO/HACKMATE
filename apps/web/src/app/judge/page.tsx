@@ -150,21 +150,24 @@ function JudgeWorkspaceContent() {
 
   const consumedTeamParamRef = useRef<string>('');
   const syncingRef = useRef(false);
+  const workspaceRequest = useRef<AbortController | null>(null);
+  const recordingAttempt = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopRecordingHardware = useCallback((): void => {
+    recordingAttempt.current++;
     if (recordIntervalRef.current) {
       clearInterval(recordIntervalRef.current);
       recordIntervalRef.current = null;
     }
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
-    if (recorder && recorder.state !== 'inactive') {
+    if (recorder) {
+      recorder.onstop = null;
       try {
-        recorder.onstop = null;
-        recorder.stop();
+        if (recorder.state !== 'inactive') recorder.stop();
       } catch {
         // Ignore stop race
       }
@@ -207,15 +210,21 @@ function JudgeWorkspaceContent() {
   }, [voicePreviewUrl]);
 
   const loadWorkspace = useCallback(async (currentSession: StaffSession, preserveRound = false): Promise<void> => {
+    workspaceRequest.current?.abort();
+    const controller = new AbortController();
+    workspaceRequest.current = controller;
+    const { signal } = controller;
     const scope = staffScopeKey(currentSession.staff);
     setColdStart(false);
     setError('');
     try {
       const queued = await listOfflineOutbox(scope);
+      if (signal.aborted) return;
       setOutbox(queued);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         const cached = await loadJudgeSnapshot(scope);
+        if (signal.aborted) return;
         if (cached) {
           setBundle(cached.bundle);
           setMyEvaluations(cached.myEvaluations);
@@ -231,13 +240,15 @@ function JudgeWorkspaceContent() {
 
       const [bundleRes, historyRes] = await Promise.all([
         staffApi<JudgeBundle>('/api/judge/hackathon-bundle?version=2', {
+          signal,
           timeout: 120_000,
           onColdStart: () => setColdStart(true),
         }),
         currentSession.staff.role === 'judge'
-          ? staffApi<MyEvaluation[]>('/api/judge/my-evaluations', { timeout: 60_000 })
-          : staffApi<MentorNote[]>('/api/judge/my-mentor-notes', { timeout: 60_000 }),
+          ? staffApi<MyEvaluation[]>('/api/judge/my-evaluations', { timeout: 60_000, signal })
+          : staffApi<MentorNote[]>('/api/judge/my-mentor-notes', { timeout: 60_000, signal }),
       ]);
+      if (signal.aborted) return;
       const nextEvaluations = currentSession.staff.role === 'judge' ? (historyRes as MyEvaluation[]) : [];
       const nextNotes = currentSession.staff.role === 'mentor' ? (historyRes as MentorNote[]) : [];
       setBundle(bundleRes);
@@ -256,8 +267,10 @@ function JudgeWorkspaceContent() {
         myMentorNotes: nextNotes,
       });
     } catch (reason) {
+      if (signal.aborted) return;
       if (isNetworkFailure(reason)) {
         const cached = await loadJudgeSnapshot(scope);
+        if (signal.aborted) return;
         if (cached) {
           setBundle(cached.bundle);
           setMyEvaluations(cached.myEvaluations);
@@ -271,36 +284,36 @@ function JudgeWorkspaceContent() {
       }
       setError(messageOf(reason));
     } finally {
-      setLoading(false);
-      setColdStart(false);
+      if (!signal.aborted) { setLoading(false); setColdStart(false); }
     }
   }, []);
 
   const flushOutbox = useCallback(
-    async (currentSession: StaffSession, silent = false): Promise<void> => {
+    async (currentSession: StaffSession, silent = false, refreshWhenEmpty = false): Promise<void> => {
       if (syncingRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (!silent) setError('Still offline — queued submissions will sync automatically once connected.');
         return;
       }
       const scope = staffScopeKey(currentSession.staff);
-      const pending = await listOfflineOutbox(scope);
-      setOutbox(pending);
-      if (pending.length === 0) return;
-
       syncingRef.current = true;
-      setSyncingOutbox(true);
       let syncedCount = 0;
       let failedCount = 0;
 
       try {
+        const pending = await listOfflineOutbox(scope);
+        setOutbox(pending);
+        if (!pending.length) {
+          if (refreshWhenEmpty) await loadWorkspace(currentSession, true);
+          return;
+        }
+        setSyncingOutbox(true);
         for (const item of pending) {
           try {
             if (item.kind === 'evaluation') {
               let voiceAudioUrl = item.payload.voiceAudioUrl ?? '';
               if (item.audioBlob) {
-                const uploadKey = item.audioUploadKey ?? `${item.teamId}-${Date.now()}`;
-                if (!item.audioUploadKey && !await saveEvaluationOutboxItem({ ...item, audioUploadKey: uploadKey })) throw new Error('Could not persist audio retry key');
+                const uploadKey = item.audioUploadKey ?? `${item.teamId}-${Date.parse(item.payload.clientUpdatedAt)}`;
                 voiceAudioUrl = await uploadStaffAudio(item.audioBlob, item.teamId, uploadKey);
               }
               await staffApi<EvaluationSyncResult[]>('/api/judge/evaluations/sync', {
@@ -312,10 +325,10 @@ function JudgeWorkspaceContent() {
             } else {
               await staffApi<MentorNote>('/api/judge/mentor-notes', {
                 method: 'POST',
-                body: item.payload,
+                body: { ...item.payload, clientSubmissionId: item.payload.clientSubmissionId ?? item.id },
               });
             }
-            await removeOfflineOutboxItem(item.id);
+            await removeOfflineOutboxItem(item);
             syncedCount++;
           } catch (reason) {
             failedCount++;
@@ -345,15 +358,16 @@ function JudgeWorkspaceContent() {
       return;
     }
     setSession(saved);
+    let cancelled = false;
     void loadWorkspace(saved).then(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
+      if (!cancelled && navigator.onLine) {
         void flushOutbox(saved, true);
       }
     });
 
     const onOnline = (): void => {
       setIsOnline(true);
-      void flushOutbox(saved, true);
+      void flushOutbox(saved, true, true);
     };
     const onOffline = (): void => {
       setIsOnline(false);
@@ -368,6 +382,8 @@ function JudgeWorkspaceContent() {
     window.addEventListener('offline', onOffline);
     window.addEventListener('storage', onStorage);
     return () => {
+      cancelled = true;
+      workspaceRequest.current?.abort();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('storage', onStorage);
@@ -482,8 +498,14 @@ function JudgeWorkspaceContent() {
     if (!canRecordVoice || recording || submitting || dictating) return;
     clearVoiceRecording();
     setVoiceError('');
+    const attempt = recordingAttempt.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attempt !== recordingAttempt.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
       const preferred = [
         'audio/webm;codecs=opus',
         'audio/webm',
@@ -522,7 +544,6 @@ function JudgeWorkspaceContent() {
         }
       };
 
-      mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
       setRecordSeconds(0);
       setRecording(true);
@@ -537,6 +558,7 @@ function JudgeWorkspaceContent() {
         }
       }, 1000);
     } catch (reason) {
+      if (attempt !== recordingAttempt.current) return;
       stopRecordingHardware();
       setVoiceError(
         reason instanceof Error && /permission|notallowed/i.test(reason.message)
@@ -563,6 +585,15 @@ function JudgeWorkspaceContent() {
       [t.tableNumber, t.name, t.teamCode, t.projectTitle, t.track, t.problemStatement].join(' ').toLowerCase().includes(q),
     );
   }, [bundle, search]);
+  const roundEvaluations = useMemo(() => new Map(myEvaluations.filter((e) => e.roundNumber === selectedRoundNum)
+    .map((e) => [e.teamId, e])), [myEvaluations, selectedRoundNum]);
+  const roundMentorCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const note of myNotes) {
+      if (note.roundNumber === selectedRoundNum) counts.set(note.teamId, (counts.get(note.teamId) ?? 0) + 1);
+    }
+    return counts;
+  }, [myNotes, selectedRoundNum]);
 
   const teamMap = useMemo(() => {
     return new Map((bundle?.teams ?? []).map((t) => [t.id, t]));
@@ -691,6 +722,7 @@ function JudgeWorkspaceContent() {
     setError('');
     const scope = staffScopeKey(session.staff);
     const payload = {
+      clientSubmissionId: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
       teamId: selectedTeam.id,
       roundNumber: activeRound.roundNumber,
       checkpointStatus,
@@ -1339,15 +1371,9 @@ function JudgeWorkspaceContent() {
                 </div>
               ) : (
                 filteredTeams.map((team) => {
-                  const roundEval = !isMentor
-                    ? myEvaluations.find(
-                        (e) => e.teamId === team.id && e.roundNumber === selectedRoundNum,
-                      )
-                    : null;
+                  const roundEval = roundEvaluations.get(team.id);
                   const hasQueuedOffline = !isMentor && queuedEvalKeys.has(`${team.id}:${selectedRoundNum}`);
-                  const teamMentorNotesCount = isMentor
-                    ? myNotes.filter((n) => n.teamId === team.id && n.roundNumber === selectedRoundNum).length
-                    : 0;
+                  const teamMentorNotesCount = roundMentorCounts.get(team.id) ?? 0;
 
                   return (
                     <div

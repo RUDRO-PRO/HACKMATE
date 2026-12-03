@@ -20,7 +20,11 @@ const loginSchema = z.object({ email, password }).strict();
 const attempts = new Map<string, { count: number; resetAt: number }>();
 export const limitAuth: RequestHandler = (req, _res, next) => {
   const now = Date.now();
-  for (const [key, entry] of attempts) if (entry.resetAt <= now) attempts.delete(key);
+  // All entries have the same lifetime and retain insertion order.
+  for (const [key, entry] of attempts) {
+    if (entry.resetAt > now) break;
+    attempts.delete(key);
+  }
   const ip = req.ip ?? 'unknown';
   const body: unknown = req.body;
   const candidate = body && typeof body === 'object' ? ('email' in body ? body.email : 'teamCode' in body ? body.teamCode : undefined) : undefined;

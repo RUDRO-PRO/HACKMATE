@@ -60,6 +60,7 @@ export interface OfflineMentorOutboxItem {
   roundNumber: number;
   createdAt: string;
   payload: {
+    clientSubmissionId?: string;
     teamId: string;
     roundNumber: number;
     checkpointStatus: CheckpointStatus;
@@ -228,12 +229,17 @@ export async function enqueueMentorOutboxItem(
   }
 }
 
-export async function removeOfflineOutboxItem(id: string): Promise<void> {
+export async function removeOfflineOutboxItem(item: OfflineOutboxItem): Promise<void> {
   const db = await openOfflineDb();
   if (!db) return;
   try {
     const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-    tx.objectStore(OUTBOX_STORE).delete(id);
+    const store = tx.objectStore(OUTBOX_STORE);
+    const request = store.get(item.id);
+    request.onsuccess = () => {
+      const current = request.result as OfflineOutboxItem | undefined;
+      if (current?.createdAt === item.createdAt) store.delete(item.id);
+    };
     await txDone(tx);
   } catch {
     // Ignore storage cleanup error
