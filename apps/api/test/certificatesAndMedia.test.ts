@@ -152,7 +152,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     const pngMeta = (await uploadPng.json()).data;
     assert.equal(pngMeta.width, 1600);
     assert.equal(pngMeta.height, 1200);
-    assert.deepEqual(pngMeta.fields.filter((f: { key: string }) => ['problemStatement', 'track'].includes(f.key)).map((f: { enabled: boolean }) => f.enabled), [false, false]);
+    assert.deepEqual(pngMeta.fields.filter((f: { enabled: boolean }) => f.enabled).map((f: { key: string }) => f.key), ['participantName']);
     assert.equal(pngMeta.contentType, 'image/png');
 
     const jpg = makeJpeg(1200, 800);

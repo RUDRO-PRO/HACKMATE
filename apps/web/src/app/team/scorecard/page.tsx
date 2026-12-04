@@ -5,13 +5,14 @@ import { useRouter } from 'next/navigation';
 import { Award, Download, LockKeyhole, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
   API_BASE,
+  ApiError,
   fetchAuthBlob,
   type CertificateField,
   type CertificateFieldKey,
 } from '@/lib/api';
 import { loadImageFromBlob, renderOfficialCertificateCanvas } from '@/lib/certificate';
 import TeamDetails from '@/components/TeamDetails';
-import type { TeamMetadata } from '@hackmate/shared/teamMetadata';
+import { teamMembers, type TeamMetadata } from '@hackmate/shared/teamMetadata';
 
 const storageKey = `hackmate.team:${API_BASE}`;
 
@@ -46,6 +47,17 @@ const top = (r: Report) => Math.max(1, Math.ceil((r.rank / r.totalTeams) * 100))
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+function saveCertificateBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function parseReport(value: unknown): Result {
   if (!object(value)) throw new Error('Invalid scorecard response.');
@@ -100,6 +112,19 @@ function parseReport(value: unknown): Result {
     throw new Error('Invalid scorecard values.');
   }
   return result;
+}
+
+async function fetchTeamScorecard(current: Session, signal?: AbortSignal): Promise<Result> {
+  const response = await fetch(`${API_BASE}/api/team/scorecard`, {
+    headers: { Authorization: `Bearer ${current.token}` }, signal, cache: 'no-store',
+  });
+  const envelope = await response.json();
+  if (!response.ok || !envelope.success) {
+    throw new ApiError(response.status, envelope.error?.message ?? 'Could not load the team scorecard.');
+  }
+  const report = parseReport(envelope.data);
+  if (!report.locked && report.teamId !== current.team.id) throw new Error('Scorecard does not match your team.');
+  return report;
 }
 
 function Radar({ report }: { report: Report }) {
@@ -235,12 +260,10 @@ export default function TeamScorecard() {
   const [exportError, setExportError] = useState('');
   const [certError, setCertError] = useState('');
   const request = useRef<AbortController | null>(null);
-  const templateBlobRef = useRef<Blob | null>(null);
 
   const logout = useCallback(() => {
     request.current?.abort();
     request.current = null;
-    templateBlobRef.current = null;
     setData(null);
     setSession(null);
     try { localStorage.removeItem(storageKey); } catch {} finally { router.replace('/team/login'); }
@@ -255,25 +278,14 @@ export default function TeamScorecard() {
       setLoading(true);
       setError('');
       setData(null);
-      templateBlobRef.current = null;
       try {
-        const response = await fetch(`${API_BASE}/api/team/scorecard`, {
-          headers: { Authorization: `Bearer ${current.token}` },
-          signal: controller.signal,
-          cache: 'no-store',
-        });
-        if (response.status === 401) {
+        const report = await fetchTeamScorecard(current, controller.signal);
+        if (request.current === controller && !controller.signal.aborted) setData(report);
+      } catch (cause) {
+        if (request.current === controller && cause instanceof ApiError && cause.status === 401) {
           logout();
           return;
         }
-        const envelope = await response.json();
-        if (!response.ok || !envelope.success) {
-          throw new Error(typeof envelope.error?.message === 'string' ? envelope.error.message : 'Your scorecard could not be loaded. Please retry.');
-        }
-        const report = parseReport(envelope.data);
-        if (!report.locked && report.teamId !== current.team.id) throw new Error('Scorecard does not match your team.');
-        if (request.current === controller && !controller.signal.aborted) setData(report);
-      } catch (cause) {
         if (request.current === controller) {
           setError(controller.signal.aborted ? 'Request timed out. Please refresh.' : cause instanceof Error ? cause.message : 'Could not load results.');
         }
@@ -341,22 +353,20 @@ export default function TeamScorecard() {
     }
   }
 
-  async function downloadOfficialCertificate(memberName: string, format: 'PNG' | 'PDF'): Promise<void> {
+  async function downloadOfficialCertificate(memberName: string, format: 'PNG' | 'PDF' | 'ZIP'): Promise<void> {
     if (!session || !data || data.locked || !data.certificateTemplate || certBusyKey) return;
     const busyId = `${memberName}:${format}`;
     setCertBusyKey(busyId);
     setCertError('');
     try {
       await document.fonts.ready;
-      const blob =
-        templateBlobRef.current ??
-        (await fetchAuthBlob('/api/team/certificate-template/image', session.token));
-      templateBlobRef.current = blob;
-
+      const latest = await fetchTeamScorecard(session);
+      if (latest.locked || !latest.certificateTemplate) throw new Error('Certificates are currently unavailable.');
+      const template = latest.certificateTemplate;
+      const blob = await fetchAuthBlob('/api/team/certificate-template/image', session.token);
       const { image, revoke } = await loadImageFromBlob(blob);
       try {
-        const values: Record<CertificateFieldKey, string> = {
-          participantName: memberName,
+        const values: Omit<Record<CertificateFieldKey, string>, 'participantName'> = {
           teamName: data.team?.name ?? session.team.name,
           eventName: data.hackathon?.name ?? '',
           rank: `Rank #${data.rank} of ${data.totalTeams} (Top ${top(data)}%)`,
@@ -365,34 +375,43 @@ export default function TeamScorecard() {
           track: data.team?.track ?? '',
           date: data.hackathon?.date ? new Date(data.hackathon.date).toLocaleDateString() : '',
         };
-        const canvas = renderOfficialCertificateCanvas(image, data.certificateTemplate, values);
+        const render = (name: string) => renderOfficialCertificateCanvas(image, template, { ...values, participantName: name });
         const safeMember = memberName.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || session.team.teamCode;
 
         if (format === 'PNG') {
+          const canvas = render(memberName);
           const outBlob = await new Promise<Blob>((resolve, reject) =>
             canvas.toBlob((val) => (val ? resolve(val) : reject(new Error('PNG export failed.'))), 'image/png'),
           );
-          const url = URL.createObjectURL(outBlob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `${safeMember}-certificate.png`;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          saveCertificateBlob(outBlob, `${safeMember}-certificate.png`);
         } else {
           const { jsPDF } = await import('jspdf');
-          const pxToMm = 25.4 / 96;
-          const wMm = canvas.width * pxToMm;
-          const hMm = canvas.height * pxToMm;
-          const pdf = new jsPDF({
-            orientation: wMm >= hMm ? 'landscape' : 'portrait',
-            unit: 'mm',
-            format: [wMm, hMm],
-            compress: true,
-          });
-          pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, wMm, hMm);
-          pdf.save(`${safeMember}-certificate.pdf`);
+          const makePdf = (name: string) => {
+            const canvas = render(name);
+            const pxToMm = 25.4 / 96;
+            const wMm = canvas.width * pxToMm;
+            const hMm = canvas.height * pxToMm;
+            const pdf = new jsPDF({
+              orientation: wMm >= hMm ? 'landscape' : 'portrait',
+              unit: 'mm',
+              format: [wMm, hMm],
+              compress: true,
+            });
+            pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, wMm, hMm);
+            return pdf;
+          };
+          if (format === 'ZIP') {
+            const { zipSync } = await import('fflate');
+            const files: Record<string, Uint8Array> = {};
+            certificateRecipients.forEach((name, index) => {
+              const safeName = name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-') || session.team.teamCode;
+              files[`${index + 1}-${safeName}-certificate.pdf`] = new Uint8Array(makePdf(name).output('arraybuffer'));
+            });
+            const zip = new Blob([Uint8Array.from(zipSync(files, { level: 0 }))], { type: 'application/zip' });
+            saveCertificateBlob(zip, `${session.team.teamCode}-certificates.zip`);
+          } else {
+            makePdf(memberName).save(`${safeMember}-certificate.pdf`);
+          }
         }
       } finally {
         revoke();
@@ -406,9 +425,7 @@ export default function TeamScorecard() {
 
   const certificateRecipients =
     data && !data.locked && data.certificateTemplate
-      ? data.team?.members?.length
-        ? data.team.members
-        : [data.team?.leaderName ?? '']
+      ? teamMembers(data.team?.members, data.team?.leaderName) ?? ['']
       : [];
 
   return (
@@ -586,6 +603,13 @@ export default function TeamScorecard() {
                     Generated directly from your organizer&apos;s official event template.
                   </p>
                 </div>
+                {certificateRecipients.some(Boolean) && (
+                  <button type="button" className="btn" disabled={Boolean(certBusyKey)}
+                    onClick={() => { void downloadOfficialCertificate('', 'ZIP'); }}>
+                    <Download size={14} />
+                    {certBusyKey === ':ZIP' ? 'Preparing…' : 'Download All (ZIP)'}
+                  </button>
+                )}
                 {data.hackathon?.name && (
                   <span className="pill font-mono text-xs text-white">{data.hackathon.name}</span>
                 )}

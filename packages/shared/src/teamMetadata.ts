@@ -10,10 +10,25 @@ export function teamText(value: string | null | undefined): string | undefined {
   return value?.trim() || undefined;
 }
 
-export function teamMembers(value: TeamMetadataInput['members']): string[] | undefined {
-  const entries = typeof value === 'string' ? value.split(/[;|]/) : value;
-  const names = entries?.map((name) => name.trim()).filter(Boolean);
-  return names?.length ? names : undefined;
+export function teamMembers(value: TeamMetadataInput['members'], leaderName?: string): string[] | undefined {
+  const entries = typeof value === 'string' ? value.split(/[;|\n]/) : value ?? [];
+  const names = new Map<string, string>();
+  for (const entry of [...entries, leaderName ?? '']) {
+    const name = entry.trim();
+    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return names.size ? [...names.values()] : undefined;
+}
+
+// A recognized members column selects the complete CSV roster, including numbered member columns.
+export function memberColumns(headers: string[], mapped?: string | null): string[] {
+  if (mapped === null) return [];
+  const recognized = headers.filter((header) => rosterAliases.members.includes(normalizeHeader(header)));
+  return mapped && !recognized.includes(mapped) ? [mapped] : recognized;
+}
+
+export function memberCellNames(header: string, value: string): string[] {
+  return /^member[1-6]$/.test(normalizeHeader(header)) ? [value] : teamMembers(value) ?? [];
 }
 
 export function teamMetadata(source: TeamMetadataInput): TeamMetadata {
@@ -32,8 +47,8 @@ export const rosterAliases: Record<RosterField, string[]> = {
   name: ['name', 'team', 'teamname', 'squad'],
   tableNumber: ['tablenumber', 'table', 'tableno', 'room', 'roomnumber', 'roomtable', 'location', 'desk', 'booth'],
   leaderEmail: ['leaderemail', 'email', 'teamemail', 'contact'],
-  leaderName: ['leadername', 'leader', 'contactname'],
-  members: ['members', 'teammembers'],
+  leaderName: ['leadername', 'teamleadname', 'leader', 'contactname'],
+  members: ['members', 'teammembers', 'membernames', 'participants', 'member1', 'member2', 'member3', 'member4', 'member5', 'member6'],
   projectTitle: ['projecttitle', 'project', 'projectname'],
   problemStatement: ['problemstatement', 'problem', 'ps', 'challenge', 'statement', 'themedescription'],
   track: ['track', 'category'],

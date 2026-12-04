@@ -1,6 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
-import { normalizeHeader, rosterAliases, teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
+import { memberCellNames, memberColumns, teamMembers, normalizeHeader, rosterAliases, teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { ApiError, email, httpUrl } from '../middleware/auth.js';
 
 const optionalUrl = z.string().trim().pipe(httpUrl.or(z.literal(''))).optional();
@@ -15,7 +15,7 @@ export const teamInput = z.object({
   projectTitle: z.string().trim().max(500).optional(),
   problemStatement: z.string().optional(),
   track: z.string().trim().max(120).optional(),
-}).transform(({ name, tableNumber, leaderEmail, ...metadata }) => ({ name, tableNumber, leaderEmail, ...teamMetadata(metadata) }));
+}).transform(({ name, tableNumber, leaderEmail, ...metadata }) => ({ name, tableNumber, leaderEmail, ...teamMetadata({ ...metadata, members: teamMembers(metadata.members, metadata.leaderName) }) }));
 const mappingSchema = z.record(z.string(), z.string().trim().min(1).nullable());
 const teamArray = z.array(teamInput).min(1).max(500).refine((teams) => new Set(teams.map((team) => team.tableNumber.toLowerCase())).size === teams.length, 'Room/table labels must be unique (case-insensitive)');
 
@@ -44,6 +44,16 @@ export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
     const entries = Object.entries(row);
     return Object.fromEntries(Object.entries(rosterAliases).flatMap(([field, names]) => {
       if (mapping[field] === null) return [];
+      if (field === 'members') {
+        const headers = memberColumns(Object.keys(row), mapping.members);
+        const members = headers.flatMap((header) => {
+          const value = (row as Record<string, unknown>)[header];
+          if (typeof value === 'string') return memberCellNames(header, value);
+          if (Array.isArray(value) && value.every((name) => typeof name === 'string')) return value as string[];
+          throw new ApiError(400, `Row ${index + 2}: invalid or missing member column ${header}`);
+        });
+        return [[field, members]];
+      }
       const matches = entries.filter(([header]) => mapping[field] ? header.trim() === mapping[field] : names.includes(normalizeHeader(header)));
       if (matches.length > 1) throw new ApiError(400, `Row ${index + 2}: ambiguous ${field} columns; provide columnMapping`);
       if (!matches.length && mapping[field]) throw new ApiError(400, `Row ${index + 2}: mapped column ${mapping[field]} is missing`);

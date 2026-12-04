@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { normalizeHeader, rosterAliases, teamMetadata, type RosterField } from '@hackmate/shared/teamMetadata';
+import { memberCellNames, memberColumns, teamMembers, normalizeHeader, rosterAliases, teamMetadata, type RosterField } from '@hackmate/shared/teamMetadata';
 import type { TeamInput } from './api';
 
 export type CanonicalField = RosterField;
@@ -76,7 +76,7 @@ export function inspectCsv(csv: string): InspectedCsv {
   const ambiguousFields: CanonicalField[] = [];
   for (const def of CANONICAL_FIELDS) {
     const matches = headers.filter((header) => rosterAliases[def.key].includes(normalizeHeader(header)));
-    if (matches.length === 1) {
+    if (matches.length === 1 || (def.key === 'members' && matches.length > 0)) {
       autoMapping[def.key] = matches[0]!;
     } else if (matches.length > 1) {
       ambiguousFields.push(def.key);
@@ -160,9 +160,11 @@ export function validateMappedRoster(
     const track = readCell(row, 'track');
     if (track.length > 120) throw new Error(`Row ${rowNum}: track must be at most 120 characters.`);
 
+    const names = memberColumns(headers, mapping.members ?? null).flatMap((header) =>
+      memberCellNames(header, row[headerIndex.get(header)!] ?? ''));
     return {
       name, tableNumber, leaderEmail,
-      ...teamMetadata({ leaderName, members: readCell(row, 'members'), projectTitle,
+      ...teamMetadata({ leaderName, members: teamMembers(names, leaderName), projectTitle,
         problemStatement: readCell(row, 'problemStatement'), track, githubUrl, liveUrl }),
     };
   });

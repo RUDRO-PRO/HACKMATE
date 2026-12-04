@@ -13,6 +13,10 @@ export const CERTIFICATE_FIELD_LABELS: Record<CertificateFieldKey, string> = {
   date: 'Event Date',
 };
 
+export function certificateFieldText(field: CertificateField, values: Partial<Record<CertificateFieldKey, string>>): string {
+  return field.enabled ? values[field.key]?.trim() ?? '' : '';
+}
+
 export function loadImageFromBlob(blob: Blob): Promise<{ image: HTMLImageElement; revoke: () => void }> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
@@ -45,8 +49,7 @@ export function renderOfficialCertificateCanvas(
   ctx.textBaseline = 'middle';
 
   for (const field of template.fields) {
-    if (!field.enabled) continue;
-    const text = values[field.key]?.trim();
+    const text = certificateFieldText(field, values);
     if (!text) continue;
     ctx.fillStyle = field.color;
     ctx.textAlign = field.align;

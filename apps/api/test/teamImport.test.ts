@@ -24,6 +24,16 @@ test('CSV and JSON import agree on BOM, CRLF, quotes, blanks and metadata', () =
   assert.equal(preview[0]?.leaderEmail, 'lead@example.com');
 });
 
+test('member columns merge across CSV formats and include the leader once', () => {
+  const csv = 'team,room,email,team_lead_name,members,member_names,participants,member_1,member_6\n' +
+    'Builders,1,lead@example.org, Pat ,"Sam; Jo",sam;Tao,Bo|Jo, Lee ,Kim';
+  assert.deepEqual(parseTeamImport(csv)[0]?.members, ['Sam', 'Jo', 'Tao', 'Bo', 'Lee', 'Kim', 'Pat']);
+  assert.deepEqual(parseTeamImport({ csv, columnMapping: { members: 'members' } }), parseTeamImport(csv));
+  const team = { name: 'Builders', tableNumber: 1, leaderEmail: 'lead@example.org', leader_name: 'pat' };
+  assert.deepEqual(parseTeamImport([ { ...team, members: [' Pat ', 'Pat', ''] } ])[0]?.members, ['Pat']);
+  assert.deepEqual(parseTeamImport([team])[0]?.members, ['pat']);
+});
+
 test('CSV imports accept required columns alone and quoted multiline cells', () => {
   for (const input of ['name,tableNumber,leaderEmail\nTeam,2,a@example.com\n', 'name,tableNumber,leaderEmail\n"Team\r\nTwo",2,a@example.com\n']) {
     assert.equal(parseTeamImport(input)[0]?.tableNumber, '2');

@@ -26,25 +26,15 @@ import {
   type SavedTeam,
 } from '@/lib/api';
 import {
-  ALL_CERTIFICATE_KEYS,
+  certificateFieldText,
   CERTIFICATE_FIELD_LABELS,
 } from '@/lib/certificate';
 
+import { defaultCertificateFields } from '@hackmate/shared/constants';
+
 function normalizeFieldList(existing: CertificateField[], width: number): CertificateField[] {
-  const scale = Math.max(0.6, Math.min(2.5, width / 1600));
-  const px = (v: number) => Math.round(v * scale);
-  const defaults: Record<CertificateFieldKey, CertificateField> = {
-    eventName: { key: 'eventName', enabled: false, xPercent: 50, yPercent: 28, fontSize: px(32), color: '#111111', align: 'center', fontWeight: 'bold' },
-    participantName: { key: 'participantName', enabled: true, xPercent: 50, yPercent: 48, fontSize: px(64), color: '#111111', align: 'center', fontWeight: 'bold' },
-    teamName: { key: 'teamName', enabled: true, xPercent: 50, yPercent: 58, fontSize: px(34), color: '#333333', align: 'center', fontWeight: 'normal' },
-    projectTitle: { key: 'projectTitle', enabled: false, xPercent: 50, yPercent: 66, fontSize: px(28), color: '#444444', align: 'center', fontWeight: 'normal' },
-    problemStatement: { key: 'problemStatement', enabled: false, xPercent: 50, yPercent: 70, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
-    track: { key: 'track', enabled: false, xPercent: 50, yPercent: 62, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
-    rank: { key: 'rank', enabled: false, xPercent: 50, yPercent: 74, fontSize: px(28), color: '#111111', align: 'center', fontWeight: 'bold' },
-    date: { key: 'date', enabled: true, xPercent: 50, yPercent: 83, fontSize: px(24), color: '#555555', align: 'center', fontWeight: 'normal' },
-  };
-  const map = new Map(existing.map((f) => [f.key, f]));
-  return ALL_CERTIFICATE_KEYS.map((key) => map.get(key) ?? defaults[key]);
+  const saved = new Map(existing.map((field) => [field.key, field]));
+  return defaultCertificateFields(width).map((field) => saved.get(field.key) ?? { ...field, enabled: false });
 }
 
 export default function CertificatesPage() {
@@ -192,7 +182,7 @@ export default function CertificatesPage() {
     }
   }
 
-  async function saveLayout(): Promise<void> {
+  async function saveLayout(nextFields = fields): Promise<void> {
     if (!active || !template || busy) return;
     setBusy('save');
     setError('');
@@ -200,7 +190,7 @@ export default function CertificatesPage() {
     try {
       const updated = await api<CertificateTemplate>(`${eventPath(active.id)}/certificate-template/layout`, {
         method: 'PATCH',
-        body: { fields },
+        body: { fields: nextFields },
       });
       setTemplate(updated);
       setFields(normalizeFieldList(updated.fields, updated.width));
@@ -247,13 +237,14 @@ export default function CertificatesPage() {
       projectTitle: selectedTeam?.projectTitle ?? '',
       problemStatement: selectedTeam?.problemStatement ?? '',
       track: selectedTeam?.track ?? '',
-      date: active ? new Date(active.date).toLocaleDateString() : '',
+      date: active?.date ? new Date(active.date).toLocaleDateString() : '',
     };
   }, [active, selectedTeam, previewMember, rankMap]);
 
   const activeField = fields.find((f) => f.key === selectedKey) ?? fields[0] ?? null;
 
   function updateField(key: CertificateFieldKey, patch: Partial<CertificateField>): void {
+    if (busy) return;
     setFields((curr) => curr.map((f) => (f.key === key ? { ...f, ...patch } : f)));
   }
 
@@ -417,7 +408,7 @@ export default function CertificatesPage() {
               )}
 
               {fields
-                .filter((f) => f.enabled && previewValues[f.key].trim())
+                .filter((f) => certificateFieldText(f, previewValues))
                 .map((f) => {
                   const isSelected = f.key === selectedKey;
                   const translateX =
@@ -463,7 +454,7 @@ export default function CertificatesPage() {
                         isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40' : 'hover:ring-1 hover:ring-white/60'
                       }`}
                     >
-                      {previewValues[f.key]}
+                      {certificateFieldText(f, previewValues)}
                     </div>
                   );
                 })}
@@ -536,7 +527,12 @@ export default function CertificatesPage() {
                       <input
                         type="checkbox"
                         checked={f.enabled}
-                        onChange={(e) => updateField(f.key, { enabled: e.target.checked })}
+                        disabled={Boolean(busy)}
+                        onChange={(e) => {
+                          const next = fields.map((field) => field.key === f.key ? { ...field, enabled: e.target.checked } : field);
+                          setFields(next);
+                          void saveLayout(next);
+                        }}
                       />
                       <span>{CERTIFICATE_FIELD_LABELS[f.key]}</span>
                     </label>
