@@ -27,9 +27,11 @@ import {
 } from '@/lib/api';
 import {
   certificateFieldText,
+  certificateTextLayout,
   CERTIFICATE_FIELD_LABELS,
 } from '@/lib/certificate';
 
+import { teamMembers } from '@hackmate/shared/teamMetadata';
 import { defaultCertificateFields } from '@hackmate/shared/constants';
 
 function normalizeFieldList(existing: CertificateField[], width: number): CertificateField[] {
@@ -48,6 +50,7 @@ export default function CertificatesPage() {
   const [imageVersion, setImageVersion] = useState(0);
   const [loadingImage, setLoadingImage] = useState(false);
 
+  const [rosterLoadedFor, setRosterLoadedFor] = useState('');
   const [teams, setTeams] = useState<SavedTeam[]>([]);
   const [rankMap, setRankMap] = useState<Map<string, { rank: number; total: number }>>(new Map());
   const [previewTeamId, setPreviewTeamId] = useState<string>('');
@@ -63,6 +66,16 @@ export default function CertificatesPage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageWidth, setStageWidth] = useState(800);
   const dragState = useRef<{ key: CertificateFieldKey; rect: DOMRect } | null>(null);
+
+  const [metrics, setMetrics] = useState<{ ctx: CanvasRenderingContext2D; family: string } | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const measure = () => { if (mounted && ctx) setMetrics({ ctx, family: getComputedStyle(document.body).fontFamily }); };
+    measure();
+    void document.fonts.ready.then(measure);
+    return () => { mounted = false; };
+  }, []);
 
   // Sync template metadata when active hackathon changes
   useEffect(() => {
@@ -93,7 +106,8 @@ export default function CertificatesPage() {
     ])
       .then(([savedTeams, board]) => {
         if (controller.signal.aborted) return;
-        setTeams(savedTeams);
+        setRosterLoadedFor(active.id);
+        setTeams(savedTeams.map(team => ({ ...team, members: teamMembers(team.members, team.leaderName) })));
         setPreviewTeamId(savedTeams[0]?.id ?? '');
         const firstTeam = savedTeams[0];
         setPreviewMember(firstTeam?.members?.[0] ?? firstTeam?.leaderName ?? '');
@@ -260,6 +274,9 @@ export default function CertificatesPage() {
     );
   }
 
+  const eventTeams = teams.filter(team => team.hackathonId === active.id);
+  const memberCount = eventTeams.reduce((sum, team) => sum + (team.members?.length ?? 0), 0);
+  const fallbackCount = eventTeams.filter(team => !team.members?.length).length;
   const scale = template ? stageWidth / template.width : 1;
 
   return (
@@ -268,10 +285,10 @@ export default function CertificatesPage() {
         <div>
           <div className="flex items-center gap-2.5">
             <Award size={19} className="text-white" />
-            <h2 className="text-lg font-semibold text-white">Official Certificate Template Studio</h2>
+            <h2 className="text-lg font-semibold text-white">Step 1 · Upload a blank certificate template</h2>
           </div>
           <p className="mt-1 text-xs leading-5 text-muted">
-            Upload your PNG or JPEG certificate design and position dynamic text fields. Teams only receive certificates when a template is uploaded here.
+            Use a PNG or JPG with space for each participant’s name.
           </p>
         </div>
 
@@ -298,16 +315,6 @@ export default function CertificatesPage() {
 
           {template && (
             <>
-              <button
-                type="button"
-                disabled={Boolean(busy)}
-                onClick={() => { void saveLayout(); }}
-                className="btn-primary"
-              >
-                {busy === 'save' ? <LoaderCircle size={16} className="animate-spin" /> : <Check size={16} />}
-                Save Certificate Layout
-              </button>
-
               {confirmDelete ? (
                 <div className="flex items-center gap-1.5">
                   <button
@@ -343,6 +350,15 @@ export default function CertificatesPage() {
         </div>
       </section>
 
+      <p className="notice text-sm" role="status">
+        <strong>Auto-Generation Summary</strong> · {rosterLoadedFor !== active.id ? 'Waiting for roster' : (
+          <>{template && eventTeams.length ? 'Ready' : !template ? 'Awaiting template' : 'Awaiting teams'} · {eventTeams.length} teams · {memberCount} member certificates
+            {fallbackCount > 0 && ` · ${fallbackCount} team-level certificates`}.
+            {active.status === 'published' && template ? ' Available in the team portal.' : ' Delivery unlocks when results are published.'}
+          </>
+        )}
+      </p>
+
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
 
@@ -360,7 +376,7 @@ export default function CertificatesPage() {
           }`}
         >
           <UploadCloud size={36} className="mb-3 text-white" />
-          <h3 className="text-lg font-semibold text-white">Upload your official certificate template</h3>
+          <h3 className="text-lg font-semibold text-white">Drop your blank certificate here</h3>
           <p className="mt-2 max-w-md text-sm leading-6 text-muted">
             Drop a high-resolution PNG or JPEG image (up to 5 MB).
           </p>
@@ -381,7 +397,7 @@ export default function CertificatesPage() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span className="flex items-center gap-1.5">
                 <Move size={14} className="text-white" />
-                Drag any enabled field directly on the canvas to position it.
+                Step 2 · Position Participant Name, then save the layout.
               </span>
               <span className="tabular-num font-mono">
                 {template.originalName} • {template.width}×{template.height}px
@@ -410,6 +426,7 @@ export default function CertificatesPage() {
               {fields
                 .filter((f) => certificateFieldText(f, previewValues))
                 .map((f) => {
+                  const layout = metrics && certificateTextLayout(metrics.ctx, f, previewValues[f.key].trim(), template.width, template.height, metrics.family);
                   const isSelected = f.key === selectedKey;
                   const translateX =
                     f.align === 'left' ? '0%' : f.align === 'right' ? '-100%' : '-50%';
@@ -441,16 +458,16 @@ export default function CertificatesPage() {
                       onPointerCancel={() => { dragState.current = null; }}
                       style={{
                         position: 'absolute',
-                        left: `${f.xPercent}%`,
-                        top: `${f.yPercent}%`,
+                        left: layout ? layout.x * scale : `${f.xPercent}%`,
+                        top: layout ? layout.y * scale : `${f.yPercent}%`,
                         transform: `translate(${translateX}, -50%)`,
                         color: f.color,
-                        fontSize: `${Math.max(8, f.fontSize * scale)}px`,
+                        fontSize: `${(layout?.size ?? f.fontSize) * scale}px`,
                         fontWeight: f.fontWeight === 'bold' ? 700 : 400,
                         textAlign: f.align,
                         lineHeight: 1.1,
                       }}
-                      className={`cursor-grab whitespace-nowrap rounded px-1.5 py-0.5 active:cursor-grabbing ${
+                      className={`cursor-grab whitespace-nowrap rounded active:cursor-grabbing ${
                         isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40' : 'hover:ring-1 hover:ring-white/60'
                       }`}
                     >
@@ -458,6 +475,17 @@ export default function CertificatesPage() {
                     </div>
                   );
                 })}
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => { void saveLayout(); }}
+                className="btn-primary"
+              >
+                {busy === 'save' ? <LoaderCircle size={16} className="animate-spin" /> : <Check size={16} />}
+                Save Certificate Layout
+              </button>
             </div>
           </section>
 
@@ -512,8 +540,8 @@ export default function CertificatesPage() {
               )}
             </section>
 
-            <section className="panel space-y-3 p-4">
-              <h3 className="text-sm font-semibold text-white">Dynamic Fields</h3>
+            <details className="panel space-y-3 p-4">
+              <summary className="cursor-pointer text-sm font-semibold text-white">Advanced Fields (Optional)</summary>
               <div className="space-y-1.5">
                 {fields.map((f) => (
                   <div
@@ -542,7 +570,7 @@ export default function CertificatesPage() {
                   </div>
                 ))}
               </div>
-            </section>
+            </details>
 
             {activeField && (
               <section className="panel space-y-3 p-4">

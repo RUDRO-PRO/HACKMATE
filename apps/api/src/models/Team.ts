@@ -9,7 +9,7 @@ const teamSchema = new Schema({
   pinHash: { type: String, required: true, select: false },
   pinEncrypted: { type: String, select: false },
   leaderName: optionalText,
-  members: { type: [String], default: undefined, set: teamMembers },
+  members: { type: [String], default: undefined, set: (value: string[]) => teamMembers(value) },
   track: optionalText,
   tableKey: { type: String, required: true, select: false },
   projectTitle: optionalText,
@@ -18,7 +18,7 @@ const teamSchema = new Schema({
   tableNumber: { type: String, required: true, trim: true, minlength: 1, maxlength: 60 },
   githubUrl: optionalText,
   liveUrl: optionalText,
-  leaderEmail: { type: String, required: true, lowercase: true, trim: true },
+  leaderEmail: { type: String, default: '', lowercase: true, trim: true },
 }, { timestamps: true, autoIndex: false });
 teamSchema.pre('validate', function () { this.tableKey = this.tableNumber?.trim().toLowerCase(); });
 teamSchema.index({ hackathonId: 1, tableKey: 1 }, { unique: true });

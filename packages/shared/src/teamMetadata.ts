@@ -28,7 +28,7 @@ export function memberColumns(headers: string[], mapped?: string | null): string
 }
 
 export function memberCellNames(header: string, value: string): string[] {
-  return /^member[1-6]$/.test(normalizeHeader(header)) ? [value] : teamMembers(value) ?? [];
+  return /^member[1-6]$/.test(normalizeHeader(header)) ? [value] : value.split(/[,;|\n]/);
 }
 
 export function teamMetadata(source: TeamMetadataInput): TeamMetadata {
@@ -45,7 +45,7 @@ export function teamMetadata(source: TeamMetadataInput): TeamMetadata {
 export type RosterField = 'name' | 'tableNumber' | 'leaderEmail' | keyof TeamMetadata;
 export const rosterAliases: Record<RosterField, string[]> = {
   name: ['name', 'team', 'teamname', 'squad'],
-  tableNumber: ['tablenumber', 'table', 'tableno', 'room', 'roomnumber', 'roomtable', 'location', 'desk', 'booth'],
+  tableNumber: ['tablenumber', 'teamid', 'table', 'tableno', 'room', 'roomnumber', 'roomtable', 'location', 'desk', 'booth'],
   leaderEmail: ['leaderemail', 'email', 'teamemail', 'contact'],
   leaderName: ['leadername', 'teamleadname', 'leader', 'contactname'],
   members: ['members', 'teammembers', 'membernames', 'participants', 'member1', 'member2', 'member3', 'member4', 'member5', 'member6'],

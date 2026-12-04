@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import express, { Router, raw } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
+import { teamMembers, teamMetadata } from '../../../../packages/shared/src/teamMetadata.js';
 import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
 import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
@@ -167,6 +167,20 @@ router.get('/hackathons/:id/teams', async (req, res) => {
     id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
     leaderEmail: team.leaderEmail, ...teamMetadata(team), pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null,
   })) });
+});
+
+router.patch('/hackathons/:id/teams/:teamId/members', async (req, res) => {
+  const { params, body } = validateRequest(req, z.object({ members: z.array(z.string()) }).strict(), idParams.extend({ teamId: objectId }));
+  const members = await withTransaction(async (session) => {
+    const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $inc: { revision: 1 } }, { session });
+    if (!event) throw new ApiError(404, 'Hackathon not found');
+    const team = await Team.findOne({ _id: params.teamId, hackathonId: params.id }).session(session);
+    if (!team) throw new ApiError(404, 'Team not found');
+    const names = teamMembers(body.members, team.leaderName ?? undefined) ?? [];
+    await team.updateOne(names.length ? { $set: { members: names } } : { $unset: { members: 1 } }, { session });
+    return names;
+  });
+  res.json({ success: true, data: { members } });
 });
 
 router.delete('/hackathons/:id/teams', async (req, res) => {

@@ -17,6 +17,26 @@ export function certificateFieldText(field: CertificateField, values: Partial<Re
   return field.enabled ? values[field.key]?.trim() ?? '' : '';
 }
 
+export function certificateTextLayout(
+  ctx: CanvasRenderingContext2D, field: CertificateField, text: string,
+  width: number, height: number, family: string,
+) {
+  const weight = field.fontWeight === 'bold' ? 700 : 400;
+  let size = field.fontSize;
+  let x = width * field.xPercent / 100;
+  let y = height * field.yPercent / 100;
+  ctx.font = `${weight} ${size}px ${family}`;
+  if (field.key === 'participantName') {
+    const measured = ctx.measureText(text).width;
+    size *= Math.min(1, width * 0.94 / Math.max(1, measured), height * 0.9 / size);
+    const length = measured * size / field.fontSize;
+    const left = field.align === 'right' ? length : field.align === 'center' ? length / 2 : 0;
+    x = Math.max(left, Math.min(width - (length - left), x));
+    y = Math.max(size / 2, Math.min(height - size / 2, y));
+  }
+  return { x, y, size, font: `${weight} ${size}px ${family}` };
+}
+
 export function loadImageFromBlob(blob: Blob): Promise<{ image: HTMLImageElement; revoke: () => void }> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
@@ -53,8 +73,9 @@ export function renderOfficialCertificateCanvas(
     if (!text) continue;
     ctx.fillStyle = field.color;
     ctx.textAlign = field.align;
-    ctx.font = `${field.fontWeight === 'bold' ? '700' : '400'} ${field.fontSize}px ${fontFamily}`;
-    ctx.fillText(text, (field.xPercent / 100) * width, (field.yPercent / 100) * height);
+    const layout = certificateTextLayout(ctx, field, text, width, height, fontFamily);
+    ctx.font = layout.font;
+    ctx.fillText(text, layout.x, layout.y);
   }
 
   return canvas;

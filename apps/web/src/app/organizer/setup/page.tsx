@@ -2,16 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { teamMembers } from '@hackmate/shared/teamMetadata';
 import TeamDetails from '@/components/TeamDetails';
 import Papa from 'papaparse';
 import {
   Check,
-  CheckCircle2,
   Copy,
   Download,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   Layers,
   LoaderCircle,
   MapPin,
@@ -19,10 +18,8 @@ import {
   QrCode,
   Radio,
   Search,
-  Sparkles,
   Trash2,
   UploadCloud,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -36,7 +33,6 @@ import {
   type Overview,
   type RoundInput,
   type SavedTeam,
-  type StaffMember,
   type TeamInput,
 } from '@/lib/api';
 import {
@@ -50,6 +46,61 @@ import {
   type ColumnMapping,
   type InspectedCsv,
 } from '@/lib/roster';
+
+function downloadSampleCsv() {
+  const rows = [
+    'team_id,team_name,project_title,track,team_lead_name,members',
+    'T01,Orbit,Campus Atlas,Education,Aarav Sharma,"Aarav Sharma; Priya Nair; Rohan Verma; Ananya Roy"',
+    'T02,Beacon,Open Trails,Environment,Meera Shah,"Meera Shah, Kabir Sen, Dev Patel"',
+  ];
+  const url = URL.createObjectURL(new Blob([rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'sample-teams.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function RosterMembers({ team, onSaved }: { team: SavedTeam; onSaved: (names: string[]) => void }) {
+  const names = teamMembers(team.members, team.leaderName) ?? [];
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  async function save() {
+    if (draft === null || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api<{ members: string[] }>(`${eventPath(team.hackathonId)}/teams/${team.id}/members`, {
+        method: 'PATCH', body: { members: draft.split(/\r?\n/) },
+      });
+      onSaved(result.members);
+      setDraft(null);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="min-w-48 space-y-2">
+      <p className="text-sm text-white">{names.length} {names.length === 1 ? 'member' : 'members'}{names.length > 0 && ` · ${names.join(', ')}`}</p>
+      {draft === null ? (
+        <button type="button" className="btn min-h-8 text-xs" onClick={() => setDraft(names.join('\n'))}>Edit members</button>
+      ) : (
+        <form onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-2">
+          <label className="block text-xs">Names, one per line
+            <textarea autoFocus rows={4} value={draft} disabled={saving} onChange={event => setDraft(event.target.value)} />
+          </label>
+          {team.leaderName && <p className="text-xs text-muted">Team lead {team.leaderName} is included automatically.</p>}
+          <button disabled={saving} className="btn-primary text-xs">{saving ? 'Saving…' : 'Save members'}</button>
+          <button type="button" disabled={saving} className="btn text-xs" onClick={() => { setDraft(null); setError(''); }}>Cancel</button>
+          {error && <p role="alert" className="error">{error}</p>}
+        </form>
+      )}
+    </div>
+  );
+}
 
 function makeCriterionId(): string {
   return `crit_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
@@ -79,7 +130,6 @@ export default function SetupPage() {
 
   // Command bar & readiness state
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [staffCount, setStaffCount] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
 
   // Create New Hackathon form state
@@ -185,20 +235,17 @@ export default function SetupPage() {
     setRoster([]);
     setRosterError('');
     setOverview(null);
-    setStaffCount(0);
     if (!active) return;
     const controller = new AbortController();
     setLoadingRoster(true);
     void Promise.all([
       api<SavedTeam[]>(`${eventPath(active.id)}/teams`, { signal: controller.signal, timeout: 120_000 }),
       api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal, timeout: 120_000 }),
-      api<StaffMember[]>(`${eventPath(active.id)}/staff`, { signal: controller.signal, timeout: 120_000 }),
     ])
-      .then(([teams, ov, staff]) => {
+      .then(([teams, ov]) => {
         if (controller.signal.aborted) return;
         setRoster(teams);
         setOverview(ov);
-        setStaffCount(staff.filter((s) => s.verified && !s.revokedAt).length);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) setRosterError(messageOf(reason));
@@ -643,6 +690,7 @@ export default function SetupPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-3">
+              <span className="label">Event Basics</span>
               <h2 className="text-xl font-semibold text-white">{active ? active.name : 'No Hackathon Selected'}</h2>
               {active && (
                 <span
@@ -661,6 +709,8 @@ export default function SetupPage() {
             </div>
             {active ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+                <span>{activeRoundList.length} {activeRoundList.length === 1 ? 'round' : 'rounds'}</span>
+                <span>·</span>
                 <span>Event date: {new Date(active.date).toLocaleDateString()}</span>
                 <span>•</span>
                 <button
@@ -703,6 +753,8 @@ export default function SetupPage() {
         </div>
 
         {active && (
+          <details className="mt-4 border-t border-outline pt-3">
+            <summary className="cursor-pointer text-sm font-semibold">Advanced event settings</summary>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-outline pt-4">
             {/* Active Round Switcher */}
             <div className="flex flex-wrap items-center gap-2">
@@ -728,32 +780,7 @@ export default function SetupPage() {
               </div>
             </div>
 
-            {/* Readiness Indicator */}
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className={`pill tabular-num ${activeRoundList.length > 0 ? 'border-emerald/35 text-emerald-ink' : 'text-muted'}`}>
-                <CheckCircle2 size={13} />
-                {activeRoundList.length} {activeRoundList.length === 1 ? 'Round' : 'Rounds'} saved
-              </span>
-              <span className={`pill tabular-num ${roster.length > 0 ? 'border-emerald/35 text-emerald-ink' : 'text-secondary'}`}>
-                <Users size={13} />
-                {loadingRoster ? 'Loading teams…' : `${roster.length} Teams imported`}
-              </span>
-              <span className={`pill tabular-num ${staffCount > 0 ? 'border-emerald/35 text-emerald-ink' : 'text-secondary'}`}>
-                <Sparkles size={13} />
-                {staffCount} Staff invited
-              </span>
-            </div>
           </div>
-        )}
-      </section>
-
-      {error && <p role="alert" className="error">{error}</p>}
-      {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
-
-      {active && (
-        <div className="grid items-start gap-6 xl:grid-cols-12">
-          {/* Left Column: Multi-Round Builder */}
-          <section className="panel p-5 xl:col-span-5">
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -986,17 +1013,24 @@ export default function SetupPage() {
                 </button>
               </div>
             )}
-          </section>
+          </details>
+        )}
+      </section>
 
-          {/* Right Column: Flexible Room/Table CSV Importer & Saved Roster */}
-          <section className="panel min-w-0 p-5 xl:col-span-7">
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
+
+      {active && (
+
+          <section className="panel min-w-0 p-5">
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold text-white">Flexible Room / Table CSV Importer</h2>
+                <h2 className="text-lg font-semibold text-white">Import Teams via CSV</h2>
                 <p className="mt-1 text-sm leading-6 text-muted">
-                  Upload or paste any CSV roster with custom headers and room/table labels.
+                  Upload your roster, check the member names, then import the teams.
                 </p>
               </div>
+              <button type="button" className="btn" onClick={downloadSampleCsv}><Download size={15} />Download Sample CSV</button>
               <span className="pill tabular-num whitespace-nowrap font-mono text-white">
                 {loadingRoster ? 'LOADING…' : `${roster.length} TEAMS`}
               </span>
@@ -1051,6 +1085,8 @@ export default function SetupPage() {
                   />
                 </div>
 
+                <details className="mt-4">
+                  <summary className="cursor-pointer text-sm text-muted">Paste CSV instead</summary>
                 <label className="mt-4 block">
                   <span className="label">Or paste CSV</span>
                   <textarea
@@ -1061,26 +1097,11 @@ export default function SetupPage() {
                     className="font-mono text-xs leading-6"
                   />
                 </label>
-                <p className="mt-2 text-xs leading-5 text-muted">
-                  Required columns: <strong className="text-white">Team Name</strong>,{' '}
-                  <strong className="text-white">Room / Table</strong>,{' '}
-                  <strong className="text-white">Leader Email</strong>. Optional: Leader Name, Members (separated by{' '}
-                  <span className="font-mono">;</span> or <span className="font-mono">|</span>), Project Title, Problem Statement, Track, GitHub URL, Live URL.
-                </p>
-
+                </details>
                 {/* Compact Column Mapper */}
                 {inspected && (
-                  <div className="mt-4 rounded-control border border-outline bg-raised p-4">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <FileSpreadsheet size={16} className="text-white" />
-                        <h3 className="text-sm font-semibold text-white">Column Mapper</h3>
-                      </div>
-                      <span className="tabular-num font-mono text-xs text-muted">
-                        {inspected.headers.length} headers • {inspected.rows.length} rows detected
-                      </span>
-                    </div>
-
+                  <details className="mt-4 rounded-control border border-outline bg-raised p-3">
+                    <summary className="cursor-pointer text-sm text-muted">Adjust column mapping</summary>
                     {inspected.ambiguousFields.length > 0 && (
                       <p className="mb-3 rounded border border-outline-strong bg-surface px-3 py-2 text-xs text-secondary">
                         Multiple columns matched {inspected.ambiguousFields.join(', ')}. Choose the exact source column below.
@@ -1112,7 +1133,7 @@ export default function SetupPage() {
                         );
                       })}
                     </div>
-                  </div>
+                  </details>
                 )}
 
                 <div aria-live="polite" className="mt-4 space-y-2">
@@ -1137,7 +1158,6 @@ export default function SetupPage() {
                           <tr>
                             <th>Room / Table</th>
                             <th>Team Name</th>
-                            <th>Leader Email</th>
                             {previewOptionalCols.map(({ key, label }) => <th key={key}>{label}</th>)}
                           </tr>
                         </thead>
@@ -1146,9 +1166,8 @@ export default function SetupPage() {
                             <tr key={team.tableNumber}>
                               <td className="whitespace-nowrap font-mono text-xs text-white">{team.tableNumber}</td>
                               <td className="font-semibold text-white">{team.name}</td>
-                              <td className="text-xs text-muted">{team.leaderEmail}</td>
                               {previewOptionalCols.map(({ key }) => (
-                                <td key={key} className="max-w-xs whitespace-pre-line break-words text-xs text-muted">{rosterCell(team, key)}</td>
+                                <td key={key} className="max-w-xs whitespace-pre-line break-words text-xs text-muted">{key === 'members' ? `${team.members?.length ?? 0} members · ${rosterCell(team, key)}` : rosterCell(team, key)}</td>
                               ))}
                             </tr>
                           ))}
@@ -1242,6 +1261,7 @@ export default function SetupPage() {
                       <tr>
                         <th>Room / Table</th>
                         <th>Team</th>
+                        <th>Team members</th>
                         <th>Access PIN</th>
                         {active.status !== 'published' && <th className="w-20 text-right">Actions</th>}
                       </tr>
@@ -1263,7 +1283,11 @@ export default function SetupPage() {
                               <p className="font-semibold text-white">{team.name}</p>
                               <p className="mt-1 font-mono text-xs text-muted">{team.teamCode}</p>
                               <p className="mt-1 text-xs text-muted">{team.leaderEmail}</p>
-                              <TeamDetails team={team} />
+                              <TeamDetails team={{ ...team, members: undefined }} />
+                            </td>
+                            <td className="align-top">
+                              <RosterMembers team={team} onSaved={members => setRoster(current =>
+                                current.map(row => row.id === team.id ? { ...row, members } : row))} />
                             </td>
                             <td className="align-top">
                               {pin ? (
@@ -1349,7 +1373,6 @@ export default function SetupPage() {
               Continue to Judges &amp; Mentors →
             </Link>
           </section>
-        </div>
       )}
 
       {/* Separated Create New Hackathon Dialog */}

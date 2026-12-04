@@ -13,8 +13,8 @@ export interface FieldDefinition {
 
 export const CANONICAL_FIELDS: FieldDefinition[] = [
   { key: 'name', label: 'Team Name', required: true },
-  { key: 'tableNumber', label: 'Room / Table', required: true },
-  { key: 'leaderEmail', label: 'Leader Email', required: true },
+  { key: 'tableNumber', label: 'Team ID or Room / Table', required: true },
+  { key: 'leaderEmail', label: 'Leader Email', required: false },
   { key: 'leaderName', label: 'Leader Name', required: false },
   { key: 'members', label: 'Members', required: false },
   { key: 'projectTitle', label: 'Project Title', required: false },
@@ -136,7 +136,7 @@ export function validateMappedRoster(
     seenKeys.add(tableKey);
 
     const leaderEmail = readCell(row, 'leaderEmail').toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(leaderEmail) || leaderEmail.length > 254) {
+    if (leaderEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(leaderEmail) || leaderEmail.length > 254)) {
       throw new Error(`Row ${rowNum}: enter a valid leader email.`);
     }
 

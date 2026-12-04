@@ -9,7 +9,7 @@ export const teamInput = z.object({
   tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(z.string().trim().min(1).max(60)),
   githubUrl: optionalUrl,
   liveUrl: optionalUrl,
-  leaderEmail: z.string().trim().pipe(email),
+  leaderEmail: z.string().trim().pipe(email.or(z.literal(''))).default(''),
   leaderName: z.string().trim().max(120).optional(),
   members: z.union([z.string(), z.array(z.string())]).optional(),
   projectTitle: z.string().trim().max(500).optional(),

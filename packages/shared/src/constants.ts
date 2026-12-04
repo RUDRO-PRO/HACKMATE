@@ -10,7 +10,7 @@ export function defaultCertificateFields(baseWidth = 1600) {
   const px = (v: number) => Math.round(v * scale);
   const fields = [
     { key: 'eventName', enabled: false, xPercent: 50, yPercent: 28, fontSize: px(32), color: '#111111', align: 'center', fontWeight: 'bold' },
-    { key: 'participantName', enabled: true, xPercent: 50, yPercent: 48, fontSize: px(64), color: '#111111', align: 'center', fontWeight: 'bold' },
+    { key: 'participantName', enabled: true, xPercent: 50, yPercent: 50, fontSize: px(64), color: '#111111', align: 'center', fontWeight: 'bold' },
     { key: 'teamName', enabled: false, xPercent: 50, yPercent: 58, fontSize: px(34), color: '#333333', align: 'center', fontWeight: 'normal' },
     { key: 'projectTitle', enabled: false, xPercent: 50, yPercent: 66, fontSize: px(28), color: '#444444', align: 'center', fontWeight: 'normal' },
     { key: 'problemStatement', enabled: false, xPercent: 50, yPercent: 70, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },

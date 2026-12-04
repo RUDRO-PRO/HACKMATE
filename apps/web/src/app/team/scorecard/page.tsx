@@ -362,18 +362,21 @@ export default function TeamScorecard() {
       await document.fonts.ready;
       const latest = await fetchTeamScorecard(session);
       if (latest.locked || !latest.certificateTemplate) throw new Error('Certificates are currently unavailable.');
+      const recipients = teamMembers(latest.team?.members, latest.team?.leaderName) ?? [''];
+      setData(latest);
+      if (format !== 'ZIP' && !recipients.includes(memberName)) throw new Error('The roster changed. Select a certificate from the updated list.');
       const template = latest.certificateTemplate;
       const blob = await fetchAuthBlob('/api/team/certificate-template/image', session.token);
       const { image, revoke } = await loadImageFromBlob(blob);
       try {
         const values: Omit<Record<CertificateFieldKey, string>, 'participantName'> = {
-          teamName: data.team?.name ?? session.team.name,
-          eventName: data.hackathon?.name ?? '',
-          rank: `Rank #${data.rank} of ${data.totalTeams} (Top ${top(data)}%)`,
-          projectTitle: data.team?.projectTitle ?? '',
-          problemStatement: data.team?.problemStatement ?? '',
-          track: data.team?.track ?? '',
-          date: data.hackathon?.date ? new Date(data.hackathon.date).toLocaleDateString() : '',
+          teamName: latest.team?.name ?? session.team.name,
+          eventName: latest.hackathon?.name ?? '',
+          rank: `Rank #${latest.rank} of ${latest.totalTeams} (Top ${top(latest)}%)`,
+          projectTitle: latest.team?.projectTitle ?? '',
+          problemStatement: latest.team?.problemStatement ?? '',
+          track: latest.team?.track ?? '',
+          date: latest.hackathon?.date ? new Date(latest.hackathon.date).toLocaleDateString() : '',
         };
         const render = (name: string) => renderOfficialCertificateCanvas(image, template, { ...values, participantName: name });
         const safeMember = memberName.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || session.team.teamCode;
@@ -403,7 +406,7 @@ export default function TeamScorecard() {
           if (format === 'ZIP') {
             const { zipSync } = await import('fflate');
             const files: Record<string, Uint8Array> = {};
-            certificateRecipients.forEach((name, index) => {
+            recipients.forEach((name, index) => {
               const safeName = name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-') || session.team.teamCode;
               files[`${index + 1}-${safeName}-certificate.pdf`] = new Uint8Array(makePdf(name).output('arraybuffer'));
             });
@@ -590,24 +593,26 @@ export default function TeamScorecard() {
             )}
           </div>
 
-          {/* Official Event Certificates — rendered ONLY if organizer uploaded a template */}
+          {/* Your Team Certificates — rendered ONLY if organizer uploaded a template */}
           {data.certificateTemplate && certificateRecipients.length > 0 && (
             <section className="panel mt-6 border-outline-strong p-7">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2.5">
                     <Award className="text-white" size={20} />
-                    <h2 className="text-xl font-semibold text-white">Official Event Certificates</h2>
+                    <h2 className="text-xl font-semibold text-white">Your Team Certificates</h2>
                   </div>
                   <p className="mt-1 text-sm text-muted">
-                    Generated directly from your organizer&apos;s official event template.
+                    {certificateRecipients.some(Boolean)
+                      ? 'Each teammate can download their own certificate.'
+                      : 'No individual names are recorded. A team-level certificate is available below.'}
                   </p>
                 </div>
                 {certificateRecipients.some(Boolean) && (
-                  <button type="button" className="btn" disabled={Boolean(certBusyKey)}
+                  <button type="button" className="btn-primary" disabled={Boolean(certBusyKey)}
                     onClick={() => { void downloadOfficialCertificate('', 'ZIP'); }}>
                     <Download size={14} />
-                    {certBusyKey === ':ZIP' ? 'Preparing…' : 'Download All (ZIP)'}
+                    {certBusyKey === ':ZIP' ? 'Preparing…' : 'Download All Team Certificates (ZIP)'}
                   </button>
                 )}
                 {data.hackathon?.name && (

@@ -40,7 +40,7 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
       assert.equal(saved.data.length, 2);
       assert.equal(saved.data[0].pin, created.data[0].pin);
       assert.equal(saved.data[0].teamCode, created.data[0].teamCode);
-      assert.deepEqual(saved.data[0].members, ['A, B', 'Alice']);
+      assert.deepEqual(saved.data[0].members, ['A', 'B', 'Alice']);
       assert.ok(!('pinHash' in saved.data[0]) && !('pinEncrypted' in saved.data[0]));
     }
     assert.equal((await request(path, 'GET', undefined, 'application/json', signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() }))).status, 404);

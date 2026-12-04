@@ -129,7 +129,6 @@ test('imports reject malformed rows, duplicate tables/headers, missing headers a
     'name,tableNumber,leaderEmail\nTeam,1,a@example.com\nOther,1,b@example.com',
     'name,tableNumber,leaderEmail\nTeam,1',
     'name,name,tableNumber,leaderEmail\nA,B,1,a@example.com',
-    'name,tableNumber\nA,1',
     'name,tableNumber,leaderEmail,liveUrl\nA,1,a@example.com,javascript:alert(1)',
     'name,tableNumber,leaderEmail\n"unclosed,1,a@example.com',
   ]) {
