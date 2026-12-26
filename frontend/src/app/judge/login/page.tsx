@@ -1,11 +1,10 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import Link from 'next/link';
+import VenueLogin from '@/components/VenueLogin';
 import SecretInput from '@/components/SecretInput';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft,
   ArrowRight,
   Calendar,
   ClipboardCheck,
@@ -13,7 +12,6 @@ import {
   Mail,
   QrCode,
   Radio,
-  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -153,33 +151,10 @@ function JudgeLoginContent() {
   }
 
   return (
-    <main className="hm-auth flex min-h-screen flex-col justify-center bg-surface px-4 py-10">
-      <div className="mx-auto w-full max-w-md">
-        <div className="mb-6 flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-white">
-            <ArrowLeft size={14} />
-            Home
-          </Link>
-          <span className="pill text-[11px] text-secondary">
-            <ShieldCheck size={13} className="text-white" />
-            No Event ID needed
-          </span>
-        </div>
-
-        <div className="mb-6 flex items-center gap-3.5">
-          <span className="grid size-11 place-items-center rounded-full border border-outline-strong bg-white text-black shadow-nav">
-            <ClipboardCheck size={21} />
-          </span>
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">HACKMATE STAFF</p>
-            <h1 className="font-display text-2xl text-white">Judge &amp; Mentor Portal</h1>
-          </div>
-        </div>
-
-        <section className="panel p-6 sm:p-7">
+    <VenueLogin>
           {(targetEventId || targetTeamCode) && (
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-outline-strong bg-raised px-3 py-2 text-xs text-white">
-              <QrCode size={14} className="shrink-0 text-white" />
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-outline-strong bg-raised px-3 py-2 text-xs text-[#111111]">
+              <QrCode size={14} className="shrink-0 text-[#111111]" />
               <span>
                 {targetTeamCode
                   ? `Table code ${targetTeamCode} queued — sign in to open this team immediately.`
@@ -190,10 +165,10 @@ function JudgeLoginContent() {
           {step === 'email' ? (
             <>
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-white">STEP 1 OF 2</span>
-                <span className="text-xs text-muted">Email Discovery</span>
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[#111111]">STEP 1 OF 2</span>
+                <span className="text-xs text-[#57534E]">Email Discovery</span>
               </div>
-              <h2 className="mt-2 text-xl font-semibold tracking-tight text-white">Find your hackathon</h2>
+              <h2 className="mt-2 text-xl font-semibold tracking-tight text-[#111111]">Find your hackathon</h2>
               <p className="mt-2 text-sm leading-6 text-muted">
                 Enter your invited email to see every live hackathon assigned to you.
               </p>
@@ -221,11 +196,7 @@ function JudgeLoginContent() {
                   </div>
                 </label>
 
-                {coldStart && busy && (
-                  <p role="status" className="notice text-xs text-secondary">
-                    Waking up the HackMate API server — free-tier cold starts can take up to 60 seconds…
-                  </p>
-                )}
+                {coldStart && busy && <span className="sr-only" role="status">Still connecting…</span>}
                 {error && <p role="alert" className="error text-xs">{error}</p>}
 
                 <button type="submit" disabled={busy} className="btn-primary w-full">
@@ -250,7 +221,7 @@ function JudgeLoginContent() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <p className="font-semibold text-white">{ev.hackathonName}</p>
+                            <p className="font-semibold text-[#111111]">{ev.hackathonName}</p>
                             <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
                               <Calendar size={12} />
                               {new Date(ev.eventDate).toLocaleDateString()} • Invited as {ev.staffName}
@@ -259,8 +230,8 @@ function JudgeLoginContent() {
                           <span
                             className={`pill shrink-0 font-mono text-[11px] font-semibold uppercase ${
                               isMentor
-                                ? 'border-outline-strong bg-elevated text-white'
-                                : 'border-white/25 bg-white text-black'
+                                ? 'border-[#111111] bg-elevated text-[#111111]'
+                                : 'border-[#111111] bg-signal text-[#111111]'
                             }`}
                           >
                             {isMentor ? <UserCheck size={12} /> : <ClipboardCheck size={12} />}
@@ -269,11 +240,11 @@ function JudgeLoginContent() {
                         </div>
 
                         <div className="mt-3 flex items-center justify-between text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-white-ink">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-emerald-ink">
                             <Radio size={12} />
                             {ev.status.toUpperCase()} • ROUND {ev.activeRound}
                           </span>
-                          <span className="font-medium text-white group-hover:underline">Enter PIN →</span>
+                          <span className="font-medium text-[#111111] group-hover:underline">Enter PIN →</span>
                         </div>
                       </button>
                     );
@@ -285,12 +256,12 @@ function JudgeLoginContent() {
             selected && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-white">STEP 2 OF 2</span>
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#111111]">STEP 2 OF 2</span>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => { setStep('email'); setError(''); }}
-                    className="text-xs font-medium text-muted hover:text-white"
+                    className="text-xs font-medium text-[#57534E] hover:text-[#111111]"
                   >
                     ← Change event
                   </button>
@@ -298,12 +269,12 @@ function JudgeLoginContent() {
 
                 <div className="mt-3 rounded-control border border-outline bg-raised p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-semibold text-white">{selected.hackathonName}</h2>
+                    <h2 className="font-semibold text-[#111111]">{selected.hackathonName}</h2>
                     <span
                       className={`pill font-mono text-[11px] font-semibold uppercase ${
                         selected.role === 'mentor'
-                          ? 'border-outline-strong bg-elevated text-white'
-                          : 'border-white/25 bg-white text-black'
+                          ? 'border-[#111111] bg-elevated text-[#111111]'
+                          : 'border-[#111111] bg-signal text-[#111111]'
                       }`}
                     >
                       {selected.role}
@@ -323,11 +294,7 @@ function JudgeLoginContent() {
                     className="font-mono text-xl tracking-[0.35em]" aria-describedby="pin-help" />
                   <p id="pin-help" className="text-xs text-muted">Enter the 6-character PIN from your organizer.</p>
 
-                  {coldStart && busy && (
-                    <p role="status" className="notice text-xs text-secondary">
-                      Signing in — waking up the server may take up to 60 seconds…
-                    </p>
-                  )}
+                  {coldStart && busy && <span className="sr-only" role="status">Still connecting…</span>}
                   {error && <p role="alert" className="error text-xs">{error}</p>}
 
                   <button type="submit" disabled={busy || pin.trim().length !== 6} className="btn-primary w-full">
@@ -338,9 +305,7 @@ function JudgeLoginContent() {
               </>
             )
           )}
-        </section>
-      </div>
-    </main>
+    </VenueLogin>
   );
 }
 
@@ -349,7 +314,7 @@ export default function JudgeLoginPage() {
     <Suspense
       fallback={
         <main className="grid min-h-screen place-items-center bg-surface">
-          <LoaderCircle className="animate-spin text-white" size={28} />
+          <LoaderCircle className="animate-spin text-[#111111]" size={28} />
         </main>
       }
     >

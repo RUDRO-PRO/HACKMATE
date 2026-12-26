@@ -131,7 +131,7 @@ export default function Readiness() {
               ' judges'
             : 'Event Readiness Checklist'}
         </p>
-        <ol className="mt-3 divide-y divide-white/10">
+        <ol className="mt-3 divide-y divide-outline">
           {steps.map(([label, body, route], i) => (
             <li key={label} className="flex gap-3 py-4">
               {checks[i] ? (

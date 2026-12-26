@@ -211,19 +211,19 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-scanner-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-surface/90 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
     >
       <div className="panel w-full max-w-md rounded-b-none p-5 sm:rounded-card">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Camera size={18} className="text-white" />
-            <h2 id="qr-scanner-title" className="text-base font-semibold text-white">Scan Table QR</h2>
+            <Camera size={18} className="text-[#111111]" />
+            <h2 id="qr-scanner-title" className="text-base font-semibold text-[#111111]">Scan Table QR</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             title="Close QR scanner" aria-label="Close QR scanner"
-            className="rounded-full border border-outline bg-pill-dark p-2 text-muted hover:text-white"
+            className="rounded-full border border-outline bg-raised p-2 text-[#57534E] hover:text-[#111111]"
           >
             <X size={18} />
           </button>

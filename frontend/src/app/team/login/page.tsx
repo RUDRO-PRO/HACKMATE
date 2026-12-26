@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import Link from 'next/link';
+import VenueLogin from '@/components/VenueLogin';
 import SecretInput from '@/components/SecretInput';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, LoaderCircle, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { LoaderCircle, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { API_BASE, api, ApiError, messageOf } from '@/lib/api';
 
 export default function TeamLogin() {
@@ -47,23 +47,11 @@ export default function TeamLogin() {
   }
 
   return (
-    <main className="hm-auth flex min-h-screen items-center justify-center bg-surface px-5 py-12">
-      <div className="w-full max-w-md">
-        <div className="flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-white">
-            <ArrowLeft size={14} />
-            Home
-          </Link>
-          <Link href="/judge/login" className="text-xs font-medium text-secondary hover:text-white">
-            Judge / Mentor Login
-          </Link>
-        </div>
-
-        <section className="panel mt-6 p-7 sm:p-8">
+    <VenueLogin>
           <span className="mb-5 grid size-11 place-items-center rounded-full border border-outline-strong bg-white text-black shadow-nav">
             <LockKeyhole size={20} />
           </span>
-          <h1 className="page-title">Private Scorecard</h1>
+          <h2 className="page-title">Private Scorecard</h2>
           <p className="mt-2 text-sm leading-6 text-muted">
             Sign in with the Team ID and 6-character PIN provided by your organizer.
           </p>
@@ -85,11 +73,7 @@ export default function TeamLogin() {
               minLength={6} maxLength={6} pattern="[A-Za-z2-9]{6}" title="6 letters or digits 2–9"
               value={pin} onChange={e => setPin(e.target.value.toUpperCase())}
               className="font-mono tracking-widest" />
-            {coldStart && busy && (
-              <p role="status" className="notice text-xs text-secondary">
-                Connecting to HackMate. This can take up to a minute…
-              </p>
-            )}
+            {coldStart && busy && <span className="sr-only" role="status">Still connecting…</span>}
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy} className="btn-primary w-full">
               {busy && <LoaderCircle size={17} className="animate-spin" />}
@@ -97,18 +81,9 @@ export default function TeamLogin() {
             </button>
           </form>
           <p className="mt-6 flex items-center justify-center gap-2 text-xs text-muted">
-            <ShieldCheck size={14} className="text-white" />
+            <ShieldCheck size={14} className="text-[#111111]" />
             Private to your team
           </p>
-        </section>
-
-        <p className="mt-6 text-center text-sm text-muted">
-          Organizing an event?{' '}
-          <Link href="/login" className="font-medium text-white underline underline-offset-4 hover:text-secondary">
-            Organizer Login
-          </Link>
-        </p>
-      </div>
-    </main>
+    </VenueLogin>
   );
 }

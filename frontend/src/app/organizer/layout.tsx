@@ -84,7 +84,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
         <div className="flex flex-col items-center gap-4 text-center">
           <div className="hm-skeleton" aria-hidden="true"/>
           <p role="status" className="text-sm font-medium text-muted">
-            {coldStart ? 'Waking up the HackMate API server (Render cold start may take up to 60s)…' : 'Loading organizer console…'}
+            {coldStart ? 'Connecting to your events…' : 'Loading organizer console…'}
           </p>
         </div>
       </main>
@@ -92,7 +92,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   }
 
   const active = events.find((event) => event.id === activeId) ?? null;
-  const title = pathname.endsWith('/history') ? 'Events Archive / History' : pathname.endsWith('/judges')
+  const title = pathname.endsWith('/floor') ? 'Live Floor Command' : pathname.endsWith('/history') ? 'Events Archive / History' : pathname.endsWith('/judges')
     ? 'Judges & Mentors'
     : pathname.endsWith('/leaderboard')
       ? 'Live Leaderboard'
@@ -102,21 +102,19 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
 
   return (
     <ConsoleContext.Provider value={{ session, events, active, selectEvent, refreshEvents, emailEnabled }}>
-      <div className="min-h-screen hm-operations md:flex">
-        <Sidebar />
+      <div className="min-h-screen bg-[#FAF9F5] text-[#111111] hm-operations">
+        <Sidebar onError={setError} />
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-20 border-b border-outline bg-surface">
-            <div className="hm-console-header flex flex-wrap items-center justify-between gap-2 pl-16 pr-3 py-2 md:py-3">
+          <header className="border-b border-outline bg-[#FAF9F5]">
+            <div className="hm-console-header flex flex-wrap items-center justify-between gap-2 pl-3 pr-3 py-2 md:py-3">
               <div className="min-w-0 max-w-full lg:flex-1">
-                <p title={active?.name} className="truncate mb-1 text-xs text-muted">
-                  {active?.name ?? 'Event configuration'}
-                </p>
-                <h1 className="page-title">{title}</h1>
+
+                <h1 className="page-title text-[#111111]">{title}</h1>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Readiness/>
                 {active && (
-                  <span className="pill hidden lg:inline-flex tabular-num font-mono text-secondary">
+                  <span className="pill hidden lg:inline-flex tabular-num font-mono text-secondary bg-white">
                     Round {active.activeRound} / {active.rounds?.length || 1}
                   </span>
                 )}
@@ -125,8 +123,8 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
                     active?.status === 'published'
                       ? 'border-emerald/35 bg-emerald-dim text-emerald-ink'
                       : active?.status === 'live'
-                        ? 'border-white/30 bg-white text-black font-semibold'
-                        : 'text-muted'
+                        ? 'border-ink bg-signal text-ink font-semibold'
+                        : 'bg-white text-secondary'
                   }`}
                 >
                   {active?.status === 'live' ? <Radio size={13} /> : <LockKeyhole size={13} />}

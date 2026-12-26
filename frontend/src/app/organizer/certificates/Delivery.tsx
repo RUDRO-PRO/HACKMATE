@@ -124,7 +124,7 @@ export function Delivery({
           </button>
           {batch && (
             <>
-              <progress max={batch.total} value={batch.completed} className="accent-white" />
+              <progress max={batch.total} value={batch.completed} className="accent-signal" />
               {batch.completed} / {batch.total}
               {batch.state === 'ready' && (
                 <button

@@ -139,7 +139,7 @@ export function FontPicker({
                   data-current={index === i}
                   aria-selected={name === value}
                   onClick={() => select(name)}
-                  className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-control border border-transparent px-3 py-2 hover:bg-elevated aria-selected:bg-pill-dark data-[current=true]:border-white"
+                  className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-control border border-transparent px-3 py-2 text-[#111111] hover:bg-elevated aria-selected:bg-elevated aria-selected:font-semibold data-[current=true]:border-[#111111]"
                 >
                   <Sample path={path} name={name} label={label} />
                   <span className="text-xs text-secondary">

@@ -26,7 +26,7 @@ export default function Verification() {
         <h1 className="font-display text-2xl">Certificate verification</h1>
         {error ? <p role="alert">{error}</p> : !record ? <p>Checking certificate…</p> : (
           <>
-            <p className="font-mono text-white">{record.status}</p>
+            <p className="font-mono text-[#111111]">{record.status}</p>
             <p>{record.award} · Issued {record.issuedAt.slice(0,10)}</p>
             <h2 className="text-3xl">{record.participant || record.team}</h2>
             {record.participant && <p>{record.team}</p>}

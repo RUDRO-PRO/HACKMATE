@@ -478,7 +478,7 @@ test('60 teams, 180 participants and safe recovery', { timeout: 420000 }, async 
   await call('/finalize', 'PATCH', { confirmation });
   await page.goto(origin + '/organizer/leaderboard',{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'Round 1',exact:true}).click();
-  await page.getByRole('button',{name:'Judge-adjusted scores',exact:true}).click();
+  await page.getByRole('button',{name:'Z-score · Judge-adjusted scores',exact:true}).click();
   await page.getByText(/Alternative preview only/).waitFor();
   await page.getByRole('button',{name:'Publish Results',exact:true}).click();
   await dialog.getByText('Official method · Raw scores',{exact:true}).waitFor();
@@ -533,6 +533,12 @@ test('60 teams, 180 participants and safe recovery', { timeout: 420000 }, async 
   await auditLayout('picker');
   await page.keyboard.press('Escape');
   await auditLayout('editor');
+  await page.setViewportSize({width:1366,height:768});
+  await page.getByRole('button',{name:'Expand editor'}).click();
+  const expandedStage=await page.getByRole('region',{name:'Certificate canvas'}).boundingBox();
+  assert.ok(expandedStage && expandedStage.height>450 && expandedStage.y+expandedStage.height<=768);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Expand editor'}).waitFor();
   await page.getByText('Participants',{exact:true}).click();
   await page.getByLabel('Search participants').fill('Aarav Roy');
   await page.getByText(/1 eligible records/).waitFor();

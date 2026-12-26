@@ -153,9 +153,9 @@ function Radar({ report }: { report: Report }) {
       <svg viewBox="0 0 400 360" className="mx-auto w-full max-w-md" role="img" aria-label="Team and top three winners radar chart. Exact scores are listed below.">
         {[0.25, 0.5, 0.75, 1].map((r) =>
           axes.length >= 3 ? (
-            <polygon key={r} points={points(r)} fill="none" stroke="rgba(255,255,255,0.12)" />
+            <polygon key={r} points={points(r)} fill="none" stroke="#bcb6ab" />
           ) : (
-            <circle key={r} cx={200} cy={180} r={135 * r} fill="none" stroke="rgba(255,255,255,0.12)" />
+            <circle key={r} cx={200} cy={180} r={135 * r} fill="none" stroke="#bcb6ab" />
           ),
         )}
         {axes.map(([id], i) => {
@@ -163,8 +163,8 @@ function Radar({ report }: { report: Report }) {
           const [lx, ly] = point(i, 1.16);
           return (
             <g key={id}>
-              <line x1={200} y1={180} x2={x} y2={y} stroke="rgba(255,255,255,0.1)" />
-              <text x={lx} y={ly + 4} textAnchor="middle" fill="#8e8e8e" fontSize={11}>
+              <line x1={200} y1={180} x2={x} y2={y} stroke="#bcb6ab" />
+              <text x={lx} y={ly + 4} textAnchor="middle" fill="#57534e" fontSize={11}>
                 {i + 1}
               </text>
             </g>
@@ -180,7 +180,7 @@ function Radar({ report }: { report: Report }) {
               ),
             ),
           );
-          const color = winners ? '#e5e5e5' : '#ffffff';
+          const color = winners ? '#111111' : '#b53a00';
           return axes.length >= 3 ? (
             <polygon
               key={String(winners)}
@@ -196,7 +196,7 @@ function Radar({ report }: { report: Report }) {
         })}
       </svg>
       <div className="flex justify-center gap-6 text-xs">
-        <span className="text-white">● Your team</span>
+        <span className="text-[#111111]">● Your team</span>
         <span className="text-emerald-ink">● Top 3 winners average</span>
       </div>
       <div className="mt-5 space-y-3">
@@ -205,7 +205,7 @@ function Radar({ report }: { report: Report }) {
             <span className="flex-1 text-muted">
               {i + 1}. {a.label}
             </span>
-            <span className="tabular-num font-mono text-white">{f(report.categoryScores[id] ?? a.teamScore)}</span>
+            <span className="tabular-num font-mono text-[#111111]">{f(report.categoryScores[id] ?? a.teamScore)}</span>
             <span className="tabular-num font-mono text-emerald-ink">
               {f(a.topThreeAverage)} / {f(a.maxScore)}
             </span>
@@ -548,8 +548,8 @@ export default function TeamScorecard() {
         </div>
       ) : data?.locked ? (
         <section className="panel mx-auto max-w-lg p-10 text-center">
-          <LockKeyhole size={36} className="mx-auto text-white" />
-          <h2 className="mt-5 text-xl font-semibold text-white">Results haven’t been published yet</h2>
+          <LockKeyhole size={36} className="mx-auto text-[#111111]" />
+          <h2 className="mt-5 text-xl font-semibold text-[#111111]">Results haven’t been published yet</h2>
           <p className="my-5 text-sm leading-6 text-muted">{data.message}</p>
           <button className="btn-primary" onClick={() => session && void refresh(session)}>
             Refresh results
@@ -572,8 +572,11 @@ export default function TeamScorecard() {
               {data.team && <TeamDetails team={data.team}/>}
             </section> : <>
             <section className="panel p-7">
-              <p className="text-sm text-secondary">Published score</p>
-              <p className="tabular-num my-4 font-semibold text-5xl text-white sm:text-6xl">
+              <div className="result-banner rays">
+              <b className="burst w-20 float-right font-mono text-xl">#{data.rank}</b>
+              {data.team?.track && <span className="neo-sticker mb-3">{data.team.track}</span>}
+              <p className="font-bold">Published score</p>
+              <p className="tabular-num my-4 font-semibold text-5xl text-[#111111] sm:text-6xl">
                 {data.evaluationCount ? f(data.totalScore) : '—'}
                 <span className="ml-3 font-sans text-lg font-normal text-muted">/ 100</span>
               </p>
@@ -581,11 +584,12 @@ export default function TeamScorecard() {
                 {data.evaluationCount ? `Top ${top(data)}% • Percentile ${f(data.percentile)}` : 'Not evaluated'}
               </span>
               <div className="my-6 border-t border-outline pt-6">
-                <h2 className="text-2xl font-semibold text-white">{session.team.name}</h2>
-                {data.team && <TeamDetails team={data.team} />}
+                <h2 className="text-2xl font-semibold text-[#111111]">{session.team.name}</h2>
+                {data.team && <TeamDetails team={{...data.team,track:undefined}} />}
                 <p className="tabular-num mt-2 font-mono text-sm text-secondary">
                   {data.evaluationCount ? `Rank #${data.rank} of ${data.totalTeams}` : 'Unranked'} <span className="text-muted">· {session.team.teamCode}</span>
                 </p>
+              </div>
               </div>
               {data.partialCoverage && <p className="notice mt-3">Partial coverage · At least one round had fewer evaluations than planned. Your published rank uses the recorded scores.</p>}
               {!!data.roundScores?.length && <section className="mb-5 border-b border-outline pb-4">
@@ -599,13 +603,13 @@ export default function TeamScorecard() {
                 <div key={id} className="mt-5">
                   <div className="mb-2 flex justify-between gap-4 text-sm">
                     <span className="text-muted">{a.label}</span>
-                    <span className="tabular-num font-mono text-white">
+                    <span className="tabular-num font-mono text-[#111111]">
                       {f(data.categoryScores[id] ?? a.teamScore)} / {f(a.maxScore)}
                     </span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
+                  <div className="hm-track">
                     <div
-                      className="h-full rounded-full bg-white"
+                      className="h-full rounded-full bg-signal"
                       style={{ width: `${Math.min(100, ((data.categoryScores[id] ?? a.teamScore) / a.maxScore) * 100)}%` }}
                     />
                   </div>
@@ -615,7 +619,7 @@ export default function TeamScorecard() {
 
             <section className="panel p-7">
               {benchmark ? <>
-              <h2 className="text-lg font-semibold text-white">Your team vs. the top three</h2>
+              <h2 className="text-lg font-semibold text-[#111111]">Your team vs. the top three</h2>
               <p className="mt-2 text-xs text-muted">Every axis is scaled to its rubric maximum.</p>
               {Object.keys(comparisons).length >= 3 && <Radar report={{...data, winnerGap:comparisons}} />}
               {Object.entries(comparisons).map(([key, axis]) => (
@@ -636,7 +640,7 @@ export default function TeamScorecard() {
                 <ul className="mt-4 space-y-3 text-sm leading-6 text-secondary">
                   {card.items.map((item, i) => item.trim() && (
                     <li key={i}>
-                      {card.sources?.[i] && <span className="block text-xs font-medium text-white">{card.sources[i]}</span>}
+                      {card.sources?.[i] && <span className="block text-xs font-medium text-[#111111]">{card.sources[i]}</span>}
                       {item}
                     </li>
                   ))}
@@ -647,7 +651,7 @@ export default function TeamScorecard() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             {benchmark && <section className="panel p-7">
-              <h2 className="text-lg font-semibold text-white">Winning Gap Analysis</h2>
+              <h2 className="text-lg font-semibold text-[#111111]">Winning Gap Analysis</h2>
               <p className="mt-3 text-sm leading-6 text-muted">
                 {data.aiFeedback.winningGapSummary || ''}
               </p>
@@ -655,7 +659,7 @@ export default function TeamScorecard() {
                 const delta = a.teamScore - a.topThreeAverage;
                 return (
                   <div key={id} className="mt-3 flex items-center justify-between gap-4 rounded-control border border-outline bg-raised p-4 text-sm">
-                    <span className="text-white">{a.label}</span>
+                    <span className="text-[#111111]">{a.label}</span>
                     <span className={`tabular-num shrink-0 font-mono ${delta < 0 ? 'text-rose' : 'text-emerald-ink'}`}>
                       {Math.abs(delta) < 0.05 ? 'On par' : `${delta > 0 ? '+' : ''}${f(delta)} pts`}
                     </span>
@@ -667,13 +671,13 @@ export default function TeamScorecard() {
 
             {data.githubAudit && (data.team?.githubUrl || data.team?.liveUrl) && (
               <section className="panel p-7">
-                <h2 className="text-lg font-semibold text-white">{data.team?.githubUrl ? 'GitHub Repository Auto-Audit' : 'Deployment Audit'}</h2>
+                <h2 className="text-lg font-semibold text-[#111111]">{data.team?.githubUrl ? 'GitHub Repository Auto-Audit' : 'Deployment Audit'}</h2>
                 {data.team?.githubUrl && (
                   <>
                     <p className="mt-5 text-sm leading-6 text-secondary">{data.githubAudit.commitHealth}</p>
                     <div className="my-5 flex justify-between text-sm">
                       <span className="text-muted">README score</span>
-                      <span className="tabular-num font-mono text-white">{f(data.githubAudit.readmeScore)} / 100</span>
+                      <span className="tabular-num font-mono text-[#111111]">{f(data.githubAudit.readmeScore)} / 100</span>
                     </div>
                   </>
                 )}
@@ -712,8 +716,8 @@ export default function TeamScorecard() {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2.5">
-                    <Award className="text-white" size={20} />
-                    <h2 className="text-xl font-semibold text-white">Your Team Certificates</h2>
+                    <Award className="text-[#111111]" size={20} />
+                    <h2 className="text-xl font-semibold text-[#111111]">Your Team Certificates</h2>
                   </div>
                   {!certificateRecipients.some(Boolean) && <p className="mt-1 text-sm text-muted">
                     No individual names are recorded. A team-level certificate is available below.
@@ -739,7 +743,7 @@ export default function TeamScorecard() {
                   return (
                   <div key={key} role="group" aria-label={member || session.team.name} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                     <div>
-                      {member && <p className="font-semibold text-white">{member}</p>}
+                      {member && <p className="font-semibold text-[#111111]">{member}</p>}
                       <p className="text-xs text-secondary">{certificate?.type || 'Participation'} · Available</p>
                       {certificate && <a className="text-xs underline"  href={'/verify/' + certificate.id} target="_blank" rel="noreferrer">Verify certificate · {certificate.id.slice(-10)}</a>}
                     </div>
@@ -760,7 +764,7 @@ export default function TeamScorecard() {
                         className="btn-primary min-h-9 px-4 py-1.5 text-xs"
                       >
                         <Download size={14} />
-                        {certBusyKey === `${key}:PDF` ? 'Preparing…' : 'Download PDF'}
+                        {certBusyKey === `${key}:PDF` ? 'Preparing…' : 'Download official certificate (PDF)'}
                       </button>
                     </div>
                   </div>
@@ -774,7 +778,7 @@ export default function TeamScorecard() {
           {!('reportPending' in data) && data.evaluationCount>0 && <section className="panel mt-6 p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold text-white">Scorecard Summary Export</h2>
+                <h2 className="text-lg font-semibold text-[#111111]">Scorecard Summary Export</h2>
                 <p className="mt-1 text-sm text-muted">
                   Export your private score breakdown and category rankings as a printable summary PDF.
                 </p>

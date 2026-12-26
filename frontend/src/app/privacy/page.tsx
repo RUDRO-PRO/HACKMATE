@@ -2,9 +2,9 @@ import Link from 'next/link';
 
 export default function Page() {
   return (
-    <main className="mx-auto max-w-3xl space-y-6 px-6 py-16 leading-7 text-secondary [&_h2]:text-xl [&_h2]:text-white">
-      <Link href="/" className="underline">HackMate</Link>
-      <h1 className="text-4xl font-semibold text-white">Privacy</h1>
+    <main className="mx-auto max-w-3xl space-y-6 px-6 py-16 leading-7 text-[#57534E] [&_h2]:text-xl [&_h2]:text-[#111111]">
+      <Link href="/" className="underline text-[#111111]">HackMate</Link>
+      <h1 className="text-4xl font-semibold text-[#111111]">Privacy</h1>
       <h2>Event records</h2>
       <p>Organizers import names, contact details and project information. HackMate stores event records, scores, staff notes, uploaded recordings and certificate templates to operate judging and deliver results.</p>
       <h2>Who can see the data?</h2>

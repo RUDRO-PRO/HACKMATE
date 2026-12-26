@@ -151,7 +151,7 @@ export function Properties({
               ).map((family, i) => (
                 <button
                   key={family}
-                  className="btn w-full justify-start aria-pressed:border-white"
+                  className="btn w-full justify-start aria-pressed:border-[#111111] aria-pressed:bg-signal aria-pressed:text-[#111111]"
                   aria-pressed={suggestion?.fontFamily === family}
                   onClick={() =>
                     preview({
@@ -255,7 +255,7 @@ export function Properties({
                 key={a}
                 className={
                   'flex-1 rounded border border-outline py-2 capitalize ' +
-                  (f.align === a ? 'bg-white text-black' : '')
+                  (f.align === a ? 'bg-signal border-[#111111] text-[#111111] font-semibold' : 'bg-white text-[#111111]')
                 }
                 aria-pressed={f.align===a} onClick={() => edit({ align: a })}
               >

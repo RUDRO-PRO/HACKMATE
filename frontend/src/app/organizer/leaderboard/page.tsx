@@ -4,7 +4,7 @@ import ConfirmationDialog from '@/components/ConfirmationDialog';
 
 import { usePreference } from '@/lib/organizerState';
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import TeamDetails from '@/components/TeamDetails';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
@@ -44,7 +44,7 @@ interface DisplayRow extends Omit<LeaderboardRow, 'rank'> {
 
 const CHECKPOINT_STYLE: Record<CheckpointStatus, { label: string; cls: string }> = {
   on_track: { label: 'On Track', cls: 'border-emerald/40 bg-emerald-dim text-emerald-ink' },
-  needs_help: { label: 'Needs Help', cls: 'border-outline-strong bg-elevated text-white' },
+  needs_help: { label: 'Needs Help', cls: 'border-outline-strong bg-elevated text-[#111111]' },
   blocked: { label: 'Blocked', cls: 'border-rose/40 bg-rose-dim text-rose' },
 };
 
@@ -59,6 +59,84 @@ function boardRequest(key: string, path: string) {
   inFlight.set(key, request);
   return request;
 }
+
+
+const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,target}:{
+  team:DisplayRow; isExpanded:boolean; setExpandedId:(id:string|null)=>void; mode:'raw'|'zscore';target?:number
+}) {
+  const judgeCount = team.coverage?.judgeCount ?? 0;
+  const isUnderJudged = team.coverage?.isUnderJudged ?? judgeCount === 0;
+  const coverageStatus=!team.evaluationCount ? 'Not evaluated' : isUnderJudged ? 'Partial' : 'Complete';
+  const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
+  return (
+    <tr
+      onClick={(e) => {
+        if (!(e.target as Element).closest('button,dialog,a'))
+          setExpandedId(isExpanded ? null : team.teamId);
+      }}
+      className={`cursor-pointer transition-colors hover:bg-raised/60 ${
+        team.rank === 1 && team.evaluationCount ? 'bg-elevated/55' : ''
+      } ${isExpanded ? 'bg-raised/70' : ''}`}
+    >
+      <td>
+        {team.rank !== null && team.evaluationCount > 0 ? (
+          <span
+            className={`tabular-num flex items-center gap-1.5 font-mono text-base font-semibold ${team.rank <= 3 ? 'text-[#111111]' : 'text-muted'}`}
+          >
+            {team.rank === 1 && <Trophy size={15} className="text-[#111111]" />}#
+            {String(team.rank).padStart(2, '0')}
+          </span>
+        ) : (
+          <span className="font-mono text-xs text-muted">—</span>
+        )}
+      </td>
+
+      <td>
+        <strong>{team.name}</strong>
+        <p className="text-xs text-muted">{team.teamCode}</p>
+        <div className="hm-mobile-coverage text-xs text-secondary">
+          Table {team.tableNumber} · {coverageStatus}
+          <p>{team.coverage?.checks.map(check=>'R'+check.round+' '+check.submitted+'/'+target).join(' · ')}</p>
+        </div>
+      </td>
+      <td>{team.tableNumber}</td>
+      <td>
+        {team.coverage?.checks.map((check) => (
+          <span
+            key={check.round}
+            className="mr-2 inline-block whitespace-nowrap text-xs text-secondary"
+          >
+            R{check.round} · {check.submitted}/{target}
+          </span>
+        ))}
+      </td>
+      <td className="text-right font-semibold font-mono">
+        {team.evaluationCount ? finalScore.toFixed(2) : '—'}
+        {mode==='zscore' && !!team.evaluationCount && <small className="block">{team.zScore>=0?'+':''}{team.zScore.toFixed(2)}σ</small>}
+      </td>
+      <td>
+        <span className="pill whitespace-nowrap">
+          {coverageStatus}
+        </span>
+      </td>
+      <td className="text-right text-muted">
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          title="Evaluation details"
+          aria-label={(isExpanded ? 'Collapse details for ' : 'Expand details for ') + team.name}
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpandedId(isExpanded ? null : team.teamId);
+          }}
+          className="inline-grid size-10 place-items-center rounded-lg hover:bg-raised hover:text-[#111111]"
+        >
+          {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+      </td>
+    </tr>
+  );
+});
 
 export default function LeaderboardPage() {
   const { active, refreshEvents, session } = useConsole();
@@ -83,6 +161,11 @@ export default function LeaderboardPage() {
   const [reportJob, setReportJob] = useState<ReportJobStatus | null>(null);
   const [reportPoll, setReportPoll] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  useEffect(()=>{
+    const refreshBoard=()=>setRefresh(v=>v+1);
+    window.addEventListener('hm-refresh',refreshBoard);
+    return ()=>window.removeEventListener('hm-refresh',refreshBoard);
+  },[]);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [fitWarnings, setFitWarnings] = useState(0);
@@ -126,7 +209,7 @@ export default function LeaderboardPage() {
           const time = new Date();
           cachedBoards.set(key, { data: leaderboardRes, time });
           if (cachedBoards.size > 12) cachedBoards.delete(cachedBoards.keys().next().value!);
-          setBoard(leaderboardRes);
+          setBoard(previous=>JSON.stringify(previous)===JSON.stringify(leaderboardRes)?previous:leaderboardRes);
           setLoading(false);
           setUpdatedAt(time);
           setConnectionError(false);
@@ -409,7 +492,16 @@ export default function LeaderboardPage() {
         </p>
       )}
 
-      <dl className="hm-board-stats panel hm-flush grid grid-cols-3 gap-px overflow-hidden bg-outline lg:grid-cols-6">
+      {board?.leaderboard.some(t=>t.evaluationCount && t.rank<=3) && <section aria-label="Podium" className="grid gap-4 sm:grid-cols-3 pb-3">
+        {board.leaderboard.filter(t=>t.evaluationCount && t.rank<=3).map(t=>
+          <div className="neo-card flex items-center gap-4 p-4 min-w-0" key={t.teamId}>
+            <b className="burst w-14 shrink-0 font-mono text-lg">#{t.rank}</b>
+            <div className="min-w-0"><h3 className="text-lg">{t.name}</h3>
+              <p className="font-mono text-sm">{mode==='raw'?t.rawAvgScore.toFixed(2):t.normalizedScore.toFixed(2)+' · '+(t.zScore>=0?'+':'')+t.zScore.toFixed(2)+'σ'}</p>
+            </div>
+          </div>)}
+      </section>}
+      <dl className="hm-board-stats neo-card-flat hm-flush grid grid-cols-3 divide-x divide-y divide-[#bab5ab]/60 overflow-hidden bg-white lg:grid-cols-6 lg:divide-y-0">
         {Object.entries({
           Teams: summary?.totalTeams,
           Complete: summary?.fullyEvaluated,
@@ -418,9 +510,9 @@ export default function LeaderboardPage() {
           'Judge access': summary?.totalJudges,
           'Mentor access': summary?.totalMentors,
         }).map(([label, value]) => (
-          <div key={label} className="bg-card px-3 py-3 xl:px-5">
-            <dt className="text-xs text-muted">{label}</dt>
-            <dd className="mt-1 tabular-num text-xl font-semibold">{value ?? '—'}</dd>
+          <div key={label} className="bg-white px-3 py-3 text-[#111111] xl:px-5">
+            <dt className="text-xs font-medium text-[#57534E]">{label}</dt>
+            <dd className="mt-1 font-mono tabular-num text-xl font-semibold text-[#111111]">{value ?? '—'}</dd>
           </div>
         ))}
       </dl>
@@ -445,9 +537,9 @@ export default function LeaderboardPage() {
             {published ? 'Review & export ↓' : 'Review & publish ↓'}
           </a>
           {board && (
-            <div className="h-1 w-full overflow-hidden rounded bg-outline">
+            <div className="h-1.5 w-full overflow-hidden rounded border border-[#111111]/20 bg-[#FAF9F5]">
               <div
-                className="h-full bg-white"
+                className="h-full bg-signal"
                 style={{
                   width: (100 * board.summary.fullyEvaluated) / Math.max(1, board.summary.totalTeams) + '%',
                 }}
@@ -463,7 +555,7 @@ export default function LeaderboardPage() {
               onClick={() => setRoundFilter('all')}
               aria-pressed={roundFilter === 'all'}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                roundFilter === 'all' ? 'bg-white text-black' : 'text-muted hover:text-white'
+                roundFilter === 'all' ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
               }`}
             >
               Overall
@@ -475,7 +567,7 @@ export default function LeaderboardPage() {
                 onClick={() => setRoundFilter(r.roundNumber)}
                 aria-pressed={roundFilter === r.roundNumber}
                 className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                  roundFilter === r.roundNumber ? 'bg-white text-black' : 'text-muted hover:text-white'
+                  roundFilter === r.roundNumber ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
                 }`}
               >
                 Round {r.roundNumber}
@@ -492,10 +584,10 @@ export default function LeaderboardPage() {
                 onClick={() => setMode(value)}
                 aria-pressed={mode === value}
                 className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                  mode === value ? 'bg-white text-black' : 'text-muted hover:text-white'
+                  mode === value ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
                 }`}
               >
-                {value === 'raw' ? 'Raw scores' : 'Judge-adjusted scores'}
+                {value === 'raw' ? 'Raw scores' : <>Z-score · <span>Judge-adjusted scores</span></>}
               </button>
             ))}
           </div>
@@ -537,7 +629,7 @@ export default function LeaderboardPage() {
           <div id="board-filters" className={(filtersOpen?'flex':'hidden')+' flex-wrap gap-2 sm:flex'}
             onKeyDown={e=>{if(e.key==='Escape'){setFiltersOpen(false);document.querySelector<HTMLButtonElement>('[aria-controls=board-filters]')?.focus()}}}>
           <select
-            className="w-auto py-2 text-xs"
+            className="w-auto bg-white py-2 text-xs text-[#111111]"
             aria-label="Evaluation status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -549,7 +641,7 @@ export default function LeaderboardPage() {
             <option value="complete">Complete</option>
           </select>
           <select
-            className="w-auto py-2 text-xs"
+            className="w-auto bg-white py-2 text-xs text-[#111111]"
             aria-label="Sort teams"
             value={order}
             onChange={(e) => setOrder(e.target.value)}
@@ -560,7 +652,7 @@ export default function LeaderboardPage() {
           </select>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            {filtered && <button type="button" className="underline text-white" onClick={resetFilters}>Reset filters</button>}
+            {filtered && <button type="button" className="underline text-[#111111]" onClick={resetFilters}>Reset filters</button>}
             {summary && <span role="status">{displayRows.length} of {summary.totalTeams} teams</span>}
             <Clock3 size={13} />
             <span>
@@ -575,7 +667,7 @@ export default function LeaderboardPage() {
               onClick={() => setRefresh((value) => value + 1)}
               title="Refresh leaderboard"
               aria-label="Refresh leaderboard"
-              className="inline-grid size-10 place-items-center rounded-lg hover:bg-raised hover:text-white"
+              className="inline-grid size-10 place-items-center rounded-lg hover:bg-raised hover:text-[#111111]"
             >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -585,7 +677,7 @@ export default function LeaderboardPage() {
         {/* Ranked Table */}
         <div className="max-h-[65dvh] overflow-auto scroll-pt-12" tabIndex={0} role="region" aria-label="Team rankings and evaluation coverage">
           <table className="hm-table w-full min-w-[680px] tabular-num">
-            <thead className="sticky top-0 z-10 bg-raised">
+            <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
               <tr>
                 <th className="w-20">Rank</th>
 
@@ -630,82 +722,14 @@ export default function LeaderboardPage() {
               ) : (
                 displayRows.map((team) => {
                   const isExpanded = expandedId === team.teamId;
-                  const judgeCount = team.coverage?.judgeCount ?? 0;
-                  const isUnderJudged = team.coverage?.isUnderJudged ?? judgeCount === 0;
-                  const coverageStatus=!team.evaluationCount ? 'Not evaluated' : isUnderJudged ? 'Partial' : 'Complete';
                   const teamMentorNotes = notesByTeam.get(team.teamId) ?? [];
                   const teamEvals = isExpanded
                     ? (evaluations?.filter((e) => e.teamId === team.teamId) ?? null)
                     : null;
-                  const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
 
                   return (
                     <Fragment key={team.teamId}>
-                      <tr
-                        onClick={(e) => {
-                          if (!(e.target as Element).closest('button,dialog,a'))
-                            setExpandedId(isExpanded ? null : team.teamId);
-                        }}
-                        className={`cursor-pointer transition-colors hover:bg-raised/60 ${
-                          team.rank === 1 && team.evaluationCount ? 'bg-elevated/55' : ''
-                        } ${isExpanded ? 'bg-raised/70' : ''}`}
-                      >
-                        <td>
-                          {team.rank !== null && team.evaluationCount > 0 ? (
-                            <span
-                              className={`tabular-num flex items-center gap-1.5 font-mono text-base font-semibold ${team.rank <= 3 ? 'text-white' : 'text-muted'}`}
-                            >
-                              {team.rank === 1 && <Trophy size={15} className="text-white" />}#
-                              {String(team.rank).padStart(2, '0')}
-                            </span>
-                          ) : (
-                            <span className="font-mono text-xs text-muted">—</span>
-                          )}
-                        </td>
-
-                        <td>
-                          <strong>{team.name}</strong>
-                          <p className="text-xs text-muted">{team.teamCode}</p>
-                          <div className="hm-mobile-coverage text-xs text-secondary">
-                            Table {team.tableNumber} · {coverageStatus}
-                            <p>{team.coverage?.checks.map(check=>'R'+check.round+' '+check.submitted+'/'+board?.targetJudgeCount).join(' · ')}</p>
-                          </div>
-                        </td>
-                        <td>{team.tableNumber}</td>
-                        <td>
-                          {team.coverage?.checks.map((check) => (
-                            <span
-                              key={check.round}
-                              className="mr-2 inline-block whitespace-nowrap text-xs text-secondary"
-                            >
-                              R{check.round} · {check.submitted}/{board?.targetJudgeCount}
-                            </span>
-                          ))}
-                        </td>
-                        <td className="text-right font-semibold">
-                          {team.evaluationCount ? finalScore.toFixed(2) : '—'}
-                        </td>
-                        <td>
-                          <span className="pill whitespace-nowrap">
-                            {coverageStatus}
-                          </span>
-                        </td>
-                        <td className="text-right text-muted">
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            title="Evaluation details"
-                            aria-label={(isExpanded ? 'Collapse details for ' : 'Expand details for ') + team.name}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpandedId(isExpanded ? null : team.teamId);
-                            }}
-                            className="inline-grid size-10 place-items-center rounded-lg hover:bg-raised hover:text-white"
-                          >
-                            {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                          </button>
-                        </td>
-                      </tr>
+                      <RankingRow team={team} isExpanded={isExpanded} setExpandedId={setExpandedId} mode={mode} target={board?.targetJudgeCount}/>
 
                       {/* Expanded Row: Individual Judge Scores/Notes + Mentor Check-In Notes */}
                       {isExpanded && (
@@ -736,7 +760,7 @@ export default function LeaderboardPage() {
                                         <span className="font-mono text-muted">
                                           R{rs.roundNumber} (×{rs.weight}):{' '}
                                         </span>
-                                        <span className="tabular-num font-semibold text-white">
+                                        <span className="tabular-num font-semibold text-[#111111]">
                                           {rs.evaluationCount
                                             ? `${(mode === 'raw' ? rs.rawAvgScore : rs.normalizedScore).toFixed(1)}%`
                                             : '—'}
@@ -768,9 +792,9 @@ export default function LeaderboardPage() {
                                             <span className="block truncate text-[10px] text-muted">
                                               {c.name}
                                             </span>
-                                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-elevated">
+                                            <div className="mt-1 hm-track">
                                               <div
-                                                className="h-full rounded-full bg-white"
+                                                className="h-full rounded-full bg-signal"
                                                 style={{
                                                   width: `${val !== undefined ? Math.min(100, (val / c.maxScore) * 100) : 0}%`,
                                                 }}
@@ -800,7 +824,7 @@ export default function LeaderboardPage() {
                               <div className="grid gap-5 lg:grid-cols-2">
                                 {/* Individual Judge Evaluations */}
                                 <div className="rounded-control border border-outline bg-card p-4">
-                                  <h3 className="flex items-center justify-between text-sm font-semibold text-white">
+                                  <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
                                     <span>Individual Judge Scores &amp; Notes</span>
                                     <span className="font-mono text-xs text-muted">
                                       {team.coverage?.judgeNames.length
@@ -819,7 +843,7 @@ export default function LeaderboardPage() {
                                             className="rounded-lg border border-outline bg-raised p-3"
                                           >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <span className="font-semibold text-white">{ev.judgeName}</span>
+                                              <span className="font-semibold text-[#111111]">{ev.judgeName}</span>
                                               <span className="rounded border border-outline bg-elevated px-2 py-0.5 font-mono text-[11px] text-secondary">
                                                 Round {ev.roundNumber}
                                               </span>
@@ -836,7 +860,7 @@ export default function LeaderboardPage() {
                                                     <strong
                                                       className={
                                                         typeof score === 'number'
-                                                          ? 'text-white'
+                                                          ? 'text-[#111111]'
                                                           : 'text-muted'
                                                       }
                                                     >
@@ -889,7 +913,7 @@ export default function LeaderboardPage() {
                                     <div className="mt-3 space-y-2 text-xs text-muted">
                                       <p>
                                         Assigned judges:{' '}
-                                        <strong className="text-white">
+                                        <strong className="text-[#111111]">
                                           {team.coverage?.judgeNames.join(', ') || '—'}
                                         </strong>
                                       </p>
@@ -898,7 +922,7 @@ export default function LeaderboardPage() {
                                           key={rs.roundNumber}
                                           className="rounded border border-outline bg-raised p-2.5"
                                         >
-                                          <span className="font-mono text-white">Round {rs.roundNumber}</span>
+                                          <span className="font-mono text-[#111111]">Round {rs.roundNumber}</span>
                                           : {rs.evaluationCount} evals • Raw {rs.rawAvgScore.toFixed(1)}%
                                         </div>
                                       ))}
@@ -912,7 +936,7 @@ export default function LeaderboardPage() {
 
                                 {/* Mentor Check-in Notes */}
                                 <div className="rounded-control border border-outline bg-card p-4">
-                                  <h3 className="flex items-center justify-between text-sm font-semibold text-white">
+                                  <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
                                     <span>Mentor Check-In Notes</span>
                                     <span className="font-mono text-xs text-secondary">
                                       {teamMentorNotes.length}{' '}
@@ -931,7 +955,7 @@ export default function LeaderboardPage() {
                                           >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                               <div className="flex items-center gap-2">
-                                                <span className="font-semibold text-white">
+                                                <span className="font-semibold text-[#111111]">
                                                   {mn.mentorName}
                                                 </span>
                                                 <span className="font-mono text-[11px] text-muted">
@@ -1131,13 +1155,13 @@ export default function LeaderboardPage() {
           onClick={() => {
             void toggleEmail();
           }}
-          className="flex items-center gap-2.5 rounded-full text-xs text-muted hover:text-white"
+          className="flex items-center gap-2.5 rounded-full text-xs text-muted hover:text-[#111111]"
         >
           <span
-            className={`flex h-5 w-9 items-center rounded-full border border-outline p-0.5 transition-colors ${current?.autoEmailAt ? 'bg-white' : 'bg-raised'}`}
+            className={`flex h-5 w-9 items-center rounded-full border border-[#111111] p-0.5 transition-colors ${current?.autoEmailAt ? 'bg-signal' : 'bg-raised'}`}
           >
             <span
-              className={`h-3.5 w-3.5 rounded-full transition-transform ${current?.autoEmailAt ? 'translate-x-4 bg-black' : 'bg-muted'}`}
+              className={`h-3.5 w-3.5 rounded-full border border-[#111111] transition-transform ${current?.autoEmailAt ? 'translate-x-4 bg-white' : 'bg-[#57534E]'}`}
             />
           </span>
           <Mail size={14} />

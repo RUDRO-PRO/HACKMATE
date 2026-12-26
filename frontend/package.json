@@ -12,6 +12,8 @@
     "test:certificates": "node --test test/certificates.test.cjs"
   },
   "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
     "@hackmate/shared": "file:../packages/shared",
     "fflate": "^0.8.3",
     "jspdf": "^4.2.1",

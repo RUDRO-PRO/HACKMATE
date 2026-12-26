@@ -584,7 +584,7 @@ export default function SetupPage() {
           <div>
             <div className="flex flex-wrap items-center gap-3">
               <span className="label mb-0">Event Basics</span>
-              <h2 className="text-xl font-semibold text-white">{active ? active.name : 'No Hackathon Selected'}</h2>
+              <h2 className="text-xl font-semibold text-[#111111]">{active ? active.name : 'No Hackathon Selected'}</h2>
             </div>
             {active ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
@@ -596,7 +596,7 @@ export default function SetupPage() {
                 <button
                   type="button"
                   onClick={() => copy(active.id)}
-                  className="inline-flex items-center gap-1.5 rounded font-mono text-muted hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded font-mono text-muted hover:text-[#111111]"
                   title="Copy Event ID"
                 >
                   ID: {active.id}
@@ -651,7 +651,7 @@ export default function SetupPage() {
                       onClick={() => { void switchActiveRound(round.roundNumber); }}
                       aria-pressed={isCurrent}
                       className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                        isCurrent ? 'bg-white text-black' : 'text-muted hover:bg-raised hover:text-white'
+                        isCurrent ? 'bg-signal text-[#111111] border border-[#111111]' : 'text-muted hover:bg-raised hover:text-[#111111]'
                       }`}
                     >
                       R{round.roundNumber}: {round.name}
@@ -665,14 +665,14 @@ export default function SetupPage() {
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <Layers size={18} className="text-white" />
-                  <h2 className="text-lg font-semibold text-white">Multi-Round Builder</h2>
+                  <Layers size={18} className="text-[#111111]" />
+                  <h2 className="text-lg font-semibold text-[#111111]">Multi-Round Builder</h2>
                 </div>
                 <p className="mt-1 text-xs leading-5 text-muted">
                   Configure 1–5 weighted rounds with custom criteria and point totals.
                 </p>
               </div>
-              <span className="pill tabular-num font-mono text-white">{rounds.length} / 5 ROUNDS</span>
+              <span className="pill tabular-num font-mono text-[#111111]">{rounds.length} / 5 ROUNDS</span>
             </div>
 
             {roundsLocked && (
@@ -686,7 +686,7 @@ export default function SetupPage() {
             <div className="mb-4 rounded-control border border-outline bg-raised p-3">
               <label className="flex items-center justify-between gap-4">
                 <div>
-                  <span className="text-xs font-semibold text-white">Target Judges per Team</span>
+                  <span className="text-xs font-semibold text-[#111111]">Target Judges per Team</span>
                   <span className="mt-0.5 block text-[11px] text-muted">
                     Teams below this threshold trigger under-judged coverage alerts.
                   </span>
@@ -698,7 +698,7 @@ export default function SetupPage() {
                   disabled={roundsLocked || Boolean(busy)}
                   value={targetJudgeCount}
                   onChange={(e) => setTargetJudgeCount(Number(e.target.value))}
-                  className="tabular-num w-20 text-center font-mono text-white"
+                  className="tabular-num w-20 text-center font-mono text-[#111111]"
                 />
               </label>
             </div>
@@ -709,7 +709,7 @@ export default function SetupPage() {
                 return (
                   <div key={round.roundNumber} className="rounded-control border border-outline bg-raised p-4">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-black">
+                      <span className="rounded-full border border-[#111111] bg-signal px-2.5 py-0.5 font-mono text-xs font-semibold text-[#111111]">
                         R{round.roundNumber}
                       </span>
                       <input
@@ -740,7 +740,7 @@ export default function SetupPage() {
                               curr.map((item, idx) => (idx === rIdx ? { ...item, weight: Number(e.target.value) } : item)),
                             )
                           }
-                          className="tabular-num w-16 bg-surface py-2 text-center font-mono text-xs text-white"
+                          className="tabular-num w-16 bg-surface py-2 text-center font-mono text-xs text-[#111111]"
                         />
                       </label>
                       {!roundsLocked && (
@@ -811,7 +811,7 @@ export default function SetupPage() {
                                 ),
                               );
                             }}
-                            className="tabular-num w-20 bg-raised py-1.5 text-center font-mono text-xs text-white"
+                            className="tabular-num w-20 bg-raised py-1.5 text-center font-mono text-xs text-[#111111]"
                           />
                           <span className="text-[11px] text-muted">pts</span>
                           {!roundsLocked && (
@@ -839,7 +839,7 @@ export default function SetupPage() {
 
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <span className="tabular-num font-mono text-xs text-muted">
-                        Round Max: <strong className="text-white">{Number(roundTotal.toFixed(2))} pts</strong>
+                        Round Max: <strong className="text-[#111111]">{Number(roundTotal.toFixed(2))} pts</strong>
                       </span>
                       {!roundsLocked && (
                         <button
@@ -923,16 +923,6 @@ export default function SetupPage() {
       {active && (
 
           <section className="panel min-w-0 p-5">
-            {active.status!=='published' && !active.finalizedAt && <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-semibold text-white">Import Teams via CSV</h2>
-                <p className="mt-1 text-sm leading-6 text-muted">
-                  Upload your roster, check the member names, then import the teams.
-                </p>
-              </div>
-              <button type="button" className="btn" onClick={downloadSampleCsv}><Download size={15} />Download Sample CSV</button>
-            </div>}
-
             {rosterError && (
               <div role="alert" className="error mb-4 flex items-center justify-between gap-3">
                 <span>{rosterError}</span>
@@ -941,6 +931,18 @@ export default function SetupPage() {
                 </button>
               </div>
             )}
+
+            <details open={!roster.length} className="mb-4">
+              <summary className="font-extrabold">CSV import</summary>
+            {active.status!=='published' && !active.finalizedAt && <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-[#111111]">Import Teams via CSV</h2>
+                <p className="mt-1 text-sm leading-6 text-muted">
+                  Upload your roster, check the member names, then import the teams.
+                </p>
+              </div>
+              <button type="button" className="btn" onClick={downloadSampleCsv}><Download size={15} />Download Sample CSV</button>
+            </div>}
 
             {active.status === 'published' || active.finalizedAt ? (
               <p className="text-sm text-secondary">Imports closed after finalization. You can still export the roster or correct participant names.</p>
@@ -955,11 +957,11 @@ export default function SetupPage() {
                     if (!busy) void readFile(e.dataTransfer.files[0]);
                   }}
                   className={`hm-import flex flex-col items-center rounded-control border border-dashed px-4 py-6 text-center transition-colors ${
-                    dragging ? 'border-white bg-elevated' : 'border-outline-strong bg-raised'
+                    dragging ? 'border-[#111111] bg-elevated' : 'border-outline-strong bg-raised'
                   }`}
                 >
-                  <UploadCloud className="mb-2 text-white" size={28} />
-                  <p className="text-sm font-semibold text-white">Drop your CSV roster here</p>
+                  <UploadCloud className="mb-2 text-[#111111]" size={28} />
+                  <p className="text-sm font-semibold text-[#111111]">Drop your CSV roster here</p>
                   <p className="mt-1 text-xs text-muted">1–500 teams • CSV up to 1 MB</p>
                   <button
                     type="button"
@@ -1053,7 +1055,7 @@ export default function SetupPage() {
                   )}
                   {busy === 'import' && (
                     <p role="status" className="notice text-xs text-secondary">
-                      Saving teams and generating encrypted PINs. Free-tier cold starts or large rosters can take a minute.
+                      Saving teams and generating encrypted PINs. Large rosters can take a minute.
                     </p>
                   )}
                 </div>
@@ -1073,7 +1075,7 @@ export default function SetupPage() {
                     </div>}
                     <div role="region" aria-label="CSV preview" tabIndex={0} className="mt-4 max-h-60 overflow-auto scroll-pt-12 rounded-control border border-outline">
                       <table className="w-full">
-                        <thead className="sticky top-0 bg-raised">
+                        <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
                           <tr>
                             <th>Room / Table</th>
                             <th>Team Name</th><th>Participants</th>
@@ -1083,8 +1085,8 @@ export default function SetupPage() {
                         <tbody>
                           {reviewed.slice(page * 25, page * 25 + 25).map((team) => (
                             <tr key={team.tableNumber}>
-                              <td className="whitespace-nowrap font-mono text-xs text-white">{team.tableNumber}</td>
-                              <td className="font-semibold text-white">{team.name}</td>
+                              <td className="whitespace-nowrap font-mono text-xs text-[#111111]">{team.tableNumber}</td>
+                              <td className="font-semibold text-[#111111]">{team.name}</td>
                               <td className="min-w-60">
                                 {!team.members?.length && <span className="pill">Missing names</span>}
                                 <textarea aria-label={'Participants for ' + team.name} rows={3}
@@ -1116,6 +1118,7 @@ export default function SetupPage() {
               </>
             )}
 
+            </details>
             <Archive eventId={active.id} locked={active.status === 'published'} restore={target => setGuard({action:'restore', target})} />
             {loadingRoster && !roster.length && <div className="hm-skeleton" role="status" aria-label="Loading roster"/>}
             {/* Saved Team Roster */}
@@ -1123,7 +1126,7 @@ export default function SetupPage() {
               <div className="mt-4 border-t border-outline pt-3">
                 <div className="hm-toolbar mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-semibold text-white">Saved Team Roster ({roster.length})</h3>
+                  <h3 className="text-base font-semibold text-[#111111]">Saved Team Roster ({roster.length})</h3>
                   <p className="text-xs text-muted">{participantCount} {participantCount === 1 ? 'participant' : 'participants'} · {roster.filter(team => !team.members?.length).length} teams without names · {withdrawnCount} withdrawn · Keep exported PINs private.</p>
                 </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1145,7 +1148,7 @@ export default function SetupPage() {
 
                 <div role="region" aria-label="Saved teams" tabIndex={0} className="hm-roster max-h-[65dvh] overflow-auto rounded-control border border-outline">
                   <table className="w-full">
-                    <thead className="sticky top-0 bg-raised">
+                    <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
                       <tr>
                         <th>Room / Table</th>
                         <th>Team</th>
@@ -1161,13 +1164,13 @@ export default function SetupPage() {
                         return (
                           <tr key={team.id}>
                             <td className="whitespace-nowrap align-top">
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-outline bg-raised px-2 py-1 font-mono text-xs font-medium text-white">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-outline bg-raised px-2 py-1 font-mono text-xs font-medium text-[#111111]">
                                 <MapPin size={12} />
                                 {team.tableNumber}
                               </span>
                             </td>
                             <td>
-                              <p className="font-semibold text-white">{team.name}</p>
+                              <p className="font-semibold text-[#111111]">{team.name}</p>
                               <p className="mt-1 font-mono text-xs text-muted">{team.teamCode}</p>
                               <p className="mt-1 text-xs text-muted">{team.leaderEmail}</p>
                               <TeamDetails team={{ ...team, members: undefined }} />
@@ -1216,7 +1219,7 @@ export default function SetupPage() {
               </div>
             )}
 
-            <Link href="/organizer/judges" className="mt-5 block rounded p-2 text-center text-sm font-medium text-muted hover:text-white">
+            <Link href="/organizer/judges" className="mt-5 block rounded p-2 text-center text-sm font-medium text-muted hover:text-[#111111]">
               Continue to Judges &amp; Mentors →
             </Link>
           </section>
@@ -1234,7 +1237,7 @@ export default function SetupPage() {
       >
         <div className="mb-5 flex items-center justify-between gap-3">
           <div>
-            <h2 id="create-event-title" className="text-lg font-semibold text-white">Create New Hackathon</h2>
+            <h2 id="create-event-title" className="text-lg font-semibold text-[#111111]">Create New Hackathon</h2>
             <p className="mt-1 text-xs text-muted">
               Configure your event and initial Round 1 criteria. Additional rounds can be added after creation.
             </p>
@@ -1244,7 +1247,7 @@ export default function SetupPage() {
               disabled={Boolean(busy)}
               onClick={() => setCreateOpen(false)}
               title="Close new event modal" aria-label="Close new event modal"
-              className="rounded-full border border-outline bg-pill-dark p-2 text-muted hover:text-white"
+              className="rounded-full border border-outline bg-raised p-2 text-muted hover:text-[#111111]"
             >
               <X size={18} />
             </button>
@@ -1278,7 +1281,7 @@ export default function SetupPage() {
 
           <div className="rounded-control border border-outline bg-raised p-3">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white">Round 1 Configuration</span>
+              <span className="text-xs font-semibold text-[#111111]">Round 1 Configuration</span>
               <span className="font-mono text-xs text-muted">Editable while Draft</span>
             </div>
 
@@ -1340,7 +1343,7 @@ export default function SetupPage() {
                         ),
                       );
                     }}
-                    className="tabular-num w-20 bg-surface py-2 text-center font-mono text-xs text-white"
+                    className="tabular-num w-20 bg-surface py-2 text-center font-mono text-xs text-[#111111]"
                   />
                   <button
                     type="button"

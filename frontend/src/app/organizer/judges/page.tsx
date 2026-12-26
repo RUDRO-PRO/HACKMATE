@@ -256,12 +256,12 @@ export default function JudgesPage() {
                 onClick={() => {setStaffQuery('');setPendingOnly(false);setTab('judge')}}
                 aria-pressed={tab === 'judge'}
                 className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ${
-                  tab === 'judge' ? 'bg-white text-black' : 'text-muted hover:text-white'
+                  tab === 'judge' ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
                 }`}
               >
                 <ClipboardCheck size={16} />
                 Judges
-                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'judge' ? 'bg-black/10 text-black' : 'bg-raised text-white'}`}>
+                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'judge' ? 'bg-white/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
                   {activeJudgesCount}
                 </span>
               </button>
@@ -270,12 +270,12 @@ export default function JudgesPage() {
                 onClick={() => {setStaffQuery('');setPendingOnly(false);setTab('mentor')}}
                 aria-pressed={tab === 'mentor'}
                 className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ${
-                  tab === 'mentor' ? 'bg-white text-black' : 'text-muted hover:text-white'
+                  tab === 'mentor' ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
                 }`}
               >
                 <UserCheck size={16} />
                 Mentors
-                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'mentor' ? 'bg-black/10 text-black' : 'bg-raised text-white'}`}>
+                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'mentor' ? 'bg-white/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
                   {activeMentorsCount}
                 </span>
               </button>
@@ -283,7 +283,7 @@ export default function JudgesPage() {
           </div>
           <p className="text-xs text-muted">
             Email and 6-character PIN at{' '}
-            <Link href="/judge/login" className="font-mono text-white underline underline-offset-4 hover:text-secondary">
+            <Link href="/judge/login" className="font-mono text-[#111111] underline underline-offset-4 hover:text-secondary">
               /judge/login
             </Link>{' '}
             · Updates every 15s
@@ -313,7 +313,7 @@ export default function JudgesPage() {
             type="button"
             disabled={isPublished}
             title={isPublished ? "Invitations close when results are published" : undefined}
-            className="btn-primary"
+            className="neo-btn signal border-2 border-[#111111] bg-[#F15A14] text-[#111111]"
             onClick={() => openInvite(tab)}
           >
             <Plus size={17} />
@@ -335,10 +335,10 @@ export default function JudgesPage() {
             <div className="min-w-0 flex-1 space-y-3">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-secondary">Zero-Install Check-In Desk QR</p>
-                <h2 className="mt-1 text-lg font-semibold text-white">Judge &amp; Mentor Desk QR</h2>
+                <h2 className="mt-1 text-lg font-semibold text-[#111111]">Judge &amp; Mentor Desk QR</h2>
                 <p className="mt-1 text-sm text-muted">
                   Display at the judging desk so staff can scan with their phone camera to open{' '}
-                  <strong className="text-white">{active.name}</strong> check-in directly in Safari or Chrome.
+                  <strong className="text-[#111111]">{active.name}</strong> check-in directly in Safari or Chrome.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -371,7 +371,7 @@ export default function JudgesPage() {
       {!!roleStaff.length && <div className="flex flex-wrap items-center gap-3">
         <input type="search" className="max-w-md" aria-label="Search staff" placeholder="Search name, email, organization or status"
           value={staffQuery} onChange={e=>setStaffQuery(e.target.value)} />
-        <button type="button" className="btn text-xs aria-pressed:bg-white aria-pressed:text-black" aria-pressed={pendingOnly}
+        <button type="button" className="btn text-xs aria-pressed:bg-signal aria-pressed:text-[#111111]" aria-pressed={pendingOnly}
           onClick={() => setPendingOnly(value => !value)}>Pending in round {active.activeRound}</button>
         <span className="text-sm text-secondary" role="status">{visibleStaff.length} of {roleStaff.length} {tab==='judge'?'judges':'mentors'}</span>
         {!!needle && <button className="btn" onClick={()=>setStaffQuery('')}>Clear search</button>}
@@ -382,7 +382,7 @@ export default function JudgesPage() {
         </div>
       ) : error && !overview ? null : roleStaff.length === 0 ? (
         <div className="border-t border-outline py-6">
-          <h2 className="text-xl font-semibold text-white">
+          <h2 className="text-xl font-semibold text-[#111111]">
             No {tab === 'mentor' ? 'mentors' : 'judges'} invited yet
           </h2>
           <p className="mt-2 text-sm text-muted">
@@ -392,7 +392,8 @@ export default function JudgesPage() {
       ) : !visibleStaff.length ? <p className="notice">No matching staff. <button className="underline" onClick={() => {setStaffQuery('');setPendingOnly(false);}}>Clear filters</button></p> : (
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]">
           {visibleStaff.map((member) => {
-            const isRevoked = Boolean(member.revokedAt) || !member.verified;
+            const isRevoked = Boolean(member.revokedAt);
+            const isInvited = !isRevoked && (member.lifecycle === 'Invited' || !member.verified);
             const done = member.coverage.filter(t => t.synced).length;
             const percentage = member.coverage.length ? Math.round(100 * done / member.coverage.length) : 0;
             const avgScore = member.role === 'judge' ? judgeAvgMap.get(member.id) ?? null : null;
@@ -400,26 +401,26 @@ export default function JudgesPage() {
             return (
               <article
                 key={member.id}
-                className={`panel hm-staff-card flex w-full flex-col justify-between p-4 ${isRevoked ? 'opacity-65' : ''}`}
+                className={`panel hm-staff-card flex w-full flex-col justify-between p-4 ${isRevoked ? 'opacity-70' : ''}`}
               >
                 <div>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <span
                         className={`rounded-lg border border-outline bg-raised p-2 ${
-                          isRevoked ? 'text-rose' : 'text-white'
+                          isRevoked ? 'text-rose' : 'text-[#111111]'
                         }`}
                       >
                         <UserRound size={20} />
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="truncate font-semibold text-white">{member.name}</h2>
+                          <h2 className="truncate font-semibold text-[#111111]">{member.name}</h2>
                           <span
                             className={`rounded px-2 py-0.5 font-mono text-xs font-semibold uppercase ${
                               member.role === 'mentor'
-                                ? 'border border-outline-strong bg-elevated text-secondary'
-                                : 'bg-white text-black'
+                                ? 'border border-[#111111] bg-elevated text-[#111111]'
+                                : 'border border-[#111111] bg-signal text-[#111111]'
                             }`}
                           >
                             {member.role}
@@ -432,10 +433,12 @@ export default function JudgesPage() {
                     </div>
 
                     <span
-                      className={`pill shrink-0 ${
+                      className={`pill shrink-0 border-[1.5px] font-semibold ${
                         isRevoked
-                          ? 'border-rose/35 bg-rose-dim text-rose'
-                          : 'border-emerald/35 bg-emerald-dim text-emerald-ink'
+                          ? 'border-[#9f2412] bg-[#ffedea] text-[#9f2412]'
+                          : isInvited
+                            ? 'border-[#111111] bg-[#fff2d5] text-[#803600]'
+                            : 'border-[#15803D] bg-[#edf9ef] text-[#116731]'
                       }`}
                     >
                       {isRevoked ? <ShieldAlert size={13} /> : <CheckCircle2 size={13} />}
@@ -451,7 +454,7 @@ export default function JudgesPage() {
                   {(member.track || member.expertise.length > 0) && (
                     <div className="mt-4 flex flex-wrap gap-1.5">
                       {member.track && (
-                        <span className="rounded-md border border-outline-strong bg-elevated px-2 py-0.5 text-[11px] font-medium text-white">
+                        <span className="rounded-md border border-outline-strong bg-elevated px-2 py-0.5 text-[11px] font-medium text-[#111111]">
                           Track: {member.track}
                         </span>
                       )}
@@ -469,7 +472,7 @@ export default function JudgesPage() {
                       <p className="text-xs text-muted">
                         {member.role === 'mentor' ? 'Teams Mentored' : 'Teams Judged'}
                       </p>
-                      <p className="tabular-num mt-1 text-base font-semibold text-white">
+                      <p className="tabular-num mt-1 text-base font-semibold text-[#111111]">
                         {done}
                         <span className="text-xs font-normal text-muted">/{member.coverage.length}</span>
                       </p>
@@ -478,13 +481,13 @@ export default function JudgesPage() {
                       <p className="text-xs text-muted">
                         {member.role === 'mentor' ? 'Check-ins' : 'Evaluations'}
                       </p>
-                      <p className="tabular-num mt-1 text-base font-semibold text-white">{member.evaluationCount}</p>
+                      <p className="tabular-num mt-1 text-base font-semibold text-[#111111]">{member.evaluationCount}</p>
                     </div>
                     <div>
                       <p className="text-xs text-muted">
                         {member.role === 'mentor' ? 'Rounds' : 'Avg Score'}
                       </p>
-                      <p className="tabular-num mt-1 text-base font-semibold text-white">
+                      <p className="tabular-num mt-1 text-base font-semibold text-[#111111]">
                         {member.role === 'mentor'
                           ? member.rounds.length
                           : avgScore !== null
@@ -498,7 +501,7 @@ export default function JudgesPage() {
                   <div className="mt-4">
                     <div className="flex items-center justify-between font-mono text-xs text-muted">
                       <span>Assignment coverage</span>
-                      <span className={`tabular-num ${percentage === 100 ? 'text-emerald-ink' : 'text-white'}`}>{percentage}%</span>
+                      <span className={`tabular-num ${percentage === 100 ? 'text-emerald-ink' : 'text-[#111111]'}`}>{percentage}%</span>
                     </div>
                     <div
                       role="progressbar"
@@ -506,10 +509,10 @@ export default function JudgesPage() {
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={percentage}
-                      className="mt-2 h-1.5 overflow-hidden rounded-full bg-raised"
+                      className="mt-2 h-1.5 overflow-hidden rounded-full border border-[#111111]/20 bg-raised"
                     >
                       <div
-                        className={`h-full rounded-full ${percentage === 100 ? 'bg-emerald' : 'bg-white'}`}
+                        className={`h-full rounded-full ${percentage === 100 ? 'bg-emerald' : 'bg-signal'}`}
                         style={{ width: `${percentage}%` }}
                       />
                     </div>
@@ -523,7 +526,7 @@ export default function JudgesPage() {
                           key={r.roundNumber}
                           className="tabular-num rounded border border-outline bg-raised px-2 py-1 font-mono text-[11px] text-muted"
                         >
-                          R{r.roundNumber}: <strong className="text-white">{r.teamCount}</strong>{' '}
+                          R{r.roundNumber}: <strong className="text-[#111111]">{r.teamCount}</strong>{' '}
                           {r.teamCount === 1 ? 'team' : 'teams'} ({r.count}{' '}
                           {member.role === 'mentor' ? 'notes' : 'evals'})
                         </span>
@@ -553,7 +556,7 @@ export default function JudgesPage() {
                         <button
                           type="button"
                           onClick={() => copyLoginLink(member.email, member.id, member.name)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-pill-dark px-3 py-1.5 text-xs font-medium text-white hover:border-outline-strong hover:bg-pill-hover"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-raised px-3 py-1.5 text-xs font-medium text-[#111111] hover:border-outline-strong hover:bg-elevated"
                         >
                           <Link2 size={13} />
                           {copiedLinkId === member.id ? 'Link Copied' : 'Copy Login Link'}
@@ -561,7 +564,7 @@ export default function JudgesPage() {
                         <button
                           type="button"
                           onClick={() => setAction({member, reset:false})}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-pill-dark px-3 py-1.5 text-xs font-medium text-muted hover:border-rose/45 hover:text-rose"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-raised px-3 py-1.5 text-xs font-medium text-muted hover:border-rose/45 hover:text-rose"
                         >
                           <Ban size={13} />
                           Revoke
@@ -596,7 +599,7 @@ export default function JudgesPage() {
         aria-labelledby="invite-title"
       >
         <div className="mb-6 flex items-center justify-between gap-3">
-          <h2 id="invite-title" className="text-lg font-semibold text-white">
+          <h2 id="invite-title" className="text-lg font-semibold text-[#111111]">
             Invite Staff &amp; Generate PIN
           </h2>
           <button
@@ -604,7 +607,7 @@ export default function JudgesPage() {
             disabled={busy}
             onClick={closeDialog}
             title="Close invitation" aria-label="Close invitation"
-            className="rounded-full border border-outline bg-pill-dark p-2 text-muted hover:text-white"
+            className="rounded-full border border-outline bg-raised p-2 text-muted hover:text-[#111111]"
           >
             <X size={18} />
           </button>
@@ -624,14 +627,14 @@ export default function JudgesPage() {
             </div>
 
             <div>
-              <p className="font-semibold text-white">{created.name}</p>
+              <p className="font-semibold text-[#111111]">{created.name}</p>
               <p className="mt-1 text-sm text-muted">{created.email}</p>
             </div>
 
             <div className="flex items-center justify-between gap-4 rounded-control border border-outline-strong bg-raised p-4">
               <div>
                 <p className="label">6-CHARACTER ACCESS PIN</p>
-                <p className="select-all font-mono text-3xl tracking-widest text-white">{created.pin}</p>
+                <p className="select-all font-mono text-3xl tracking-widest text-[#111111]">{created.pin}</p>
               </div>
               <button
                 type="button"
@@ -648,9 +651,9 @@ export default function JudgesPage() {
             </div>
 
             <div className="notice text-xs leading-6">
-              <strong className="text-white">Zero-friction login:</strong> Staff log in using only their{' '}
-              <strong className="text-white">email + PIN</strong> at{' '}
-              <span className="font-mono text-white">/judge/login</span> — no Event ID is required.
+              <strong className="text-[#111111]">Zero-friction login:</strong> Staff log in using only their{' '}
+              <strong className="text-[#111111]">email + PIN</strong> at{' '}
+              <span className="font-mono text-[#111111]">/judge/login</span> — no Event ID is required.
               {created.emailStatus !== 'sent' && ' SMTP email delivery is inactive or failed; share this PIN directly.'}
             </div>
 
@@ -684,8 +687,8 @@ export default function JudgesPage() {
                     onClick={() => setInviteRole(roleOption)}
                     className={`rounded-full py-2 text-xs font-semibold uppercase tracking-wider ${
                       inviteRole === roleOption
-                        ? 'bg-white text-black'
-                        : 'text-muted hover:text-white'
+                        ? 'bg-signal text-[#111111]'
+                        : 'text-muted hover:text-[#111111]'
                     }`}
                   >
                     {roleOption}
@@ -729,7 +732,7 @@ export default function JudgesPage() {
             </div>
 
             <p className="text-xs leading-5 text-muted">
-              Generates a 6-character PIN immediately. Staff sign in at <span className="font-mono text-white">/judge/login</span> using only their email and PIN.
+              Generates a 6-character PIN immediately. Staff sign in at <span className="font-mono text-[#111111]">/judge/login</span> using only their email and PIN.
             </p>
 
             <button type="submit" className="btn-primary w-full" disabled={busy}>

@@ -113,7 +113,7 @@ export function Canvas({
             aria-pressed={z === zoom}
             onClick={() => setZoom(z)}
             className={
-              'min-h-10 min-w-10 rounded px-2 py-1.5 ' + (zoom === z ? 'bg-white text-black' : 'text-secondary hover:bg-raised')
+              'min-h-10 min-w-10 rounded px-2 py-1.5 ' + (zoom === z ? 'border border-[#111111] bg-signal font-semibold text-[#111111]' : 'text-[#57534E] hover:bg-raised')
             }
           >
             {z ? z + '%' : 'Fit'}
@@ -187,7 +187,7 @@ export function Canvas({
                     style={{ left: x + '%', top: y + '%', width: w + '%', height: h + '%' }}
                     className={
                       'absolute touch-none cursor-move hover:ring-1 hover:ring-neutral-500 ' +
-                      (chosen ? 'ring-1 ring-white outline outline-1 outline-black' : '')
+                      (chosen ? 'ring-2 ring-signal outline outline-1 outline-black' : '')
                     }
                     onKeyDown={(e) => {
                       if (!e.key.startsWith('Arrow')) return;

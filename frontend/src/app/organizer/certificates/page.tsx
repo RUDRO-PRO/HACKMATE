@@ -213,6 +213,15 @@ function Studio({ event }: { event: Hackathon }) {
   }
 
   const [tab, setTab] = useState('Editor');
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (!expanded) return;
+    function restore(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setExpanded(false);
+    }
+    document.addEventListener('keydown', restore);
+    return () => document.removeEventListener('keydown', restore);
+  }, [expanded]);
   const [suggestion, preview] = useState<Partial<Field>>();
   const [query, setQuery] = useState('');
   type Preflight = { missing: string[]; overflow: string[]; glyphReview?: string[] };
@@ -358,38 +367,7 @@ function Studio({ event }: { event: Hackathon }) {
       )}
     </section>
   );
-  return (
-    <div className="hm-studio space-y-4">
-      {template && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="hm-segment">
-            {['Editor', 'Participants', 'Generation & release'].map((t) => (
-              <button
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => {
-                  setCheck(undefined);
-                  setTab(t);
-                  setQuery('');
-                  preview(undefined);
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          <span className="text-xs text-secondary">
-            {manifest
-              ? 'Eligible · ' + teams.length +
-                ' teams · ' +
-                named.length +
-                ' member certificates' +
-                (rows.length > named.length ? ' · ' + (rows.length - named.length) + ' team fallbacks' : '')
-              : 'Checking eligibility…'}
-          </span>
-        </div>
-      )}
-      {(tab === 'Editor' || !template) && (
+  const artwork=(
         <section className="hm-artwork panel flex flex-wrap items-center gap-2 p-3">
           {template && image && (
             <img
@@ -401,10 +379,10 @@ function Studio({ event }: { event: Hackathon }) {
           <div className="min-w-0 flex-1 basis-56 text-xs">
             {template ? (
               <>
-                <p className="font-semibold">
+                <p className="font-semibold text-[#111111]">
                   {template.originalName} · {template.width}×{template.height} px
                 </p>
-                <p className="mt-1 text-muted">
+                <p className="mt-1 text-[#57534E]">
                   {template.contentType.slice(6).toUpperCase()} ·{' '}
                   {template.width === template.height
                     ? 'Square'
@@ -449,6 +427,47 @@ function Studio({ event }: { event: Hackathon }) {
             )}
           </div>
         </section>
+  );
+  return (
+    <div className="hm-studio space-y-4 bg-[#FAF9F5] text-[#111111]" data-expanded={expanded && !!template && tab === 'Editor'}>
+      {template && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="hm-segment">
+            {['Editor', 'Participants', 'Generation & release'].map((t) => (
+              <button
+                key={t}
+                aria-pressed={t === tab}
+                onClick={() => {
+                  setCheck(undefined);
+                  setExpanded(false);
+                  setTab(t);
+                  setQuery('');
+                  preview(undefined);
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-secondary">
+            {manifest
+              ? 'Eligible · ' + teams.length +
+                ' teams · ' +
+                named.length +
+                ' member certificates' +
+                (rows.length > named.length ? ' · ' + (rows.length - named.length) + ' team fallbacks' : '')
+              : 'Checking eligibility…'}
+          </span>
+          {tab === 'Editor' && (
+            <button type="button" className="btn expand-editor" aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}>
+              {expanded ? 'Exit full view' : 'Expand editor'}
+            </button>
+          )}
+        </div>
+      )}
+      {(!template || (tab==='Editor' && !image)) && (
+        artwork
       )}
       {reissueLayout && <ConfirmationDialog title="Save and reissue" exact={event.name}
         description="This layout replaces issued certificates. Existing verification links will stop working and participants will receive new IDs."
@@ -506,7 +525,7 @@ function Studio({ event }: { event: Hackathon }) {
           {tab === 'Editor' ? (
             <fieldset
               disabled={busy}
-              className="hm-editor grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_276px] xl:grid-cols-[minmax(0,1fr)_304px]"
+              className="hm-editor grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_300px]"
             >
               <div className="min-w-0 space-y-3">
                 <section className="hm-desk panel p-3">
@@ -569,7 +588,9 @@ function Studio({ event }: { event: Hackathon }) {
                   </p>
                 </section>
               </div>
-              <aside className="hm-inspector min-w-0 space-y-3" aria-label="Certificate settings" tabIndex={0}>
+              <aside className="hm-inspector neo-card-flat min-w-0 space-y-3" aria-label="Certificate settings" tabIndex={0}>
+                {image && artwork}
+                <button type="button" className="btn-primary w-full" onClick={()=>{setCheck(undefined);preview(undefined);setQuery('');setTab('Generation & release')}}>Generation &amp; release →</button>
                 <div className="panel p-3">{source}</div>
                 {field && (
                   <Properties
@@ -609,7 +630,7 @@ function Studio({ event }: { event: Hackathon }) {
                       <button
                         className={
                           'flex-1 py-1 text-left ' +
-                          (selected === f.key ? 'font-bold text-white' : 'text-secondary')
+                          (selected === f.key ? 'font-bold text-[#111111]' : 'text-[#57534E]')
                         }
                         onClick={() => {
                           preview(undefined);

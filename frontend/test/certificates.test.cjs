@@ -62,7 +62,7 @@ test('the published team score portal exports one named certificate per member',
   await section.waitFor();
   const recipients = ['Sam', 'Jo', 'Pat'];
   for (const format of ['PNG', 'PDF']) {
-    const buttons = section.getByRole('button', { name: 'Download ' + format, exact: true });
+    const buttons = section.getByRole('button', { name: format==='PDF'?'Download official certificate (PDF)':'Download PNG', exact: true });
     assert.equal(await buttons.count(), recipients.length);
     for (const [index, name] of recipients.entries()) {
       await section.getByText(name, { exact: true }).waitFor();
@@ -427,7 +427,7 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
       assert.equal(await page.getByText('Your team vs. the top three').count(),0);
       assert.equal(await page.getByText('Winning Gap Analysis').count(),0);
     }
-    assert.equal(await section.getByText('Download PDF', { exact: true }).count(), team.members.length);
+    assert.equal(await section.getByText('Download official certificate (PDF)', { exact: true }).count(), team.members.length);
     for (const name of team.members) await section.getByText(name, { exact: true }).waitFor();
     const verification = await section.getByText(/Verify certificate/).first().getAttribute('href');
     if (otherId) {
@@ -447,11 +447,11 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
     otherId = verification.split('/').pop();
     for (const member of team.members.slice(1)) {
       const group = section.getByRole('group',{name:member,exact:true});
-      const [file] = await Promise.all([page.waitForEvent('download'),group.getByText('Download PDF',{exact:true}).click()]);
+      const [file] = await Promise.all([page.waitForEvent('download'),group.getByText('Download official certificate (PDF)',{exact:true}).click()]);
       const doc = await apiRequire('pdf-lib').PDFDocument.load(await readFile(await file.path()));
       assert.ok(doc.getSubject().endsWith(await group.getByText(/Verify certificate/).getAttribute('href')));
     }
-    const [single] = await Promise.all([page.waitForEvent('download'),section.getByText('Download PDF',{exact:true}).first().click()]);
+    const [single] = await Promise.all([page.waitForEvent('download'),section.getByText('Download official certificate (PDF)',{exact:true}).first().click()]);
     const personalDoc=await apiRequire('pdf-lib').PDFDocument.load(await readFile(await single.path()));
     assert.ok(personalDoc.getSubject().endsWith(verification));
     assert.match(verification, /^\/verify\/[a-f0-9]{24}-[a-f0-9]{32}$/);
@@ -475,7 +475,7 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
       rasterImages.add(require('node:crypto').createHash('sha256').update(objects.lookup(objects.keys()[0]).getContents()).digest('hex'));
     }
     assert.equal(rasterImages.size,team.members.length);
-    const [individual]=await Promise.all([page.waitForEvent('download'),section.getByText('Download PDF',{exact:true}).first().click()]);
+    const [individual]=await Promise.all([page.waitForEvent('download'),section.getByText('Download official certificate (PDF)',{exact:true}).first().click()]);
     assert.match(individual.suggestedFilename(),/-certificate\.pdf$/);
     const pdf=await Doc.load(await readFile(await individual.path()));
     assert.ok(pdf.getSubject().endsWith(verification));

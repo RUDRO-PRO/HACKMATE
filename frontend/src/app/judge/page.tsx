@@ -12,14 +12,12 @@ import {
   LogOut,
   MapPin,
   MessageSquarePlus,
-  Mic,
   Plus,
   QrCode,
   RefreshCw,
   Search,
   Send,
   SlidersHorizontal,
-  Square,
   Trash2,
   UploadCloud,
   UserCheck,
@@ -30,6 +28,7 @@ import {
 } from 'lucide-react';
 import DictationButton from '@/components/DictationButton';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
+import {Mark, PitchClock, Recorder} from './ClipboardTools';
 import QrScannerModal from '@/components/QrScannerModal';
 import TeamDetails from '@/components/TeamDetails';
 import {
@@ -67,7 +66,7 @@ const MAX_VOICE_SECONDS = 30;
 
 const CHECKPOINT_OPTIONS: { value: CheckpointStatus; label: string; desc: string; activeCls: string }[] = [
   { value: 'on_track', label: 'On Track', desc: 'Healthy progress', activeCls: 'border-emerald/50 bg-emerald-dim text-emerald-ink' },
-  { value: 'needs_help', label: 'Needs Help', desc: 'Unblocking guidance', activeCls: 'border-white bg-elevated text-white' },
+  { value: 'needs_help', label: 'Needs Help', desc: 'Unblocking guidance', activeCls: 'border-[#111111] bg-[#fff2d5] text-[#803600]' },
   { value: 'blocked', label: 'Blocked', desc: 'Urgent attention', activeCls: 'border-rose/50 bg-rose-dim text-rose' },
 ];
 
@@ -709,6 +708,7 @@ function JudgeWorkspaceContent() {
       setToast(`Saved score for ${selectedTeam.name} (${selectedTeam.tableNumber}) to device queue.`);
       setEdited(false);
       setSelectedTeam(null);
+      setScannerOpen(true);
       window.scrollTo(0,0);
     };
 
@@ -786,7 +786,7 @@ function JudgeWorkspaceContent() {
         <div className="flex flex-col items-center gap-4 text-center">
           <div className="hm-skeleton" aria-hidden="true"/>
           <p className="text-sm text-muted">
-            {coldStart ? 'Waking up the HackMate API server (up to 60s)…' : 'Loading staff workspace…'}
+            {coldStart ? 'Connecting to your event…' : 'Loading staff workspace…'}
           </p>
         </div>
       </main>
@@ -807,8 +807,8 @@ function JudgeWorkspaceContent() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                  isMentor ? 'border border-outline-strong bg-elevated text-white' : 'bg-white text-black'
+                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                  isMentor ? 'border-[#111111] bg-elevated text-[#111111]' : 'border-[#111111] bg-signal text-[#111111]'
                 }`}
               >
                 {session.staff.role}
@@ -817,9 +817,9 @@ function JudgeWorkspaceContent() {
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
                   !isOnline
-                    ? 'border-outline-strong bg-elevated text-white'
+                    ? 'border-[#111111] bg-[#fff2d5] text-[#803600]'
                     : outbox.length > 0
-                      ? 'border-outline-strong bg-elevated text-white'
+                      ? 'border-[#111111] bg-[#fff2d5] text-[#803600]'
                       : 'border-emerald/35 bg-emerald-dim text-emerald-ink'
                 }`}
               >
@@ -831,7 +831,7 @@ function JudgeWorkspaceContent() {
                     : 'Online'}
               </span>
             </div>
-            <h1 className="mt-1 truncate text-base font-semibold text-white">
+            <h1 className="mt-1 truncate text-base font-semibold text-[#111111]">
               {bundle?.hackathon.name ?? 'HackMate Staff Workspace'}
             </h1>
           </div>
@@ -842,7 +842,7 @@ function JudgeWorkspaceContent() {
                 type="button"
                 aria-label="Sync saved work" title="Sync saved work" disabled={syncingOutbox || !isOnline}
                 onClick={() => { void flushOutbox(session, false); }}
-                className="btn min-h-9 border-outline-strong bg-elevated px-3 py-1.5 text-xs text-white"
+                className="btn min-h-9 border-[#111111] bg-elevated px-3 py-1.5 text-xs text-[#111111]"
               >
                 {syncingOutbox ? <LoaderCircle size={14} className="animate-spin" /> : <UploadCloud size={14} />}
                 <span className="hidden sm:inline">{syncingOutbox ? 'Syncing…' : 'Sync Now'}</span>
@@ -871,6 +871,7 @@ function JudgeWorkspaceContent() {
             </button>
           </div>
         </div>
+        {selectedTeam && <PitchClock key={selectedTeam.id+':'+selectedRoundNum} table={selectedTeam.tableNumber} queued={outbox.length}/>}
       </header>
 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
@@ -884,7 +885,7 @@ function JudgeWorkspaceContent() {
           </details>)}
         {/* Toast & Error Alerts */}
         {usingOfflineCache && (
-          <div role="status" className="notice flex items-center gap-2 border-outline-strong bg-elevated text-xs text-white">
+          <div role="status" className="notice flex items-center gap-2 border-[#111111] bg-[#fff2d5] text-xs text-[#111111]">
             <WifiOff size={15} className="shrink-0" />
             <span>
               Viewing cached event data offline. Any new scores or check-ins save to this device and sync automatically once connected.
@@ -920,10 +921,10 @@ function JudgeWorkspaceContent() {
                         setSelectedRoundNum(r.roundNumber);
                         if(isMentor){setMentorNote('');setCheckpointStatus('on_track');setSuggestions([]);setSuggestionDraft('');}
                       }}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                      className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
                         selected
-                          ? 'bg-white text-black'
-                          : 'bg-raised text-muted hover:text-white'
+                          ? 'border-[#111111] bg-signal text-[#111111]'
+                          : 'border-outline bg-raised text-[#57534E] hover:text-[#111111]'
                       }`}
                     >
                       {r.name.toLowerCase()==='round '+r.roundNumber ? r.name : 'R'+r.roundNumber+' · '+r.name}
@@ -936,7 +937,7 @@ function JudgeWorkspaceContent() {
 
             {!isRoundEditable && (
               <p className="notice flex items-center gap-2 border-outline-strong bg-elevated text-xs text-secondary">
-                <AlertTriangle size={15} className="shrink-0 text-white" />
+                <AlertTriangle size={15} className="shrink-0 text-[#111111]" />
                 {bundle.hackathon.status !== 'live'
                   ? `Event status is ${bundle.hackathon.status.toUpperCase()}. New submissions are closed.`
                   : bundle.hackathon.roundClosed ? 'This round is closed. Saved local submissions remain queued.' : `Viewing Round ${selectedRoundNum} (read-only). Switch to Active Round ${bundle.hackathon.activeRound} to submit.`}
@@ -951,8 +952,8 @@ function JudgeWorkspaceContent() {
                   onClick={() => setTab('finder')}
                   className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold ${
                     tab === 'finder'
-                      ? 'bg-white text-black'
-                      : 'text-muted hover:text-white'
+                      ? 'border border-[#111111] bg-signal text-[#111111]'
+                      : 'text-[#57534E] hover:text-[#111111]'
                   }`}
                 >
                   <Search size={15} />
@@ -963,8 +964,8 @@ function JudgeWorkspaceContent() {
                   onClick={() => setTab('checklist')}
                   className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold ${
                     tab === 'checklist'
-                      ? 'bg-white text-black'
-                      : 'text-muted hover:text-white'
+                      ? 'border border-[#111111] bg-signal text-[#111111]'
+                      : 'text-[#57534E] hover:text-[#111111]'
                   }`}
                 >
                   <ListChecks size={15} />
@@ -990,21 +991,17 @@ function JudgeWorkspaceContent() {
                 setSelectedTeam(null);
                 setError('');
               }}
-              className="inline-flex items-center gap-2 text-sm font-medium text-muted hover:text-white"
+              className="inline-flex items-center gap-2 text-sm font-medium text-[#57534E] hover:text-[#111111]"
             >
               <ArrowLeft size={16} />
               Back to teams
             </button>
 
             {/* Team Details Header Card */}
-            <div className="panel p-5">
+            <div className="border-b-2 border-ink py-2">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-outline-strong bg-raised px-2.5 py-1 font-mono text-xs font-semibold text-white">
-                    <MapPin size={13} />
-                    Table {selectedTeam.tableNumber}
-                  </span>
-                  <h2 className="mt-3 text-xl font-semibold text-white">{selectedTeam.name}</h2>
+                  <h2 className="text-xl uppercase">{selectedTeam.name}</h2>
                 </div>
                 <span className="text-right font-mono text-xs text-muted">{selectedTeam.teamCode}
                   <span role="status" className="mt-2 block">
@@ -1021,7 +1018,7 @@ function JudgeWorkspaceContent() {
               /* JUDGE SCORING CARD */
               <div className="space-y-4">
                 {/* Live Percentage Summary */}
-                <div className="panel flex items-center justify-between gap-4 p-4">
+                <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="font-mono text-[11px] uppercase tracking-wider text-muted">
                       Round {activeRound.roundNumber} · Running total
@@ -1031,7 +1028,7 @@ function JudgeWorkspaceContent() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="tabular-num font-display text-3xl text-white">
+                    <p className="font-mono text-xl font-semibold">
                       {scoredStats.pct !== null ? `${scoredStats.pct.toFixed(1)}%` : '—'}
                     </p>
                     {scoredStats.max > 0 && (
@@ -1044,18 +1041,23 @@ function JudgeWorkspaceContent() {
 
                 {/* Per-Criterion Sliders + Skip Toggle */}
                 <div className="space-y-3">
-                  {activeRound.criteria.map((crit) => {
+                  {activeRound.criteria.map((crit,index) => {
                     const value = scores[crit.id];
                     const skipped = value === null;
+                    function adjust(delta:number){
+                      setEdited(true);
+                      setScores(curr=>({...curr,[crit.id]:Math.max(0,Math.min(crit.maxScore,Number(((curr[crit.id]??0)+delta).toFixed(2))))}));
+                    }
                     const step = Number.isInteger(crit.maxScore) && crit.maxScore >= 5 ? 1 : 0.5;
                     return (
                       <div
                         key={crit.id}
-                        className="panel p-4"
+                        className="neo-card criterion p-4"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-3">
+                          <Mark index={index}/>
                           <div className="min-w-0 flex-1">
-                            <p className="font-semibold text-white">{crit.name}</p>
+                            <p className="font-semibold text-[#111111]">{crit.name}</p>
                             <p className="tabular-num font-mono text-xs text-muted">Max {crit.maxScore} pts</p>
                           </div>
 
@@ -1071,8 +1073,8 @@ function JudgeWorkspaceContent() {
                               })}
                               className={`rounded-full border px-3 py-1 text-xs font-semibold ${
                                 skipped
-                                  ? 'border-white bg-white text-black'
-                                  : 'border-outline bg-pill-dark text-muted hover:text-white'
+                                  ? 'border-[#111111] bg-signal text-[#111111]'
+                                  : 'border-outline bg-raised text-[#57534E] hover:text-[#111111]'
                               }`}
                             >
                               {skipped ? 'Undo skip' : 'Skip'}
@@ -1081,25 +1083,8 @@ function JudgeWorkspaceContent() {
                         </div>
 
                         {!skipped ? (
-                          <div className="mt-4 flex items-center gap-3">
-                            <input
-                              type="range"
-                              aria-label={`${crit.name} slider`}
-                              min={0}
-                              max={crit.maxScore}
-                              step={step}
-                              disabled={!isRoundEditable || submitting || dictating}
-                              value={value ?? 0}
-                              aria-valuetext={value===undefined?'Unscored':String(value)}
-                              onChange={(e) =>
-                                setScores((curr) => ({
-                                  ...curr,
-                                  [crit.id]: Math.min(crit.maxScore, Math.max(0, Number(e.target.value))),
-                                }))
-                              }
-                              className="h-2 flex-1 cursor-pointer border-0 bg-transparent p-0 accent-white"
-                            />
-                            <input
+                          <div className="score-inputs">
+                            <label><input
                               type="number"
                               aria-label={`${crit.name} numeric score`}
                               min={0}
@@ -1118,8 +1103,27 @@ function JudgeWorkspaceContent() {
                                   return next;
                                 });
                               }}
-                              className="tabular-num w-20 bg-raised py-2 text-center font-mono text-sm font-semibold text-white"
+                              className="tabular-num w-20 bg-raised py-2 text-center font-mono text-sm font-semibold text-[#111111]"
+                            /> / {crit.maxScore}</label>
+                            <button type="button" className="neo-btn" aria-label={"Decrease "+crit.name} disabled={!isRoundEditable || submitting || dictating} onClick={()=>adjust(-step)}>-</button>
+                            <input
+                              type="range"
+                              aria-label={`${crit.name} slider`}
+                              min={0}
+                              max={crit.maxScore}
+                              step={step}
+                              disabled={!isRoundEditable || submitting || dictating}
+                              value={value ?? 0}
+                              aria-valuetext={value===undefined?'Unscored':String(value)}
+                              onChange={(e) =>
+                                setScores((curr) => ({
+                                  ...curr,
+                                  [crit.id]: Math.min(crit.maxScore, Math.max(0, Number(e.target.value))),
+                                }))
+                              }
+                              className="h-2 flex-1 cursor-pointer border-0 bg-transparent p-0 accent-signal"
                             />
+                            <button type="button" className="neo-btn" aria-label={"Increase "+crit.name} disabled={!isRoundEditable || submitting || dictating} onClick={()=>adjust(+step)}>+</button>
                           </div>
                         ) : (
                           <p className="mt-3 text-xs text-muted">
@@ -1132,8 +1136,8 @@ function JudgeWorkspaceContent() {
                 </div>
 
                 {/* 1-Tap Quick Feedback Chips */}
-                <details className="panel p-4">
-                  <summary className="text-sm font-medium">Optional feedback{canRecordVoice?' and audio':''}</summary>
+                <details className="neo-card-flat px-4 py-1">
+                  <summary className="text-sm font-medium">Optional feedback</summary>
                   <div className="flex flex-wrap gap-2">
                     {[...POSITIVE_CHIPS, ...NEGATIVE_CHIPS].map((chip) => {
                       const active = quickTags.includes(chip);
@@ -1154,7 +1158,7 @@ function JudgeWorkspaceContent() {
                               ? isPositive
                                 ? 'border-emerald/50 bg-emerald-dim text-emerald-ink'
                                 : 'border-rose/50 bg-rose-dim text-rose'
-                              : 'border-outline bg-raised text-muted hover:text-white'
+                              : 'border-outline bg-raised text-[#57534E] hover:text-[#111111]'
                           }`}
                         >
                           {chip}
@@ -1176,12 +1180,10 @@ function JudgeWorkspaceContent() {
                     />
                   </label>
 
+                </details>
                   {(canRecordVoice || Boolean(existingTeamEval?.voiceAudioUrl)) && (
-                    <div className="mt-4 rounded-control border border-outline bg-raised p-3.5">
+                    <div className="mt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] uppercase tracking-wider text-muted">
-                          Voice Note (Optional, max 30s)
-                        </span>
                         {existingTeamEval?.voiceAudioUrl && !voiceBlob && !recording && (
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-ink">
                             <Volume2 size={12} />
@@ -1192,27 +1194,10 @@ function JudgeWorkspaceContent() {
 
                       {canRecordVoice && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          {recording ? (
-                            <button
-                              type="button"
-                              onClick={stopVoiceRecording}
-                              className="inline-flex items-center gap-2 rounded-full border border-rose/50 bg-rose-dim px-3.5 py-2 text-xs font-semibold text-rose"
-                            >
-                              <Square size={13} />
-                              Stop Recording ({String(recordSeconds).padStart(2, '0')}s / {MAX_VOICE_SECONDS}s)
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={!isRoundEditable || submitting || dictating}
-                              onClick={() => { void startVoiceRecording(); }}
-                              className="btn min-h-9 px-3.5 py-1.5 text-xs"
-                            >
-                              <Mic size={14} className="text-white" />
-                              {voiceBlob || existingTeamEval?.voiceAudioUrl ? 'Re-record Voice Note' : 'Record Voice Note (max 30s)'}
-                            </button>
-                          )}
-
+                          <Recorder stream={recording?mediaStreamRef.current:null} seconds={recordSeconds}
+                            disabled={!isRoundEditable || submitting || dictating}
+                            hasAudio={Boolean(voiceBlob || existingTeamEval?.voiceAudioUrl)}
+                            begin={startVoiceRecording} stop={stopVoiceRecording}/>
                           {voiceBlob && !recording && (
                             <button
                               type="button"
@@ -1238,7 +1223,6 @@ function JudgeWorkspaceContent() {
                       {voiceError && <p className="mt-2 text-xs text-rose">{voiceError}</p>}
                     </div>
                   )}
-                </details>
                 {isRoundEditable && <p role="status" className="text-sm text-secondary">
                   {outOfRange?'Enter a value from zero to the maximum shown.':unanswered?'Score or skip each remaining criterion.':!scoredStats.scoredCount?'Enter at least one score.':''}
                 </p>}
@@ -1252,8 +1236,8 @@ function JudgeWorkspaceContent() {
                   {submitting
                     ? 'Saving evaluation…'
                     : isOnline
-                      ? 'Submit evaluation'
-                      : 'Save Offline to Device Queue'}
+                      ? 'Submit & scan next QR →'
+                      : 'Save offline & scan next QR →'}
                 </button>
               </div>
             ) : (
@@ -1407,7 +1391,7 @@ function JudgeWorkspaceContent() {
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1 rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs font-medium text-white">
+                          <span className="inline-flex items-center gap-1 rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs font-medium text-[#111111]">
                             <MapPin size={11} />
                             {team.tableNumber}
                           </span>
@@ -1415,7 +1399,7 @@ function JudgeWorkspaceContent() {
                         <button
                           type="button"
                           onClick={() => openTeamForScoring(team)}
-                          className="mt-2 block max-w-full truncate text-left text-base font-semibold text-white after:absolute after:inset-0 after:rounded-[inherit]"
+                          className="mt-2 block max-w-full truncate text-left text-base font-semibold text-[#111111] after:absolute after:inset-0 after:rounded-[inherit]"
                         >
                           {team.name}
                         </button>
@@ -1425,7 +1409,7 @@ function JudgeWorkspaceContent() {
                       <div className="shrink-0 text-right">
                         {!isMentor ? (
                           hasQueuedOffline ? (
-                            <span className="pill border-outline-strong bg-elevated font-mono text-xs text-white">
+                            <span className="pill border-[#111111] bg-[#fff2d5] font-mono text-xs text-[#803600]">
                               <UploadCloud size={12} />
                               {syncingOutbox ? 'Syncing...' : 'Saved offline — queued'}
                             </span>
@@ -1438,7 +1422,7 @@ function JudgeWorkspaceContent() {
                             <span className="pill font-mono text-xs text-muted">Score →</span>
                           )
                         ) : teamMentorNotesCount > 0 ? (
-                          <span className="pill border-outline-strong bg-elevated font-mono text-xs text-white">
+                          <span className="pill border-[#111111] bg-elevated font-mono text-xs text-[#111111]">
                             <UserCheck size={12} />
                             {teamMentorNotesCount} logged
                           </span>
@@ -1459,7 +1443,7 @@ function JudgeWorkspaceContent() {
               <div className="panel border-outline-strong bg-raised p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="font-mono text-xs font-semibold uppercase tracking-wider text-white">
+                    <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#111111]">
                       Pending Offline Queue ({outbox.length})
                     </p>
                     <p className="mt-1 text-xs text-muted">
@@ -1482,7 +1466,7 @@ function JudgeWorkspaceContent() {
                       key={item.id}
                       className="flex items-center justify-between gap-2 rounded-lg border border-outline bg-card px-3 py-2 text-xs"
                     >
-                      <span className="truncate font-semibold text-white">
+                      <span className="truncate font-semibold text-[#111111]">
                         {item.teamName} ({item.tableNumber}) • R{item.roundNumber}
                       </span>
                       <span className="shrink-0 font-mono text-[11px] text-secondary">
@@ -1496,8 +1480,8 @@ function JudgeWorkspaceContent() {
             {!isMentor ? (
               myEvaluations.length === 0 ? (
                 <div className="panel p-10 text-center">
-                  <ClipboardCheck className="mx-auto mb-3 text-white" size={30} />
-                  <h2 className="text-lg font-semibold text-white">No teams scored yet</h2>
+                  <ClipboardCheck className="mx-auto mb-3 text-[#111111]" size={30} />
+                  <h2 className="text-lg font-semibold text-[#111111]">No teams scored yet</h2>
                   <p className="mt-2 text-sm text-muted">
                     Scan a table QR or pick a team to submit your first evaluation.
                   </p><button className="btn-primary mt-4" onClick={()=>setTab('finder')}>Find a team</button>
@@ -1513,11 +1497,11 @@ function JudgeWorkspaceContent() {
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-sm font-semibold text-white">
+                            <span className="font-mono text-sm font-semibold text-[#111111]">
                               #{ev.serialNumber}
                             </span>
                             {(ev.tableNumber ?? team?.tableNumber) && (
-                              <span className="rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs text-white">
+                              <span className="rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs text-[#111111]">
                                 {ev.tableNumber ?? team?.tableNumber}
                               </span>
                             )}
@@ -1525,7 +1509,7 @@ function JudgeWorkspaceContent() {
                               Round {ev.roundNumber}
                             </span>
                           </div>
-                          <h3 className="mt-2 font-semibold text-white">{ev.teamName ?? team?.name ?? 'Team'}</h3>
+                          <h3 className="mt-2 font-semibold text-[#111111]">{ev.teamName ?? team?.name ?? 'Team'}</h3>
                         </div>
 
                         <div className="text-right">
@@ -1577,8 +1561,8 @@ function JudgeWorkspaceContent() {
               )
             ) : myNotes.length === 0 ? (
               <div className="panel p-10 text-center">
-                <UserCheck className="mx-auto mb-3 text-white" size={30} />
-                <h2 className="text-lg font-semibold text-white">No mentor check-ins yet</h2>
+                <UserCheck className="mx-auto mb-3 text-[#111111]" size={30} />
+                <h2 className="text-lg font-semibold text-[#111111]">No mentor check-ins yet</h2>
                 <p className="mt-2 text-sm text-muted">
                   Scan a table QR or choose a team to log your first mentorship check-in.
                 </p><button className="btn-primary mt-4" onClick={()=>setTab('finder')}>Find a team</button>
@@ -1592,9 +1576,9 @@ function JudgeWorkspaceContent() {
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-semibold text-white">#{index + 1}</span>
+                          <span className="font-mono text-sm font-semibold text-[#111111]">#{index + 1}</span>
                           {team && (
-                            <span className="rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs text-white">
+                            <span className="rounded border border-outline bg-raised px-2 py-0.5 font-mono text-xs text-[#111111]">
                               {team.tableNumber}
                             </span>
                           )}
@@ -1602,7 +1586,7 @@ function JudgeWorkspaceContent() {
                             Round {mn.roundNumber}
                           </span>
                         </div>
-                        <h3 className="mt-2 font-semibold text-white">{team?.name ?? 'Team'}</h3>
+                        <h3 className="mt-2 font-semibold text-[#111111]">{team?.name ?? 'Team'}</h3>
                       </div>
                       <span className={`pill border text-[11px] font-semibold ${statusInfo.activeCls}`}>
                         {statusInfo.label}

@@ -99,7 +99,7 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await page.emulateMedia({reducedMotion:'reduce'});
   await visit('/login');
   await widths();
-  assert.equal(await page.locator('.panel').evaluate(el => getComputedStyle(el).animationName), 'none');
+  assert.equal(await page.locator('.hm-auth .neo-card:not(.pass)').evaluate(el => getComputedStyle(el).animationName), 'none');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await widths();
   await page.setViewportSize({ width: 360, height: 440 });
@@ -110,9 +110,13 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await checkToggle(page, 'abc123');
   await submit.click();
   await page.waitForURL('**/organizer/setup');
-  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.locator('.phase nav a[aria-current=page]').waitFor();
   await page.getByRole('navigation', { name: 'Organizer console' }).waitFor();
-  await page.getByRole('button',{name:'Close navigation'}).click();
+  assert.equal(await page.locator('.phase nav a').count(),4);
+  await page.getByRole('button',{name:'Collapse navigation'}).press('Enter');
+  assert.equal(await page.locator('.phase nav').isVisible(),false);
+  await page.getByRole('button',{name:'Expand navigation'}).press('Enter');
+  assert.equal(await page.locator('.phase nav').isVisible(),true);
   await page.getByTitle('Open Quick-Start Guide').click();
   await page.getByRole('dialog',{name:'Quick-Start Guide'}).waitFor();
   assert.ok(await page.getByRole('dialog',{name:'Quick-Start Guide'}).evaluate(el=>el.contains(document.activeElement)));
@@ -120,18 +124,14 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await page.getByRole('dialog',{name:'Quick-Start Guide'}).waitFor({state:'hidden'});
   assert.ok(await page.getByTitle('Open Quick-Start Guide').evaluate(el=>el===document.activeElement));
   await widths(false);
-  const collapse = page.getByRole('button', {name:'Collapse navigation'});
-  await collapse.focus();
-  await page.keyboard.press('Enter');
-  await page.getByRole('button',{name:'Expand navigation'}).waitFor();
+  await page.getByRole('link',{name:'Live Floor',exact:true}).press('Enter');
+  await page.waitForURL('**/organizer/floor');
+  await page.getByText('Set up a hackathon',{exact:true}).waitFor();
   await page.getByRole('link',{name:'Judges & Mentors', exact:true}).click();
   await page.waitForURL('**/organizer/judges');
   await page.reload();
-  const expand = page.getByRole('button',{name:'Expand navigation'});
-  await expand.waitFor();
+  await page.locator('.console-tools a[aria-current=page]').waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),2560);
-  if (process.env.HM_REVIEW) await page.screenshot({path:process.env.HM_REVIEW+'/2560-compact.png'});
-  await expand.click();
   await page.getByRole('link',{name:'Setup & Teams',exact:true}).click();
   await page.waitForURL('**/organizer/setup');
   await page.reload();
@@ -172,15 +172,28 @@ test('role logins, QR destinations and authentication layouts', async t => {
   });
   const pinHash = await apiRequire('bcryptjs').hash('ABC234', 10);
   await mongoose.model('Team').create({ hackathonId: event.id, teamCode: 'TEAM42', name: 'Test team', tableNumber: '1', pinHash });
-  for (const route of ['setup', 'judges', 'leaderboard', 'certificates']) {
+  for (const route of ['setup', 'floor', 'judges', 'leaderboard', 'certificates']) {
     await visit('/organizer/' + route);
     await page.getByRole('navigation', { name: 'Organizer console' }).waitFor();
+    if(route==='floor'){
+      await page.getByRole('button',{name:/Needs judge \(1\)/i}).click();
+      await page.locator('.tile').click();
+      await page.getByRole('dialog',{name:'Test team'}).waitFor();
+      await page.keyboard.press('Escape');
+    }
     await widths(false);
   }
   await visit('/team/login?t=TEAM42');
   assert.equal(await page.locator('[name=teamCode]').inputValue(),'TEAM42');
   await widths();
   await page.locator('[name=teamCode]').fill('team42');
+  const keyField=page.locator('[name=pin]');
+  await keyField.focus();
+  await page.keyboard.insertText('abc234');
+  assert.equal(await keyField.inputValue(),'ABC234');
+  assert.equal(await page.locator('.keycaps span').count(),6);
+  await keyField.press('Backspace');
+  assert.equal(await keyField.inputValue(),'ABC23');
   await checkToggle(page, 'ABC234');
   await submit.click();
   await page.waitForURL('**/team/scorecard');
@@ -218,23 +231,29 @@ test('role logins, QR destinations and authentication layouts', async t => {
     if (isJudge) {
       const score=page.locator('input[type=number]').first();
       assert.equal(await score.inputValue(),'');
-      const send=page.getByRole('button',{name:'Submit evaluation'});
+      const send=page.getByRole('button',{name:/Submit & scan next QR/i});
       assert.ok(await send.isDisabled());
+      await page.getByRole('button',{name:'Start pitch timer'}).click();
+      await page.getByRole('button',{name:'Pause pitch timer'}).click();
+      await page.getByRole('button',{name:'Increase Demo'}).click();
+      assert.equal(await score.inputValue(),'1');
+      await page.getByRole('button',{name:'Decrease Demo'}).click();
+      assert.equal(await score.inputValue(),'0');
       await score.fill('101');
       assert.ok(await send.isDisabled());
       await score.fill('77');
       assert.ok(await send.isEnabled());
-      await page.getByText('Optional feedback and audio',{exact:true}).click();
+      await page.getByText('Optional feedback',{exact:true}).click();
       await page.evaluate(() => {
         navigator.mediaDevices.getUserMedia = async () => {
           throw new DOMException('Permission denied', 'NotAllowedError');
         };
       });
-      await page.getByRole('button',{name:'Record Voice Note (max 30s)'}).click();
+      await page.getByRole('button',{name:/Hold to record 30s voice note/i}).click();
       await page.getByText(/Microphone permission was denied/).waitFor();
       assert.equal(await score.inputValue(),'77');
       await page.getByPlaceholder('What should the team keep or improve?').fill('Show the test results.');
-      await page.getByText('Optional feedback and audio',{exact:true}).click();
+      await page.getByText('Optional feedback',{exact:true}).click();
       await score.focus();
       assert.ok(await score.evaluate(el=>getComputedStyle(el).outlineStyle!=='none'||getComputedStyle(el).boxShadow!=='none'));
       page.once('dialog',dialog=>dialog.dismiss());
@@ -243,7 +262,8 @@ test('role logins, QR destinations and authentication layouts', async t => {
     }
     else await page.locator('textarea').first().fill('Check the demo');
     await page.context().setOffline(true);
-    await page.getByText(isJudge ? 'Save Offline to Device Queue' : 'Save Check-In to Offline Queue', { exact: true }).click();
+    await page.getByText(isJudge ? 'Save offline & scan next QR →' : 'Save Check-In to Offline Queue', { exact: true }).click();
+    if(isJudge) await page.getByRole('button',{name:'Close QR scanner'}).click();
     await page.getByText(/device queue|queued check-in/i).first().waitFor();
     const model = mongoose.model(isJudge ? 'Evaluation' : 'MentorNote');
     assert.equal(await model.countDocuments(), 0);

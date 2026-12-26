@@ -9,6 +9,9 @@ export default function SecretInput({ label, ...props }: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [visible, setVisible] = useState(false);
+  const keys = props.name === 'pin';
+  const value = String(props.value ?? '');
+  const [caret,setCaret] = useState(0);
   const Icon = visible ? EyeOff : Eye;
 
   function toggle() {
@@ -25,8 +28,17 @@ export default function SecretInput({ label, ...props }: Props) {
   return (
     <div>
       <label className="label" htmlFor={id}>{label}</label>
-      <div className="hm-secret">
-        <input {...props} ref={input} id={id} type={visible ? 'text' : 'password'}
+      <div className={keys?'hm-secret keys':'hm-secret'}>
+        {keys && <div className="keycaps" aria-hidden="true">{Array.from({length:6},(_,i)=>
+          <span key={i} className={Math.min(caret,5)===i?'current':''}>{value[i] && (visible?value[i]:'•')}</span>)}</div>}
+        <input {...props}
+          onSelect={e=>setCaret(e.currentTarget.selectionStart ?? 0)}
+          onClick={e=>{
+            if (!keys) return;
+            const rect=e.currentTarget.getBoundingClientRect();
+            const index=Math.min(value.length,Math.floor((e.clientX-rect.left)*6/rect.width));
+            e.currentTarget.setSelectionRange(index,index);
+          }} ref={input} id={id} type={visible ? 'text' : 'password'}
           autoCorrect="off" autoCapitalize="none" spellCheck={false} />
         <button type="button" title={`${visible ? 'Hide' : 'Show'} ${label}`} aria-controls={id} aria-label={`${visible ? 'Hide' : 'Show'} ${label}`}
           onPointerDown={event => event.preventDefault()} onClick={toggle}>
