@@ -55,7 +55,7 @@ Most college hackathons run on spreadsheets, clipboards, and black-box judging:
 * **Anonymized AI Feedback & GitHub Auto-Audit:** Structures judge comments and voice notes into *What Worked Well*, *Where Marks Were Cut*, and *Next Steps* (with automatic judge-name redaction), paired with an SSRF-hardened GitHub repository and live-deployment audit.
 * **Scorecard Summary & Official Certificates:** Download a clean Scorecard Summary PDF plus individual per-member **Official Event Certificates (PNG / PDF)** rendered at native resolution onto the organizer's uploaded template.
 
-### 4. Native Companion App (`apps/mobile`)
+### 4. Native Companion App (`mobile`)
 * Optional Expo React Native (SDK 54) companion app sharing the exact `v2` API contract, featuring native `expo-camera` QR scanning, `expo-av` audio recording, `expo-secure-store` auth, and multi-round `expo-sqlite` (`outbox_queue_v2`) offline synchronization.
 
 ---
@@ -72,13 +72,13 @@ Most college hackathons run on spreadsheets, clipboards, and black-box judging:
            └─────────────────────────────┼─────────────────────────────┘
                                          ▼
                    ┌───────────────────────────────────────────┐
-                   │   apps/web — Next.js 16 (App Router PWA)  │
+                   │   frontend — Next.js 16 (App Router PWA)  │
                    │   Hosted on Vercel · Tailwind · jsPDF     │
                    └─────────────────────┬─────────────────────┘
                                          │ HTTPS REST + JWT
                                          ▼
                    ┌───────────────────────────────────────────┐
-                   │   apps/api — Express 5 + TypeScript API   │
+                   │   backend — Express 5 + TypeScript API   │
                    │   Hosted on Render · Zod · Fair Math      │
                    └──┬───────────┬─────────────┬───────────┬──┘
                       │           │             │           │
@@ -107,11 +107,11 @@ Most college hackathons run on spreadsheets, clipboards, and black-box judging:
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Web Frontend (`apps/web`)** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 3, Lucide Icons, jsPDF, QRCode, jsQR, PapaParse, IndexedDB, Web App Manifest (PWA) |
-| **Backend API (`apps/api`)** | Node.js (≥ 22), Express 5, TypeScript, Mongoose 8, MongoDB + GridFS, Zod 4, JWT, bcryptjs, Nodemailer, csv-parse, `ipaddr.js` |
+| **Web Frontend (`frontend`)** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 3, Lucide Icons, jsPDF, QRCode, jsQR, PapaParse, IndexedDB, Web App Manifest (PWA) |
+| **Backend API (`backend`)** | Node.js (≥ 22), Express 5, TypeScript, Mongoose 8, MongoDB + GridFS, Zod 4, JWT, bcryptjs, Nodemailer, csv-parse, `ipaddr.js` |
 | **AI & Integrations** | Gemini API & Groq API (structured feedback & voice transcription), GitHub REST API (SSRF-protected repo audit), SMTP Email Scheduler |
-| **Mobile Companion (`apps/mobile`)** | Expo SDK 54, React Native 0.81, Expo Router, NativeWind, Expo SQLite, Expo Camera, Expo AV, Expo Secure Store, TanStack Query |
-| **Testing & Hosting** | Node Test Runner + `mongodb-memory-server` (14 integration/unit tests), Vercel (`apps/web`), Render (`apps/api`), MongoDB Atlas |
+| **Mobile Companion (`mobile`)** | Expo SDK 54, React Native 0.81, Expo Router, NativeWind, Expo SQLite, Expo Camera, Expo AV, Expo Secure Store, TanStack Query |
+| **Testing & Hosting** | Node Test Runner + `mongodb-memory-server` (28 integration/unit tests and three browser suites), Vercel (`frontend`), Render (`backend`), MongoDB Atlas |
 
 ---
 
@@ -119,27 +119,26 @@ Most college hackathons run on spreadsheets, clipboards, and black-box judging:
 
 ```text
 HACKMATE/
-├── apps/
-│   ├── api/
-│   │   ├── src/
-│   │   │   ├── config/          # MongoDB connection
-│   │   │   ├── middleware/      # JWT auth, role guards, Zod validation
-│   │   │   ├── models/          # Hackathon, Team, Judge, Evaluation, MentorNote, TeamReport
-│   │   │   ├── routes/          # auth, organizer, organizerRounds, judge, team
-│   │   │   └── services/        # scoring, normalization, coverage, aiFeedback, githubAudit,
-│   │   │                        # certificate, email, teamImport, teamCredentials, migrations
-│   │   └── test/                # 14 unit & MongoDB integration tests
-│   ├── web/
-│   │   ├── public/icons/        # PWA icon assets
-│   │   └── src/
-│   │       ├── app/
-│   │       │   ├── organizer/   # setup, judges, leaderboard, certificates
-│   │       │   ├── judge/       # login (2-step email discovery) & offline PWA workspace
-│   │       │   ├── team/        # private login & scorecard / certificate downloads
-│   │       │   └── manifest.ts  # Installable PWA manifest
-│   │       ├── components/      # Sidebar, QrScannerModal
-│   │       └── lib/             # api, roster, offlineJudge (IndexedDB), certificate canvas
-│   └── mobile/                  # Optional Expo React Native v2 companion app
+├── backend/
+│   ├── src/
+│   │   ├── config/          # MongoDB connection
+│   │   ├── middleware/      # JWT auth, role guards, Zod validation
+│   │   ├── models/          # Hackathon, Team, Judge, Evaluation, MentorNote, TeamReport
+│   │   ├── routes/          # auth, organizer, organizerRounds, judge, team
+│   │   └── services/        # scoring, normalization, coverage, aiFeedback, githubAudit,
+│   │                        # certificate, email, teamImport, teamCredentials, migrations
+│   └── test/                # Unit & MongoDB integration tests
+├── frontend/
+│   ├── public/icons/        # PWA icon assets
+│   └── src/
+│       ├── app/
+│       │   ├── organizer/   # setup, judges, leaderboard, certificates
+│       │   ├── judge/       # login (2-step email discovery) & offline PWA workspace
+│       │   ├── team/        # private login & scorecard / certificate downloads
+│       │   └── manifest.ts  # Installable PWA manifest
+│       ├── components/      # Sidebar, QrScannerModal
+│       └── lib/             # api, roster, offlineJudge (IndexedDB), certificate canvas
+├── mobile/                  # Optional Expo React Native v2 companion app
 └── packages/
     └── shared/                  # Shared constants and TypeScript contracts
 ```
@@ -158,15 +157,15 @@ HACKMATE/
 git clone [https://github.com/RUDRO-PRO/HACKMATE.git](https://github.com/RUDRO-PRO/HACKMATE.git)
 cd HACKMATE
 
-npm --prefix apps/api install
-npm --prefix apps/web install
+npm --prefix backend install
+npm --prefix frontend install
 # Optional (mobile companion only):
-npm --prefix apps/mobile install
+npm --prefix mobile install
 ```
 
 ### 2. Configure Environment Variables
 
-#### Backend (`apps/api/.env`)
+#### Backend (`backend/.env`)
 ```env
 PORT=5000
 # Optional number of trusted reverse proxies. Direct connections default to 0, Render to 1.
@@ -174,7 +173,8 @@ PORT=5000
 MONGO_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/hackmate
 JWT_SECRET=<generate-a-strong-64-char-secret>
 TEAM_CREDENTIALS_KEY=<generate-a-64-char-hex-key-for-AES-PIN-encryption>
-TEAM_PORTAL_URL=http://localhost:3000/team/login
+TEAM_PORTAL_URL=https://hackmate-tech.vercel.app/team/login
+CERTIFICATE_PUBLIC_ORIGIN=https://hackmate-tech.vercel.app
 
 # Optional — AI Feedback & Voice Transcription
 GEMINI_API_KEY=
@@ -198,12 +198,12 @@ EMAIL_FROM=
 > ```
 > Keep `TEAM_CREDENTIALS_KEY` constant in production so previously imported team PINs remain decryptable for organizer credential exports.
 
-#### Web Frontend (`apps/web/.env.local`)
+#### Web Frontend (`frontend/.env.local`)
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:5000
 ```
 
-#### Mobile Companion (`apps/mobile/.env`) *(optional)*
+#### Mobile Companion (`mobile/.env`) *(optional)*
 ```env
 EXPO_PUBLIC_API_URL=http://localhost:5000
 ```
@@ -212,24 +212,38 @@ EXPO_PUBLIC_API_URL=http://localhost:5000
 
 ```bash
 # Terminal 1 — Start Express API (http://localhost:5000)
-npm --prefix apps/api run dev
+npm --prefix backend run dev
 
 # Terminal 2 — Start Next.js Web App (http://localhost:3000)
-npm --prefix apps/web run dev
+npm --prefix frontend run dev
 ```
 
 ### 4. Typecheck, Build & Test
 
 ```bash
-# Backend typecheck, build, and 14-test suite (uses mongodb-memory-server)
-npm --prefix apps/api run typecheck
-npm --prefix apps/api run build
-npm --prefix apps/api test
+# Backend typecheck, build, and 28-test suite (uses mongodb-memory-server)
+npm --prefix backend run typecheck
+npm --prefix backend run build
+npm --prefix backend test
 
 # Frontend typecheck and production build
-npm --prefix apps/web run typecheck
-npm --prefix apps/web run build
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+
+# Run these against the local builds with Playwright Chromium installed.
+# To use an installed Microsoft Edge in PowerShell, set $env:BROWSER_CHANNEL='msedge'.
+npm --prefix frontend run test:auth
+npm --prefix frontend run test:certificates
+npm --prefix frontend run test:simulation
 ```
+
+### Event history and recovery
+
+Open **Events Archive / History** in the organizer console to download an encrypted, versioned JSON snapshot. The snapshot includes credentials, drafts, assignments, evaluations, mentor feedback, audit history, team reports, certificate records, custom fonts and stored artwork and audio. Regenerate temporary ZIPs and background jobs from the restored event. Keep the file private and retain the original organizer account and encryption key. The maximum JSON upload is 128 MB. Use a MongoDB replica set or Atlas with transaction support.
+
+Restore creates a new event with the original lifecycle state and PINs, new team codes and verification links, and no scheduled email. Reprint credentials for that copy. Restoring never replaces an existing event. Archive only published events. The archive preserves read-only standings, CSV and PDF exports, private scorecards and original certificate links. Keep the verification domain and database available.
+
+For deployment, set the public origins above to the actual HTTPS web host and set the web and mobile API URLs to the HTTPS backend origin. Keep the shared package available to each build. Monitor `GET /health` for uptime, database connectivity and ping latency. It returns HTTP 503 when the database cannot be reached.
 
 ---
 
@@ -239,6 +253,7 @@ npm --prefix apps/web run build
 | :--- | :--- | :--- |
 | **Health** | `GET /health` | Lightweight keep-alive & uptime probe |
 | **Auth** | `POST /api/auth/organizer/register`, `/login`, `/team/login` | Organizer & private team authentication |
+| **Recovery** | `GET .../backup`, `POST /api/organizer/restore`, `GET /api/organizer/history`, `POST .../archive` | Organizer-only snapshot, restore into a new event, and read-only history |
 | **Organizer Setup** | `POST/GET /api/organizer/hackathons`, `PATCH .../rounds`, `PATCH .../active-round`, `PATCH .../go-live` | Event setup, multi-round config, and lifecycle transitions |
 | **Team Roster** | `POST/GET/DELETE .../teams`, `POST .../teams/bulk` | Flexible CSV import, encrypted PIN export, single/bulk cleanup |
 | **Staff** | `POST/GET .../staff`, `DELETE .../staff/:staffId` | Judge & Mentor invites, activity stats, revocation |
@@ -251,8 +266,8 @@ npm --prefix apps/web run build
 
 ## Production Deployment
 
-* **Web (`apps/web`):** Deployed on **Vercel** with Root Directory set to `apps/web` and `NEXT_PUBLIC_API_URL` pointed to the live Render backend.
-* **API (`apps/api`):** Deployed on **Render** with Root Directory set to `apps/api`, Build Command `npm install && npm run build`, and Start Command `npm start`.
+* **Web (`frontend`):** Deployed on **Vercel** with Root Directory set to `frontend` and `NEXT_PUBLIC_API_URL` pointed to the live Render backend.
+* **API (`backend`):** Deployed on **Render** with Root Directory set to `backend`, Build Command `npm install && npm run build`, and Start Command `npm start`.
 * **Cold-Start Prevention (Free Tier):** Point a free uptime monitor (such as UptimeRobot) at `GET https://hackmate-ti3h.onrender.com/health` every 10 minutes during hackathon hours to eliminate free-tier cold starts.
 
 ---

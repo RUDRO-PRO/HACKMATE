@@ -2,7 +2,7 @@ export const POSITIVE_CHIPS = ['Clean UI', 'Strong Pitch', 'Live Demo'] as const
 export const NEGATIVE_CHIPS = ['Backend Crashed', 'Not Deployed', 'Weak Pitch'] as const;
 
 export const CERTIFICATE_FIELD_KEYS = [
-  'participantName', 'teamName', 'eventName', 'rank', 'projectTitle', 'problemStatement', 'track', 'date',
+  'participantName', 'teamName', 'eventName', 'rank', 'projectTitle', 'problemStatement', 'track', 'date', 'award', 'verificationId', 'qr',
 ] as const;
 
 export function defaultCertificateFields(baseWidth = 1600) {
@@ -16,7 +16,21 @@ export function defaultCertificateFields(baseWidth = 1600) {
     { key: 'problemStatement', enabled: false, xPercent: 50, yPercent: 70, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
     { key: 'track', enabled: false, xPercent: 50, yPercent: 62, fontSize: px(24), color: '#444444', align: 'center', fontWeight: 'normal' },
     { key: 'rank', enabled: false, xPercent: 50, yPercent: 74, fontSize: px(28), color: '#111111', align: 'center', fontWeight: 'bold' },
+    { key: 'award', enabled: false, xPercent: 50, yPercent: 37, fontSize: px(36), color: '#111111', align: 'center', fontWeight: 'bold' },
+    { key: 'verificationId', enabled: false, xPercent: 50, yPercent: 93, fontSize: px(18), color: '#111111', align: 'center', fontWeight: 'normal' },
+    { key: 'qr', enabled: false, xPercent: 88, yPercent: 84, fontSize: px(18), color: '#111111', align: 'center', fontWeight: 'normal' },
     { key: 'date', enabled: false, xPercent: 50, yPercent: 83, fontSize: px(24), color: '#555555', align: 'center', fontWeight: 'normal' },
   ] as const;
-  return [...fields];
+  return fields.map(f => ({ ...f, widthPercent: f.key === 'qr' ? 14 : 74,
+    heightPercent: f.key === 'qr' ? 20 : f.key === 'participantName' ? 12 : 7,
+    maxFontSize: f.fontSize, minFontSize: Math.max(6, Math.round(f.fontSize * .45)),
+    letterSpacing: 0, italic: false, lineHeight: 1.15, fontFamily: 'Inter' }));
+}
+
+export const certificateFonts = {
+  Elegant: ['Playfair Display', 'Cormorant Garamond'], Traditional: ['Libre Baskerville', 'Cinzel'],
+  Modern: ['Inter', 'Montserrat'], Handwritten: ['Great Vibes', 'Allura'], Professional: ['Roboto', 'Lora'],
+};
+export function printWarning(width: number, height: number) {
+  return Math.max(width,height) < 1500 || Math.min(width,height) < 1050;
 }
