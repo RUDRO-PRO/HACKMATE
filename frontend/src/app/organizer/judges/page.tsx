@@ -1,5 +1,6 @@
 'use client';
 import ConfirmationDialog from '@/components/ConfirmationDialog';
+import HackMateLoader from '@/components/HackMateLoader';
 
 import { usePreference, useDraft } from '@/lib/organizerState';
 
@@ -63,8 +64,27 @@ export default function JudgesPage() {
   const [deskQrDataUrl, setDeskQrDataUrl] = useState('');
   const [origin, setOrigin] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const locked = useRef(false);
+
+  useEffect(() => {
+    if (!inviteOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        setInviteOpen(false);
+        setCreated(null);
+        setModalError('');
+        setCopied(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [inviteOpen, busy]);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -135,12 +155,12 @@ export default function JudgesPage() {
     setModalError('');
     setCopied(false);
     if (!Object.values(invitation).some(v => v.length)) setInviteRole(defaultRole);
-    dialog.current?.showModal();
+    setInviteOpen(true);
   }
 
   function closeDialog(): void {
     if (busy) return;
-    dialog.current?.close();
+    setInviteOpen(false);
     setCreated(null);
     setModalError('');
     setCopied(false);
@@ -377,8 +397,8 @@ export default function JudgesPage() {
         {!!needle && <button className="btn" onClick={()=>setStaffQuery('')}>Clear search</button>}
       </div>}
       {loading ? (
-        <div className="panel grid min-h-56 place-items-center">
-          <div className="hm-skeleton" role="status" aria-label="Loading staff"/>
+        <div className="panel grid min-h-56 place-items-center p-6">
+          <HackMateLoader variant="inline" statusText="LOADING STAFF..." />
         </div>
       ) : error && !overview ? null : roleStaff.length === 0 ? (
         <div className="border-t border-outline py-6">
@@ -590,14 +610,19 @@ export default function JudgesPage() {
           setVisible(''); setRefresh(v => v+1);
           setNotice(action.reset?'PIN reset. Previous PIN and sessions are invalid. Reveal the new PIN to share it privately.':'Access revoked. Saved work is preserved.');
         }} />}
-      <dialog
-        ref={dialog}
-        onCancel={(event) => {
-          if (busy) event.preventDefault();
-          else closeDialog();
-        }}
-        aria-labelledby="invite-title"
-      >
+      {inviteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !busy) closeDialog();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="invite-title"
+            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-6 text-[#111111] shadow-[8px_8px_0px_#111111]"
+          >
         <div className="mb-6 flex items-center justify-between gap-3">
           <h2 id="invite-title" className="text-lg font-semibold text-[#111111]">
             Invite Staff &amp; Generate PIN
@@ -744,7 +769,9 @@ export default function JudgesPage() {
         )}
 
         {modalError && <p role="alert" className="error mt-4">{modalError}</p>}
-      </dialog>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

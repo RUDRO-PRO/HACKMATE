@@ -12,6 +12,7 @@ import {
 } from '@/lib/api';
 import { loadImageFromBlob, renderOfficialCertificateCanvas } from '@/lib/certificate';
 import TeamDetails from '@/components/TeamDetails';
+import HackMateLoader from '@/components/HackMateLoader';
 import { teamMembers, type TeamMetadata } from '@hackmate/shared/teamMetadata';
 
 const storageKey = `hackmate.team:${API_BASE}`;
@@ -536,9 +537,9 @@ export default function TeamScorecard() {
 
       {error && data && <p role="alert" className="error">Refresh failed. Showing the last loaded results. {error}</p>}
       {loading && !data ? (
-        <p role="status" className="hm-skeleton panel p-5 text-muted">
-          Loading your private scorecard…
-        </p>
+        <div className="panel grid min-h-48 place-items-center p-6">
+          <HackMateLoader variant="inline" statusText="LOADING YOUR PRIVATE SCORECARD..." />
+        </div>
       ) : error && !data ? (
         <div role="alert" className="error">
           {error}

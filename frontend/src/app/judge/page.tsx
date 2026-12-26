@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import HackMateLoader from '@/components/HackMateLoader';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import DictationButton from '@/components/DictationButton';
+import HackMateLogo from '@/components/HackMateLogo';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import {Mark, PitchClock, Recorder} from './ClipboardTools';
 import QrScannerModal from '@/components/QrScannerModal';
@@ -782,14 +784,10 @@ function JudgeWorkspaceContent() {
 
   if (!session || loading) {
     return (
-      <main className="grid min-h-screen place-items-center bg-surface px-4">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <div className="hm-skeleton" aria-hidden="true"/>
-          <p className="text-sm text-muted">
-            {coldStart ? 'Connecting to your event…' : 'Loading staff workspace…'}
-          </p>
-        </div>
-      </main>
+      <HackMateLoader
+        variant="fullscreen"
+        statusText={coldStart ? 'WAKING LIVE SERVER · ALMOST READY...' : 'LOADING STAFF WORKSPACE...'}
+      />
     );
   }
 
@@ -804,7 +802,9 @@ function JudgeWorkspaceContent() {
       {/* Sticky Mobile-First Header */}
       <header className="sticky top-0 z-20 border-b border-outline bg-surface px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
-          <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <HackMateLogo size={34} className="shrink-0" />
+            <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
@@ -834,6 +834,7 @@ function JudgeWorkspaceContent() {
             <h1 className="mt-1 truncate text-base font-semibold text-[#111111]">
               {bundle?.hackathon.name ?? 'HackMate Staff Workspace'}
             </h1>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -1643,11 +1644,7 @@ function JudgeWorkspaceContent() {
 export default function JudgeWorkspacePage() {
   return (
     <Suspense
-      fallback={
-        <main className="grid min-h-screen place-items-center bg-surface px-4">
-          <div className="hm-skeleton" aria-hidden="true"/>
-        </main>
-      }
+      fallback={<HackMateLoader variant="fullscreen" statusText="LOADING STAFF WORKSPACE..." />}
     >
       <JudgeWorkspaceContent />
     </Suspense>

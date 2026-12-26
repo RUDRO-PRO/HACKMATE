@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Archive, Download, Upload } from 'lucide-react';
 import ConfirmationDialog from '@/components/ConfirmationDialog';
+import HackMateLoader from '@/components/HackMateLoader';
 import {
   api,
   eventPath,
@@ -105,7 +106,13 @@ export default function History() {
       <section className="space-y-3">
         <h2 className="font-display text-xl">Events archive</h2>
         {!history ? (
-          error ? <p className="notice">History unavailable. Refresh history to try again.</p> : <div className="hm-skeleton" role="status" aria-label="Loading history" />
+          error ? (
+            <p className="notice">History unavailable. Refresh history to try again.</p>
+          ) : (
+            <div className="panel grid min-h-40 place-items-center p-5">
+              <HackMateLoader variant="inline" statusText="LOADING ARCHIVE..." />
+            </div>
+          )
         ) : !history.length ? (
           <div className="panel space-y-3 p-5">
             <p>No archived events yet. Completed events will appear here with their final standings.</p>

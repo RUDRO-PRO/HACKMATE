@@ -1,20 +1,54 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { messageOf } from '@/lib/api';
 
 export function Modal({ title, children, close, busy }: { title: string; children: ReactNode; close: () => void; busy?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    const dialog = ref.current;
     const trigger = document.activeElement;
-    dialog?.showModal();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panelRef.current?.focus({ preventScroll: true });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (!busy) close();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
     return () => {
-      dialog?.close();
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, []);
-  return <dialog aria-busy={busy} ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
-    <h2 className="mb-4 text-xl font-semibold">{title}</h2>{children}
-  </dialog>;
+  }, [busy, close]);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) close();
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-busy={busy}
+        aria-label={title}
+        tabIndex={-1}
+        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-6 text-[#111111] shadow-[8px_8px_0px_#111111] outline-none"
+      >
+        <h2 className="mb-4 text-xl font-extrabold text-[#111111]">{title}</h2>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
 }
 
 export default function ConfirmationDialog({ title, description, children, exact, requireReason, close, confirm }: {
@@ -35,11 +69,11 @@ export default function ConfirmationDialog({ title, description, children, exact
       try { await confirm({ confirmation, reason }); close(); }
       catch (err) { setError(messageOf(err)); setBusy(false); }
     }}>
-      <p className="text-sm leading-6 text-secondary">{description}</p>
+      <p className="text-sm leading-6 text-[#57534E]">{description}</p>
       {children}
-      {requireReason && <label className="block">Archive reason<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label>}
-      <label className="block">Type <strong className="whitespace-pre-wrap break-words">{exact}</strong> to confirm
-        <input autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} />
+      {requireReason && <label className="block text-sm font-bold text-[#111111]">Archive reason<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} className="mt-1 border-2 border-[#111111] bg-[#FFFFFF] text-[#111111]" /></label>}
+      <label className="block text-sm font-bold text-[#111111]">Type <strong className="whitespace-pre-wrap break-words">{exact}</strong> to confirm
+        <input autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} className="mt-1 border-2 border-[#111111] bg-[#FFFFFF] text-[#111111]" />
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="flex flex-wrap gap-2"><button type="button" className="btn" disabled={busy} onClick={close}>Cancel</button>

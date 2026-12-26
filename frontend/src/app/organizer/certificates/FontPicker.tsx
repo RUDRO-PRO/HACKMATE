@@ -44,7 +44,7 @@ export function FontPicker({
   path: string;
   choose: (name: string) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -59,13 +59,24 @@ export function FontPicker({
     const option = dialog.current?.querySelector('#font-' + list.findIndex(item => item.name === name));
     if (option?.querySelector('[data-font="failed"]')) return;
     setOpen(false);
-    dialog.current?.close();
     choose(name);
   }
   useEffect(() => {
     if (!open) return;
-    if (!dialog.current?.open) dialog.current?.showModal();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     search.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [open]);
   useEffect(() => {
     dialog.current?.querySelector('[data-current=true]')?.scrollIntoView({ block: 'nearest' });
@@ -85,20 +96,23 @@ export function FontPicker({
         {value === 'Custom' ? custom : value}
         <span aria-hidden>⌄</span>
       </button>
-      <dialog
-        aria-label="Choose a typeface"
-        ref={dialog}
-        className="p-0"
-        onClose={() => setOpen(false)}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) dialog.current?.close();
-        }}
-      >
-        {open && (
-          <div className="p-4">
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose a typeface"
+            ref={dialog}
+            className="w-full max-w-lg rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-4 text-[#111111] shadow-[8px_8px_0px_#111111]"
+          >
             <div className="mb-3 flex items-center justify-between">
-              <strong>Typeface</strong>
-              <button className="btn" onClick={() => dialog.current?.close()}>
+              <strong className="font-extrabold text-[#111111]">Typeface</strong>
+              <button type="button" className="btn" onClick={() => setOpen(false)}>
                 Close
               </button>
             </div>
@@ -151,8 +165,8 @@ export function FontPicker({
             </div>
             {!list.length && <p role="status">No matching fonts</p>}
           </div>
-        )}
-      </dialog>
+        </div>
+      )}
     </div>
   );
 }

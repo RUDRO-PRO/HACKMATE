@@ -36,7 +36,7 @@ export default function Readiness() {
   const [printed, setPrinted] = useState(false);
   const [data, setData] = useState<Overview>();
   const [open, setOpen] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
       setHidden(localStorage.getItem(key) === 'hidden');
@@ -65,8 +65,23 @@ export default function Readiness() {
     };
   }, [active, path, open, hidden]);
   useEffect(() => {
-    if (open) dialog.current?.showModal();
-    else dialog.current?.close();
+    if (!open) return;
+    const trigger = document.activeElement;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.current?.focus({ preventScroll: true });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
   }, [open]);
   const stats = data?.hackathon.id === active?.id ? data : undefined;
   const checks = [
@@ -113,7 +128,21 @@ export default function Readiness() {
           </button>
         )}
       </div>
-      <dialog ref={dialog} aria-label="Quick-Start Guide" className="hm-guide" onClose={() => setOpen(false)}>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/60"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
+        >
+          <div
+            ref={dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Quick-Start Guide"
+            tabIndex={-1}
+            className="h-dvh w-[min(94vw,26rem)] overflow-y-auto border-l-2 border-[#111111] bg-[#FFFFFF] p-5 text-[#111111] shadow-[-6px_0_0_#111111] outline-none"
+          >
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 className="font-display text-xl">Quick-Start Guide</h2>
           <button className="btn" aria-label="Close guide" title="Close guide" onClick={() => setOpen(false)}>
@@ -188,7 +217,9 @@ export default function Readiness() {
             Next · {steps[next]![0]}
           </Link>
         )}
-      </dialog>
+          </div>
+        </div>
+      )}
     </>
   );
 }

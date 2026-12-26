@@ -4,6 +4,8 @@ import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-600.css';
 import SwRegister from '@/components/SwRegister';
+import CustomSwordCursor from '@/components/CustomSwordCursor';
+import { InitialSplashLoader } from '@/components/HackMateLoader';
 
 export const viewport: Viewport = {
   themeColor: '#FAF9F5',
@@ -21,8 +23,10 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.svg', type: 'image/svg+xml' },
       { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
     ],
+    shortcut: '/favicon.svg',
     apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 };
@@ -30,7 +34,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><SwRegister />{children}</body>
+      <body><SwRegister /><InitialSplashLoader /><CustomSwordCursor />{children}</body>
     </html>
   );
 }

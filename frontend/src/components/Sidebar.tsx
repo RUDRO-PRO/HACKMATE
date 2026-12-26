@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {usePathname} from 'next/navigation';
 import {LogOut,RefreshCw} from 'lucide-react';
 import {logout,messageOf,useConsole} from '@/lib/api';
+import HackMateLogo from '@/components/HackMateLogo';
 
 const phases = [
   ['setup','Prep','Setup & Teams'],
@@ -38,7 +39,7 @@ export default function PhaseBar({onError}:{onError:(error:string)=>void}) {
   return <div className="console-nav" data-compact={compact}>
     <div className="phase">
       <Link href="/" className="flex items-center gap-2 text-[#111111]" aria-label="HackMate home">
-        <img src="/icon.svg" alt="" width="43" height="43"/>
+        <HackMateLogo size={38} className="shrink-0" />
         <span className="font-extrabold tracking-tight text-xl text-[#111111] lg:text-2xl">HackMate<small className="block font-mono text-[10px] tracking-normal uppercase text-[#57534E]">Organizer console</small></span>
       </Link>
       <nav id="phase-links" aria-label="Organizer console">{phases.map(([slug,text,label],i)=>

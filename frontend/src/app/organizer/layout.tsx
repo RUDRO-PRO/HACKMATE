@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { LockKeyhole, Radio, RefreshCw } from 'lucide-react';
 import Readiness from '@/components/Readiness';
 import Sidebar from '@/components/Sidebar';
+import HackMateLoader from '@/components/HackMateLoader';
 import { activeKey, api, ConsoleContext, messageOf, readSession, type Hackathon, type Session } from '@/lib/api';
 
 export default function OrganizerLayout({ children }: { children: React.ReactNode }) {
@@ -80,14 +81,10 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
 
   if (!session || loading) {
     return (
-      <main className="hm-operations grid min-h-screen place-items-center px-4">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <div className="hm-skeleton" aria-hidden="true"/>
-          <p role="status" className="text-sm font-medium text-muted">
-            {coldStart ? 'Connecting to your events…' : 'Loading organizer console…'}
-          </p>
-        </div>
-      </main>
+      <HackMateLoader
+        variant="fullscreen"
+        statusText={coldStart ? 'WAKING LIVE SERVER · ALMOST READY...' : 'LOADING ORGANIZER CONSOLE...'}
+      />
     );
   }
 
@@ -114,20 +111,20 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Readiness/>
                 {active && (
-                  <span className="pill hidden lg:inline-flex tabular-num font-mono text-secondary bg-white">
+                  <span className="hidden lg:inline-flex items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
                     Round {active.activeRound} / {active.rounds?.length || 1}
                   </span>
                 )}
                 <span
-                  className={`pill font-mono uppercase ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] px-2.5 py-1 font-mono text-xs font-extrabold uppercase tracking-[0.04em] ${
                     active?.status === 'published'
-                      ? 'border-emerald/35 bg-emerald-dim text-emerald-ink'
-                      : active?.status === 'live'
-                        ? 'border-ink bg-signal text-ink font-semibold'
-                        : 'bg-white text-secondary'
+                      ? 'bg-[#15803D] text-[#FFFFFF]'
+                      : active?.status === 'live' || active?.status === 'draft'
+                        ? 'bg-[#F15A14] text-[#111111]'
+                        : 'bg-[#FFFFFF] text-[#111111]'
                   }`}
                 >
-                  {active?.status === 'live' ? <Radio size={13} /> : <LockKeyhole size={13} />}
+                  {active?.status === 'live' ? <Radio size={13} strokeWidth={2.4} /> : <LockKeyhole size={13} strokeWidth={2.4} />}
                   {active ? active.status : 'NO EVENT'}
                 </span>
               </div>
