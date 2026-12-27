@@ -804,9 +804,9 @@ function JudgeWorkspaceContent() {
     : undefined;
 
   return (
-    <div className="min-h-screen hm-operations hm-evaluation pb-20">
+    <div className={`min-h-dvh hm-operations hm-evaluation ${selectedTeam ? 'pb-32' : 'pb-16'}`}>
       {/* Sticky Mobile-First Header */}
-      <header className="sticky top-0 z-20 border-b border-outline bg-surface px-3 py-2">
+      <header className="sticky top-0 z-20 border-b-2 border-[#111111] bg-[#FAF9F5] px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <HackMateLogo size={34} className="shrink-0" />
@@ -878,7 +878,7 @@ function JudgeWorkspaceContent() {
             </button>
           </div>
         </div>
-        {selectedTeam && <PitchClock key={selectedTeam.id+':'+selectedRoundNum} table={selectedTeam.tableNumber} queued={outbox.length}/>}
+        {selectedTeam && <PitchClock key={selectedTeam.id+':'+selectedRoundNum} table={selectedTeam.tableNumber} teamName={selectedTeam.name} isOnline={isOnline} queued={outbox.length}/>}
       </header>
 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
@@ -1078,7 +1078,7 @@ function JudgeWorkspaceContent() {
                                 if(skipped)delete next[crit.id];else next[crit.id]=null;
                                 return next;
                               })}
-                              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                              className={`min-h-[44px] rounded-full border-2 px-3.5 py-1.5 text-xs font-bold touch-manipulation sm:min-h-[36px] ${
                                 skipped
                                   ? 'border-[#111111] bg-signal text-[#111111]'
                                   : 'border-outline bg-raised text-[#57534E] hover:text-[#111111]'
@@ -1128,7 +1128,7 @@ function JudgeWorkspaceContent() {
                                   [crit.id]: Math.min(crit.maxScore, Math.max(0, Number(e.target.value))),
                                 }))
                               }
-                              className="h-2 flex-1 cursor-pointer border-0 bg-transparent p-0 accent-signal"
+                              className="h-11 flex-1 cursor-pointer border-0 bg-transparent p-0 accent-signal"
                             />
                             <button type="button" className="neo-btn" aria-label={"Increase "+crit.name} disabled={!isRoundEditable || submitting || dictating} onClick={()=>adjust(+step)}>+</button>
                           </div>
@@ -1233,19 +1233,23 @@ function JudgeWorkspaceContent() {
                 {isRoundEditable && <p role="status" className="text-sm text-secondary">
                   {outOfRange?'Enter a value from zero to the maximum shown.':unanswered?'Score or skip each remaining criterion.':!scoredStats.scoredCount?'Enter at least one score.':''}
                 </p>}
-                <button
-                  type="button"
-                  disabled={!isRoundEditable || submitting || dictating || recording || scoredStats.scoredCount === 0 || !!unanswered || outOfRange}
-                  onClick={() => { void submitEvaluation(); }}
-                  className="btn-primary hm-action sticky bottom-3 z-10 w-full py-3 text-base"
-                >
-                  {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <Send size={18} />}
-                  {submitting
-                    ? 'Saving evaluation…'
-                    : isOnline
-                      ? 'Submit & scan next QR →'
-                      : 'Save offline & scan next QR →'}
-                </button>
+                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-[#FAF9F5] px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <div className="mx-auto max-w-3xl">
+                    <button
+                      type="button"
+                      disabled={!isRoundEditable || submitting || dictating || recording || scoredStats.scoredCount === 0 || !!unanswered || outOfRange}
+                      onClick={() => { void submitEvaluation(); }}
+                      className="btn-primary hm-action min-h-[52px] w-full text-base font-extrabold touch-manipulation active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+                    >
+                      {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <Send size={18} />}
+                      {submitting
+                        ? 'Saving evaluation…'
+                        : isOnline
+                          ? 'Submit score →'
+                          : 'Save offline & scan next →'}
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               /* MENTOR CHECK-IN CARD */
@@ -1339,19 +1343,23 @@ function JudgeWorkspaceContent() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={!isRoundEditable || submitting || dictating}
-                  onClick={() => { void submitMentorNote(); }}
-                  className="btn-primary hm-action sticky bottom-3 z-10 w-full py-3.5 text-base"
-                >
-                  {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <MessageSquarePlus size={18} />}
-                  {submitting
-                    ? 'Saving Check-In…'
-                    : isOnline
-                      ? 'Submit check-in'
-                      : 'Save Check-In to Offline Queue'}
-                </button>
+                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-[#FAF9F5] px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <div className="mx-auto max-w-3xl">
+                    <button
+                      type="button"
+                      disabled={!isRoundEditable || submitting || dictating}
+                      onClick={() => { void submitMentorNote(); }}
+                      className="btn-primary hm-action min-h-[52px] w-full text-base font-extrabold touch-manipulation active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+                    >
+                      {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <MessageSquarePlus size={18} />}
+                      {submitting
+                        ? 'Saving Check-In…'
+                        : isOnline
+                          ? 'Submit check-in →'
+                          : 'Save check-in offline →'}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </section>

@@ -102,9 +102,43 @@ export function Properties({
         <button type="button" className="underline" onClick={() => edit({ xPercent:50, yPercent:50 })}>Center field</button>
       </div>
 
-      <details open={f.key === 'qr'}>
+      <details open>
         <summary>Position &amp; box size</summary>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="mt-2 space-y-2.5 lg:hidden">
+          <label className="block">
+            <span className="flex justify-between font-sans font-bold tabular-nums text-[#111111]">
+              <span>Position X</span>
+              <span>{Number(f.xPercent.toFixed(1))}%</span>
+            </span>
+            <input
+              type="range"
+              aria-label="Position X slider"
+              min={0}
+              max={100}
+              step={0.5}
+              value={f.xPercent}
+              onChange={(e) => edit({ xPercent: Number(e.target.value) })}
+              className="mt-1 min-h-[44px] w-full accent-[#F15A14]"
+            />
+          </label>
+          <label className="block">
+            <span className="flex justify-between font-sans font-bold tabular-nums text-[#111111]">
+              <span>Position Y</span>
+              <span>{Number(f.yPercent.toFixed(1))}%</span>
+            </span>
+            <input
+              type="range"
+              aria-label="Position Y slider"
+              min={0}
+              max={100}
+              step={0.5}
+              value={f.yPercent}
+              onChange={(e) => edit({ yPercent: Number(e.target.value) })}
+              className="mt-1 min-h-[44px] w-full accent-[#F15A14]"
+            />
+          </label>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-3">
           {numeric('Center X (%)', 'xPercent', f.xPercent, 0, 100)}
           {numeric('Center Y (%)', 'yPercent', f.yPercent, 0, 100)}
           {numeric('Width (%)', 'widthPercent', w, 1, 100)}

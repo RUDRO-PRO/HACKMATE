@@ -12,8 +12,10 @@ export default function CustomSwordCursor() {
   const innerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const isTouch =
+      window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
-    if (!mq.matches) return;
+    if (isTouch || !mq.matches) return;
 
     setActive(true);
     document.documentElement.classList.add('sword-cursor-active');

@@ -611,7 +611,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
                 title="6 letters or digits 2–9"
                 autoComplete="current-password"
                 value={pin}
-                onChange={(e) => setPin(e.target.value.toUpperCase())}
+                onChange={(e) => setPin(e.target.value.replace(/\s+/g, '').toUpperCase().slice(0, 6))}
                 className="font-mono text-xl tracking-[0.35em]"
                 aria-describedby="pin-help"
               />
@@ -982,8 +982,24 @@ export default function UnifiedLoginView({ initialRole }: { initialRole: LoginRo
           <span className="sync-tag neo-btn poster-sync-enter">Live venue sync</span>
         </div>
       </aside>
-      <div className="flex flex-col min-w-0">
-        <div className="hm-ticker flex h-11 items-center overflow-hidden border-b-2 border-[#111111] bg-[#111111]">
+      <div className="flex min-w-0 w-full max-w-full flex-col overflow-x-clip">
+        {/* Compact 1-line Mobile Pass Header Strip (replaces tall poster on <lg) */}
+        <div className="flex items-center justify-between gap-2 border-b-2 border-[#111111] bg-[#F15A14] px-3 py-2 text-[#111111] lg:hidden">
+          <Link
+            href="/"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border-2 border-[#111111] bg-[#FAF9F5] px-2.5 font-sans text-[11px] font-extrabold uppercase tracking-tight text-[#111111]"
+          >
+            <span aria-hidden="true">←</span>
+            HackMate
+          </Link>
+          <span className="truncate font-sans text-[11px] font-extrabold uppercase tracking-[0.04em] text-[#111111]">
+            Live Venue Pass · {activeMeta.label}
+          </span>
+          <span className="shrink-0 rounded border border-[#111111] bg-[#111111] px-2 py-0.5 font-sans text-[10px] font-bold uppercase text-[#FAF9F5]">
+            Offline OK
+          </span>
+        </div>
+        <div className="hm-ticker flex h-11 w-full max-w-full items-center overflow-hidden border-b-2 border-[#111111] bg-[#111111]">
           <Link
             href="/"
             aria-label="Back to HackMate home"

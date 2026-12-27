@@ -81,14 +81,14 @@ export function Results({ event, board, refresh }: { event: Hackathon; board: Le
       <span className="pill">{event.status === 'published' ? 'Published' : locked ? 'Finalized' : event.status === 'draft' ? 'Draft' : closed ? 'Round closed' : 'Live'}</span>
     </div>
     {event.status === 'live' && !locked && <>
-      <button className="btn" onClick={() => setAction(closed ? 'Reopen round' : 'Close round')}>{closed ? 'Reopen' : 'Close'} round {event.activeRound}</button>
+      <button className="btn w-full min-h-[44px]" onClick={() => setAction(closed ? 'Reopen round' : 'Close round')}>{closed ? 'Reopen' : 'Close'} round {event.activeRound}</button>
       {!all ? <p>Select all rounds to finalize results.</p> : <>
         {!!missing.length && <label className="block"><input type="checkbox" checked={acceptMissing} onChange={e => setAcceptMissing(e.target.checked)} /> I reviewed the missing evaluations and accept incomplete coverage.</label>}
-        <button className="btn-primary" disabled={!board.summary.totalTeams || !!missing.length && !acceptMissing} onClick={() => setAction('Finalize results')}>Finalize results</button>
+        <button className="btn-primary w-full min-h-[44px]" disabled={!board.summary.totalTeams || !!missing.length && !acceptMissing} onClick={() => setAction('Finalize results')}>Finalize results</button>
       </>}
     </>}
-    {locked && <div className="flex flex-wrap gap-2">{(['CSV','PDF'] as const).map(format =>
-      <button key={format} disabled={working} className="btn" onClick={() => void run(() => exportBoard(event, format))}>Final leaderboard {format}</button>)}</div>}
+    {locked && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">{(['CSV','PDF'] as const).map(format =>
+      <button key={format} disabled={working} className="btn w-full min-h-[44px] sm:w-auto" onClick={() => void run(() => exportBoard(event, format))}>Final leaderboard {format}</button>)}</div>}
     {error && <p className="error">{error}</p>}
     {action && <ConfirmationDialog title={action} exact={event.name} close={() => setAction('')}
       description={action === 'Finalize results' ? 'This permanently locks rankings and stops all score submissions. Sync offline devices first.' : 'This changes submission access for round ' + event.activeRound + '. Sync outstanding work first.'}

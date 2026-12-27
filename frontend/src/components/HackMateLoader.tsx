@@ -136,19 +136,19 @@ export default function HackMateLoader({
       role="status"
       aria-live="polite"
       aria-label={label ?? resolvedStatus}
-      className={`hm-loader-grid fixed inset-0 z-[99990] flex flex-col items-center justify-center border-b-4 border-[#F15A14] px-4 transition-transform duration-500 ease-[cubic-bezier(0.76,0,0.24,1)] motion-reduce:transition-opacity motion-reduce:duration-200 ${
+      className={`hm-loader-grid fixed inset-0 z-[99990] flex flex-col items-center justify-center overflow-x-clip border-b-4 border-[#F15A14] px-3 sm:px-4 transition-transform duration-500 ease-[cubic-bezier(0.76,0,0.24,1)] motion-reduce:transition-opacity motion-reduce:duration-200 ${
         exiting
           ? 'pointer-events-none -translate-y-full motion-reduce:translate-y-0 motion-reduce:opacity-0'
           : 'translate-y-0 opacity-100'
       }`}
     >
       {/* Top-Left Hardware Spec Mark */}
-      <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2.5 sm:left-8 sm:top-7">
+      <div className="pointer-events-none absolute left-3 top-4 flex max-w-[calc(100%-5rem)] items-center gap-2 sm:left-8 sm:top-7 sm:gap-2.5">
         <HackMateLogo size={26} className="shrink-0" />
-        <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#111111] shadow-[2px_2px_0px_#111111] sm:text-xs">
+        <span className="inline-flex items-center gap-1.5 truncate rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[#111111] shadow-[2px_2px_0px_#111111] sm:px-2.5 sm:text-xs sm:tracking-[0.08em]">
           <span
             aria-hidden="true"
-            className="size-2 rounded-full bg-[#F15A14] animate-pulse motion-reduce:animate-none"
+            className="size-2 shrink-0 rounded-full bg-[#F15A14] animate-pulse motion-reduce:animate-none"
           />
           HACKMATE OS // BOOTING
         </span>
@@ -171,11 +171,11 @@ export default function HackMateLoader({
       {/* Center Stage: Keycaps + 10-Block Segmented Bar + 3-Line Micro Boot Checklist */}
       <div className="flex w-full max-w-xl flex-col items-center gap-6">
         {/* 8 Animated Keycap Letter Tiles */}
-        <div className="flex items-center justify-center gap-1.5 sm:gap-2.5" aria-hidden="true">
+        <div className="flex max-w-full items-center justify-center gap-1 sm:gap-2" aria-hidden="true">
           {LETTERS.map((ch, idx) => (
             <span
               key={`${ch}-${idx}`}
-              className="hm-keycap-wave grid h-12 w-10 select-none place-items-center rounded-xl border-2 border-[#111111] bg-[#FFFFFF] font-sans text-xl font-extrabold text-[#111111] shadow-[4px_4px_0px_#111111] sm:h-16 sm:w-14 sm:text-2xl"
+              className="hm-keycap-wave grid h-10 w-9 shrink-0 select-none place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-sans text-base font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] sm:h-14 sm:w-12 sm:rounded-xl sm:text-xl sm:shadow-[4px_4px_0px_#111111]"
               style={
                 {
                   animationDelay: `${idx * 80}ms`,

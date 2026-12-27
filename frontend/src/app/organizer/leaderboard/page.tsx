@@ -483,8 +483,277 @@ export default function LeaderboardPage() {
   const joint = board?.leaderboard.filter(
     (row, i, rows) => row.evaluationCount && rows[i - 1]?.rank === row.rank,
   );
+  const renderExpandedDetails = (
+    team: DisplayRow,
+    teamMentorNotes: MentorNote[],
+    teamEvals: OrganizerEvaluation[] | null,
+  ) => (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        <strong>{team.name} · {team.teamCode}</strong>
+        <span>AI report · {team.feedbackStatus}</span>
+        {team.coverage?.checks.filter(c => c.submitted < board!.targetJudgeCount).map(c =>
+          <span key={c.round}>Round {c.round} · {board!.targetJudgeCount - c.submitted} more required</span>
+        )}
+        <HistoryButton eventId={active.id} teamId={team.teamId} />
+        <button
+          className="text-xs underline"
+          disabled={reportJob?.running}
+          onClick={() => void generateReports({ teamId: team.teamId })}
+        >
+          Regenerate report
+        </button>
+        {team.roundScores.length > 0 ? (
+          roundFilter === 'all' && rounds.length > 1 ? (
+            <div className="flex flex-wrap gap-2">
+              {team.roundScores.map((rs) => (
+                <div
+                  key={rs.roundNumber}
+                  className="rounded border border-outline bg-surface px-2 py-1 text-[11px]"
+                >
+                  <span className="font-sans text-muted">
+                    R{rs.roundNumber} (×{rs.weight}):{' '}
+                  </span>
+                  <span className="tabular-nums font-semibold text-[#111111]">
+                    {rs.evaluationCount
+                      ? `${(mode === 'raw' ? rs.rawAvgScore : rs.normalizedScore).toFixed(1)}%`
+                      : '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex max-w-md flex-wrap gap-2.5">
+              {activeRoundsFilter.flatMap((r) =>
+                r.criteria.map((c) => {
+                  const key =
+                    activeRoundsFilter.length === 1 && roundFilter !== 'all'
+                      ? c.id
+                      : rounds.length === 1
+                        ? c.id
+                        : `r${r.roundNumber}_${c.id}`;
+                  const val = team.categoryScores[key];
+                  return (
+                    <div
+                      key={key}
+                      title={
+                        val !== undefined
+                          ? `${c.name}: ${val.toFixed(1)} / ${c.maxScore}`
+                          : c.name
+                      }
+                      className="w-16"
+                    >
+                      <span className="block truncate text-[10px] text-muted">
+                        {c.name}
+                      </span>
+                      <div className="mt-1 hm-track">
+                        <div
+                          className="h-full rounded-full bg-signal"
+                          style={{
+                            width: `${val !== undefined ? Math.min(100, (val / c.maxScore) * 100) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="tabular-nums mt-0.5 block font-sans text-[10px] text-muted">
+                        {val !== undefined ? `${val.toFixed(1)}/${c.maxScore}` : '—'}
+                      </span>
+                    </div>
+                  );
+                }),
+              )}
+            </div>
+          )
+        ) : (
+          <span className="text-xs text-muted">Awaiting first evaluation</span>
+        )}
+      </div>
+      <TeamDetails team={team} />
+      {detailsError ? (
+        <p role="alert" className="error">
+          {detailsError} · Refresh the leaderboard to retry.
+        </p>
+      ) : !evaluations ? (
+        <div className="hm-skeleton" aria-label="Loading evaluation details" />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
+          {/* Individual Judge Evaluations */}
+          <div className="rounded-control border border-outline bg-card p-3.5 sm:p-4">
+            <h3 className="flex flex-wrap items-center justify-between gap-1 text-sm font-semibold text-[#111111]">
+              <span>Individual Judge Scores &amp; Notes</span>
+              <span className="font-sans text-xs text-muted">
+                {team.coverage?.judgeNames.length
+                  ? `Judges: ${team.coverage.judgeNames.join(', ')}`
+                  : 'No judges yet'}
+              </span>
+            </h3>
+
+            {teamEvals && teamEvals.length > 0 ? (
+              <div className="mt-3 space-y-3">
+                {teamEvals.map((ev) => {
+                  const roundObj = rounds.find((r) => r.roundNumber === ev.roundNumber);
+                  return (
+                    <div
+                      key={ev.id}
+                      className="rounded-lg border border-outline bg-raised p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[#111111]">{ev.judgeName}</span>
+                        <span className="rounded border border-outline bg-elevated px-2 py-0.5 font-sans text-[11px] text-secondary">
+                          Round {ev.roundNumber}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(roundObj?.criteria ?? []).map((crit) => {
+                          const score = ev.scores?.[crit.id];
+                          return (
+                            <span
+                              key={crit.id}
+                              className="tabular-nums rounded border border-outline bg-surface px-2 py-1 font-sans text-[11px]"
+                            >
+                              {crit.name}:{' '}
+                              <strong
+                                className={
+                                  typeof score === 'number'
+                                    ? 'text-[#111111]'
+                                    : 'text-muted'
+                                }
+                              >
+                                {typeof score === 'number'
+                                  ? `${score}/${crit.maxScore}`
+                                  : 'Skipped'}
+                              </strong>
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {ev.quickTags.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {ev.quickTags.map((tag) => {
+                            const pos = (POSITIVE_CHIPS as readonly string[]).includes(
+                              tag,
+                            );
+                            return (
+                              <span
+                                key={tag}
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                  pos
+                                    ? 'bg-emerald-dim text-emerald-ink'
+                                    : 'bg-rose-dim text-rose'
+                                }`}
+                              >
+                                {tag}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {ev.voiceAudioUrl && savedAudioId(ev.voiceAudioUrl) && (
+                        <AuthAudioPlayer
+                          path={`${eventPath(active.id)}/audio/${savedAudioId(ev.voiceAudioUrl)}`}
+                          token={session.token}
+                        />
+                      )}
+                      {ev.rawComment && (
+                        <p className="mt-2 text-xs leading-5 text-secondary">
+                          “{ev.rawComment}”
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : teamEvals === null &&
+              team.roundScores.some((r) => r.evaluationCount > 0) ? (
+              <div className="mt-3 space-y-2 text-xs text-muted">
+                <p>
+                  Assigned judges:{' '}
+                  <strong className="text-[#111111]">
+                    {team.coverage?.judgeNames.join(', ') || '—'}
+                  </strong>
+                </p>
+                {team.roundScores.map((rs) => (
+                  <div
+                    key={rs.roundNumber}
+                    className="rounded border border-outline bg-raised p-2.5"
+                  >
+                    <span className="font-sans text-[#111111]">Round {rs.roundNumber}</span>
+                    : {rs.evaluationCount} evals • Raw {rs.rawAvgScore.toFixed(1)}%
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-muted">
+                No judge evaluations submitted for this filter yet.
+              </p>
+            )}
+          </div>
+
+          {/* Mentor Check-in Notes */}
+          <div className="rounded-control border border-outline bg-card p-3.5 sm:p-4">
+            <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
+              <span>Mentor Check-In Notes</span>
+              <span className="font-sans text-xs text-secondary">
+                {teamMentorNotes.length}{' '}
+                {teamMentorNotes.length === 1 ? 'note' : 'notes'}
+              </span>
+            </h3>
+
+            {teamMentorNotes.length > 0 ? (
+              <div className="mt-3 space-y-3">
+                {teamMentorNotes.map((mn) => {
+                  const statusCfg = CHECKPOINT_STYLE[mn.checkpointStatus];
+                  return (
+                    <div
+                      key={mn._id}
+                      className="rounded-lg border border-outline bg-raised p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[#111111]">
+                            {mn.mentorName}
+                          </span>
+                          <span className="font-sans text-[11px] text-muted">
+                            R{mn.roundNumber}
+                          </span>
+                        </div>
+                        <span
+                          className={`pill border text-[11px] font-semibold ${statusCfg.cls}`}
+                        >
+                          {statusCfg.label}
+                        </span>
+                      </div>
+                      {mn.note && (
+                        <p className="mt-2 text-xs leading-5 text-secondary">
+                          {mn.note}
+                        </p>
+                      )}
+                      {mn.suggestions.length > 0 && (
+                        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
+                          {mn.suggestions.map((s, idx) => (
+                            <li key={idx}>{s}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="mt-2 font-sans text-[10px] text-muted">
+                        {new Date(mn.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-muted">
+                No mentor check-ins logged for this team yet.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   return (
-    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-4 py-5 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_340px] lg:px-6" style={{fontFeatureSettings: '"zero" 0'}}>
+    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-5 px-3 py-4 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_340px] lg:gap-6 lg:px-6 lg:py-5" style={{fontFeatureSettings: '"zero" 0'}}>
       <div className="min-w-0 space-y-5">
       {connectionError && (
         <button className="btn" onClick={() => setRefresh((v) => v + 1)}>
@@ -503,10 +772,10 @@ export default function LeaderboardPage() {
       )}
 
       {podium.length ? (
-        <section aria-label="Podium" className="grid gap-3 sm:grid-cols-3">
+        <section aria-label="Podium" className="no-scrollbar flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:pb-0">
           {[1, 2, 3].map(rank => {
             const winners = podium.filter(t => t.rank === rank);
-            return <article key={rank} className={'min-w-0 rounded-xl border-2 border-[#111111] p-4 shadow-[3px_3px_0_#111111] ' + rankColor(rank)}>
+            return <article key={rank} className={'min-w-[200px] shrink-0 snap-start rounded-xl border-2 border-[#111111] p-3.5 shadow-[2px_2px_0_#111111] sm:min-w-0 sm:p-4 sm:shadow-[3px_3px_0_#111111] ' + rankColor(rank)}>
               <div className="flex items-center justify-between text-sm font-extrabold">
                 <span>#{rank}</span>{rank === 1 && <Trophy size={18}/>}
               </div>
@@ -606,8 +875,114 @@ export default function LeaderboardPage() {
           {filtered && <button type="button" className="text-xs underline" onClick={resetFilters}>Reset filters</button>}
         </div>
 
-        {/* Ranked Table */}
-        <div className="max-h-[65dvh] overflow-auto scroll-pt-12" tabIndex={0} role="region" aria-label="Team rankings and evaluation coverage">
+        {/* Mobile Rank Cards (<md) */}
+        <div className="space-y-2.5 p-3 md:hidden">
+          {loading && !board ? (
+            <div role="status" aria-label="Loading leaderboard" className="space-y-2.5">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-20 animate-pulse rounded-xl bg-raised" />
+              ))}
+            </div>
+          ) : displayRows.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted">
+              {!board ? (
+                'Rankings unavailable. Retry above.'
+              ) : board.summary.totalTeams ? (
+                <button className="btn" onClick={resetFilters}>No matches · Clear filters</button>
+              ) : (
+                <Link href="/organizer/setup" className="btn-primary">Import teams</Link>
+              )}
+            </div>
+          ) : (
+            pageRows.map((team) => {
+              const isExpanded = expandedId === team.teamId;
+              const teamMentorNotes = notesByTeam.get(team.teamId) ?? [];
+              const teamEvals = isExpanded
+                ? (evaluations?.filter((e) => e.teamId === team.teamId) ?? null)
+                : null;
+              const label = String(team.tableNumber ?? '').replace(/^(?:T-?)?(\d+)$/i, (_, n: string) => 'T-' + n.padStart(2, '0'));
+              const judgeCount = team.coverage?.judgeCount ?? 0;
+              const isUnderJudged = team.coverage?.isUnderJudged ?? judgeCount === 0;
+              const coverageStatus = !team.evaluationCount ? 'Not evaluated' : isUnderJudged ? 'Partial' : 'Complete';
+              const finalScore = mode === 'raw' ? team.rawAvgScore : team.normalizedScore;
+
+              return (
+                <article
+                  key={team.teamId}
+                  className="overflow-hidden rounded-xl border-2 border-[#111111] bg-white shadow-[2px_2px_0px_#111111]"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => setExpandedId(isExpanded ? null : team.teamId)}
+                    className="flex min-h-[68px] w-full items-center gap-3 p-3.5 text-left touch-manipulation active:bg-[#FAF9F5]"
+                  >
+                    <div className="shrink-0">
+                      {team.rank !== null && team.evaluationCount > 0 ? (
+                        <span
+                          className={
+                            team.rank <= 3
+                              ? 'inline-flex min-w-[38px] justify-center rounded-md border-2 border-[#111111] px-2 py-1 font-sans text-xs font-extrabold tabular-nums ' + rankColor(team.rank)
+                              : 'inline-flex min-w-[38px] justify-center font-sans text-xs font-extrabold tabular-nums text-[#57534E]'
+                          }
+                        >
+                          #{team.rank}
+                        </span>
+                      ) : (
+                        <span className="inline-flex min-w-[38px] justify-center text-xs font-bold text-muted">—</span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="shrink-0 rounded border border-[#111111] bg-[#F15A14] px-1.5 py-0.5 font-sans text-[10px] font-extrabold tabular-nums text-[#111111]">
+                          {label}
+                        </span>
+                        <strong className="min-w-0 truncate text-sm font-extrabold text-[#111111]">
+                          {team.name}
+                        </strong>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#57534E]">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#111111]/20 bg-[#FAF9F5] px-2 py-0.5">
+                          <i className={'size-2 rounded-full ' + (!team.evaluationCount ? 'bg-[#A8A29E]' : isUnderJudged ? 'bg-[#F15A14]' : 'bg-[#15803D]')} />
+                          {coverageStatus}
+                        </span>
+                        {team.coverage?.checks.map((check) => (
+                          <span key={check.round} className="font-sans tabular-nums">
+                            R{check.round} {check.submitted}/{board?.targetJudgeCount}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <strong className="block font-sans text-lg font-extrabold leading-none tabular-nums text-[#111111]">
+                        {team.evaluationCount ? finalScore.toFixed(2) : '—'}
+                      </strong>
+                      {mode === 'zscore' && !!team.evaluationCount && (
+                        <span className="mt-0.5 block font-sans text-[10px] font-bold tabular-nums text-[#57534E]">
+                          {team.zScore >= 0 ? '+' : ''}{team.zScore.toFixed(2)}σ
+                        </span>
+                      )}
+                      <span className="mt-1 inline-flex items-center text-muted">
+                        {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                      </span>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="border-t-2 border-[#111111] bg-[#FAF9F5] p-3.5">
+                      {renderExpandedDetails(team, teamMentorNotes, teamEvals)}
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Ranked Table (md+) */}
+        <div className="hidden max-h-[65dvh] overflow-auto scroll-pt-12 md:block" tabIndex={0} role="region" aria-label="Team rankings and evaluation coverage">
           <table className="w-full min-w-[680px] text-left font-sans text-sm tabular-nums [&_th]:px-3 [&_th]:py-3 [&_th]:text-xs [&_th]:uppercase [&_td]:border-t [&_td]:border-stone-200 [&_td]:px-3 [&_td]:py-3">
             <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
               <tr>
@@ -666,266 +1041,7 @@ export default function LeaderboardPage() {
                       {isExpanded && (
                         <tr>
                           <td colSpan={6} className="bg-surface p-5">
-                            <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-                              <strong>{team.name} · {team.teamCode}</strong>
-                              <span>AI report · {team.feedbackStatus}</span>
-                              {team.coverage?.checks.filter(c => c.submitted < board!.targetJudgeCount).map(c =>
-                                <span key={c.round}>Round {c.round} · {board!.targetJudgeCount - c.submitted} more required</span>
-                              )}
-                              <HistoryButton eventId={active.id} teamId={team.teamId} />
-                              <button
-                                className="text-xs underline"
-                                disabled={reportJob?.running}
-                                onClick={() => void generateReports({ teamId: team.teamId })}
-                              >
-                                Regenerate report
-                              </button>
-                              {team.roundScores.length > 0 ? (
-                                roundFilter === 'all' && rounds.length > 1 ? (
-                                  <div className="flex flex-wrap gap-2">
-                                    {team.roundScores.map((rs) => (
-                                      <div
-                                        key={rs.roundNumber}
-                                        className="rounded border border-outline bg-surface px-2 py-1 text-[11px]"
-                                      >
-                                        <span className="font-sans text-muted">
-                                          R{rs.roundNumber} (×{rs.weight}):{' '}
-                                        </span>
-                                        <span className="tabular-nums font-semibold text-[#111111]">
-                                          {rs.evaluationCount
-                                            ? `${(mode === 'raw' ? rs.rawAvgScore : rs.normalizedScore).toFixed(1)}%`
-                                            : '—'}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="flex max-w-md flex-wrap gap-2.5">
-                                    {activeRoundsFilter.flatMap((r) =>
-                                      r.criteria.map((c) => {
-                                        const key =
-                                          activeRoundsFilter.length === 1 && roundFilter !== 'all'
-                                            ? c.id
-                                            : rounds.length === 1
-                                              ? c.id
-                                              : `r${r.roundNumber}_${c.id}`;
-                                        const val = team.categoryScores[key];
-                                        return (
-                                          <div
-                                            key={key}
-                                            title={
-                                              val !== undefined
-                                                ? `${c.name}: ${val.toFixed(1)} / ${c.maxScore}`
-                                                : c.name
-                                            }
-                                            className="w-16"
-                                          >
-                                            <span className="block truncate text-[10px] text-muted">
-                                              {c.name}
-                                            </span>
-                                            <div className="mt-1 hm-track">
-                                              <div
-                                                className="h-full rounded-full bg-signal"
-                                                style={{
-                                                  width: `${val !== undefined ? Math.min(100, (val / c.maxScore) * 100) : 0}%`,
-                                                }}
-                                              />
-                                            </div>
-                                            <span className="tabular-nums mt-0.5 block font-sans text-[10px] text-muted">
-                                              {val !== undefined ? `${val.toFixed(1)}/${c.maxScore}` : '—'}
-                                            </span>
-                                          </div>
-                                        );
-                                      }),
-                                    )}
-                                  </div>
-                                )
-                              ) : (
-                                <span className="text-xs text-muted">Awaiting first evaluation</span>
-                              )}
-                            </div>
-                            <TeamDetails team={team} />
-                            {detailsError ? (
-                              <p role="alert" className="error">
-                                {detailsError} · Refresh the leaderboard to retry.
-                              </p>
-                            ) : !evaluations ? (
-                              <div className="hm-skeleton" aria-label="Loading evaluation details" />
-                            ) : (
-                              <div className="grid gap-5 lg:grid-cols-2">
-                                {/* Individual Judge Evaluations */}
-                                <div className="rounded-control border border-outline bg-card p-4">
-                                  <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
-                                    <span>Individual Judge Scores &amp; Notes</span>
-                                    <span className="font-sans text-xs text-muted">
-                                      {team.coverage?.judgeNames.length
-                                        ? `Judges: ${team.coverage.judgeNames.join(', ')}`
-                                        : 'No judges yet'}
-                                    </span>
-                                  </h3>
-
-                                  {teamEvals && teamEvals.length > 0 ? (
-                                    <div className="mt-3 space-y-3">
-                                      {teamEvals.map((ev) => {
-                                        const roundObj = rounds.find((r) => r.roundNumber === ev.roundNumber);
-                                        return (
-                                          <div
-                                            key={ev.id}
-                                            className="rounded-lg border border-outline bg-raised p-3"
-                                          >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <span className="font-semibold text-[#111111]">{ev.judgeName}</span>
-                                              <span className="rounded border border-outline bg-elevated px-2 py-0.5 font-sans text-[11px] text-secondary">
-                                                Round {ev.roundNumber}
-                                              </span>
-                                            </div>
-                                            <div className="mt-2 flex flex-wrap gap-2">
-                                              {(roundObj?.criteria ?? []).map((crit) => {
-                                                const score = ev.scores?.[crit.id];
-                                                return (
-                                                  <span
-                                                    key={crit.id}
-                                                    className="tabular-nums rounded border border-outline bg-surface px-2 py-1 font-sans text-[11px]"
-                                                  >
-                                                    {crit.name}:{' '}
-                                                    <strong
-                                                      className={
-                                                        typeof score === 'number'
-                                                          ? 'text-[#111111]'
-                                                          : 'text-muted'
-                                                      }
-                                                    >
-                                                      {typeof score === 'number'
-                                                        ? `${score}/${crit.maxScore}`
-                                                        : 'Skipped'}
-                                                    </strong>
-                                                  </span>
-                                                );
-                                              })}
-                                            </div>
-                                            {ev.quickTags.length > 0 && (
-                                              <div className="mt-2 flex flex-wrap gap-1.5">
-                                                {ev.quickTags.map((tag) => {
-                                                  const pos = (POSITIVE_CHIPS as readonly string[]).includes(
-                                                    tag,
-                                                  );
-                                                  return (
-                                                    <span
-                                                      key={tag}
-                                                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                                                        pos
-                                                          ? 'bg-emerald-dim text-emerald-ink'
-                                                          : 'bg-rose-dim text-rose'
-                                                      }`}
-                                                    >
-                                                      {tag}
-                                                    </span>
-                                                  );
-                                                })}
-                                              </div>
-                                            )}
-                                            {ev.voiceAudioUrl && savedAudioId(ev.voiceAudioUrl) && (
-                                              <AuthAudioPlayer
-                                                path={`${eventPath(active.id)}/audio/${savedAudioId(ev.voiceAudioUrl)}`}
-                                                token={session.token}
-                                              />
-                                            )}
-                                            {ev.rawComment && (
-                                              <p className="mt-2 text-xs leading-5 text-secondary">
-                                                “{ev.rawComment}”
-                                              </p>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : teamEvals === null &&
-                                    team.roundScores.some((r) => r.evaluationCount > 0) ? (
-                                    <div className="mt-3 space-y-2 text-xs text-muted">
-                                      <p>
-                                        Assigned judges:{' '}
-                                        <strong className="text-[#111111]">
-                                          {team.coverage?.judgeNames.join(', ') || '—'}
-                                        </strong>
-                                      </p>
-                                      {team.roundScores.map((rs) => (
-                                        <div
-                                          key={rs.roundNumber}
-                                          className="rounded border border-outline bg-raised p-2.5"
-                                        >
-                                          <span className="font-sans text-[#111111]">Round {rs.roundNumber}</span>
-                                          : {rs.evaluationCount} evals • Raw {rs.rawAvgScore.toFixed(1)}%
-                                        </div>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <p className="mt-3 text-xs text-muted">
-                                      No judge evaluations submitted for this filter yet.
-                                    </p>
-                                  )}
-                                </div>
-
-                                {/* Mentor Check-in Notes */}
-                                <div className="rounded-control border border-outline bg-card p-4">
-                                  <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
-                                    <span>Mentor Check-In Notes</span>
-                                    <span className="font-sans text-xs text-secondary">
-                                      {teamMentorNotes.length}{' '}
-                                      {teamMentorNotes.length === 1 ? 'note' : 'notes'}
-                                    </span>
-                                  </h3>
-
-                                  {teamMentorNotes.length > 0 ? (
-                                    <div className="mt-3 space-y-3">
-                                      {teamMentorNotes.map((mn) => {
-                                        const statusCfg = CHECKPOINT_STYLE[mn.checkpointStatus];
-                                        return (
-                                          <div
-                                            key={mn._id}
-                                            className="rounded-lg border border-outline bg-raised p-3"
-                                          >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <div className="flex items-center gap-2">
-                                                <span className="font-semibold text-[#111111]">
-                                                  {mn.mentorName}
-                                                </span>
-                                                <span className="font-sans text-[11px] text-muted">
-                                                  R{mn.roundNumber}
-                                                </span>
-                                              </div>
-                                              <span
-                                                className={`pill border text-[11px] font-semibold ${statusCfg.cls}`}
-                                              >
-                                                {statusCfg.label}
-                                              </span>
-                                            </div>
-                                            {mn.note && (
-                                              <p className="mt-2 text-xs leading-5 text-secondary">
-                                                {mn.note}
-                                              </p>
-                                            )}
-                                            {mn.suggestions.length > 0 && (
-                                              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
-                                                {mn.suggestions.map((s, idx) => (
-                                                  <li key={idx}>{s}</li>
-                                                ))}
-                                              </ul>
-                                            )}
-                                            <p className="mt-2 font-sans text-[10px] text-muted">
-                                              {new Date(mn.createdAt).toLocaleString()}
-                                            </p>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <p className="mt-3 text-xs text-muted">
-                                      No mentor check-ins logged for this team yet.
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            )}
+                            {renderExpandedDetails(team, teamMentorNotes, teamEvals)}
                           </td>
                         </tr>
                       )}
@@ -1080,7 +1196,7 @@ export default function LeaderboardPage() {
         <div className="grid gap-3">
           <button
             type="button"
-            className="flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-white px-3 py-2 font-bold shadow-[2px_2px_0_#111111] disabled:opacity-50"
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-white px-3 py-2 font-bold shadow-[2px_2px_0_#111111] touch-manipulation disabled:opacity-50"
             disabled={Boolean(busy) || Boolean(reportJob?.running) || loading || !board?.summary.totalTeams}
             onClick={() => {
               void generateReports();
@@ -1097,7 +1213,7 @@ export default function LeaderboardPage() {
           </button>
           <button
             type="button"
-            className="flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-2 py-3 text-[13px] font-extrabold shadow-[3px_3px_0_#111111] disabled:opacity-50"
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-3 py-3 text-[13px] font-extrabold shadow-[3px_3px_0_#111111] touch-manipulation disabled:opacity-50"
             disabled={published || !current?.finalizedAt || Boolean(busy)}
             onClick={async () => {
               if(mutation.current)return;
@@ -1143,7 +1259,7 @@ export default function LeaderboardPage() {
           onClick={() => {
             void toggleEmail();
           }}
-          className="flex items-center gap-2.5 rounded-full text-xs text-muted hover:text-[#111111]"
+          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border-2 border-[#111111]/20 bg-[#FAF9F5] px-3 text-xs font-semibold text-[#111111] hover:border-[#111111] sm:w-auto sm:border-0 sm:bg-transparent sm:px-0 sm:font-normal sm:text-muted"
         >
           <span
             className={`flex h-5 w-9 items-center rounded-full border border-[#111111] p-0.5 transition-colors ${current?.autoEmailAt ? 'bg-signal' : 'bg-raised'}`}

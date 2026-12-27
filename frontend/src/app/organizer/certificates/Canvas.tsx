@@ -141,7 +141,7 @@ export function Canvas({
         </label>
       </div>
       {pdfError && <p role="alert" className="error">{pdfError}</p>}
-      <div role="region" aria-label="Certificate canvas" tabIndex={0} className="hm-stage overflow-auto rounded-control border border-outline bg-raised">
+      <div role="region" aria-label="Certificate canvas" tabIndex={0} className={`hm-stage rounded-control border border-outline bg-raised ${zoom ? 'overflow-auto' : 'w-full aspect-[1.414/1] overflow-hidden lg:aspect-auto lg:overflow-auto'}`}>
         <div
           ref={stage}
           className="relative mx-auto select-none bg-white"

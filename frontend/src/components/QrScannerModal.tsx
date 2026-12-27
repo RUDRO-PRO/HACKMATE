@@ -213,31 +213,31 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
       aria-labelledby="qr-scanner-title"
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
     >
-      <div className="panel w-full max-w-md rounded-b-none p-5 sm:rounded-card">
-        <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="panel w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-card sm:border-b-2 sm:p-5">
+        <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-4 flex items-center justify-between gap-3 border-b-2 border-[#111111] bg-white px-4 py-3 sm:static sm:m-0 sm:mb-4 sm:border-0 sm:bg-transparent sm:p-0">
           <div className="flex items-center gap-2">
             <Camera size={18} className="text-[#111111]" />
-            <h2 id="qr-scanner-title" className="text-base font-semibold text-[#111111]">Scan Table QR</h2>
+            <h2 id="qr-scanner-title" className="text-base font-extrabold text-[#111111]">Scan Table QR</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             title="Close QR scanner" aria-label="Close QR scanner"
-            className="rounded-full border border-outline bg-raised p-2 text-[#57534E] hover:text-[#111111]"
+            className="grid min-h-[44px] min-w-[44px] place-items-center rounded-full border-2 border-[#111111] bg-raised text-[#111111] hover:bg-[#FFF3EC] sm:min-h-[36px] sm:min-w-[36px]"
           >
             <X size={18} />
           </button>
         </div>
 
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-control border border-outline bg-surface">
+        <div className="relative mx-auto aspect-square w-full max-w-[320px] overflow-hidden rounded-xl border-2 border-[#111111] bg-surface">
           <video ref={videoRef} playsInline muted autoPlay className="h-full w-full object-cover" />
           <canvas ref={canvasRef} className="hidden" />
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <div className="flex h-44 w-44 items-center justify-center rounded-2xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]">
+            <div className="flex h-48 w-48 items-center justify-center rounded-2xl border-2 border-[#F15A14] shadow-[0_0_0_9999px_rgba(0,0,0,0.5)]">
               {starting ? (
                 <LoaderCircle size={28} className="animate-spin text-white" />
               ) : (
-                <ScanLine size={28} className="text-white/85" />
+                <ScanLine size={28} className="text-white/90" />
               )}
             </div>
           </div>
@@ -258,9 +258,9 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
                 }
               }}
               placeholder="Room / Table or Team ID"
-              className="flex-1 py-2.5 text-xs font-mono"
+              className="min-h-[44px] flex-1 py-2.5 font-sans text-base font-semibold tabular-nums"
             />
-            <button type="button" onClick={submitManual} disabled={!manualValue.trim()} className="btn-primary min-h-10 px-4 py-2 text-xs">
+            <button type="button" onClick={submitManual} disabled={!manualValue.trim()} className="btn-primary min-h-[44px] px-4 py-2 text-xs">
               Find
             </button>
           </div>
@@ -268,7 +268,7 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="btn min-h-10 w-full py-2 text-xs"
+            className="btn min-h-[44px] w-full py-2 text-xs"
           >
             <ImageUp size={15} />
             Scan from Photo / Image

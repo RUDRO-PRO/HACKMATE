@@ -220,6 +220,19 @@ export default function JudgesPage() {
     if (!active) return;
     const base = origin || window.location.origin;
     const link = `${base}/judge/login?email=${encodeURIComponent(email)}&e=${encodeURIComponent(active.id)}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches) {
+      void navigator.share({ title: `${active.name} staff invite`, text: label ? `Join ${active.name} as ${label}` : `Join ${active.name}`, url: link })
+        .catch(() => {
+          void copyText(link)
+            .then(() => {
+              setCopiedLinkId(id);
+              setNotice(label ? `Direct login link copied for ${label}.` : 'Direct login link copied.');
+              setTimeout(() => setCopiedLinkId((current) => (current === id ? null : current)), 2500);
+            })
+            .catch((reason: unknown) => setError(messageOf(reason)));
+        });
+      return;
+    }
     void copyText(link)
       .then(() => {
         setCopiedLinkId(id);
@@ -566,6 +579,7 @@ export default function JudgesPage() {
                   {!isRevoked && <div className="flex flex-wrap gap-2">
                     {member.pin && <>
                       <button className="btn" onClick={() => setVisible(visible === member.id ? '' : member.id)}>{visible === member.id ? 'Hide ' + member.pin : 'Reveal PIN'}</button>
+                      <button className="btn" onClick={() => void copyText(member.pin!).then(() => setNotice(`PIN copied for ${member.name}.`)).catch(e => setError(messageOf(e)))}><Copy size={14}/> Copy PIN</button>
                       <button className="btn" onClick={() => void copyText([active.name,member.role,member.email,member.pin].join(' · ')).then(() => setNotice('Credentials copied.')).catch(e => setError(messageOf(e)))}>Copy credentials</button>
                       <button className="btn" onClick={() => void slip(member)}>Private slip</button>
                     </>}
@@ -576,15 +590,15 @@ export default function JudgesPage() {
                         <button
                           type="button"
                           onClick={() => copyLoginLink(member.email, member.id, member.name)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-raised px-3 py-1.5 text-xs font-medium text-[#111111] hover:border-outline-strong hover:bg-elevated"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-outline bg-raised px-3.5 py-1.5 text-xs font-medium text-[#111111] hover:border-outline-strong hover:bg-elevated md:min-h-0"
                         >
                           <Link2 size={13} />
-                          {copiedLinkId === member.id ? 'Link Copied' : 'Copy Login Link'}
+                          {copiedLinkId === member.id ? 'Link Copied' : 'Copy / Share Invite'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setAction({member, reset:false})}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-raised px-3 py-1.5 text-xs font-medium text-muted hover:border-rose/45 hover:text-rose"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-outline bg-raised px-3.5 py-1.5 text-xs font-medium text-muted hover:border-rose/45 hover:text-rose md:min-h-0"
                         >
                           <Ban size={13} />
                           Revoke
@@ -612,7 +626,7 @@ export default function JudgesPage() {
         }} />}
       {inviteOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/70 p-0 sm:items-center sm:p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !busy) closeDialog();
           }}
@@ -621,9 +635,9 @@ export default function JudgesPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="invite-title"
-            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-6 text-[#111111] shadow-[8px_8px_0px_#111111]"
+            className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-[#FFFFFF] text-[#111111] shadow-[0_-4px_0px_#111111] sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:shadow-[8px_8px_0px_#111111]"
           >
-        <div className="mb-6 flex items-center justify-between gap-3">
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-[#FFFFFF] px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="invite-title" className="text-lg font-semibold text-[#111111]">
             Invite Staff &amp; Generate PIN
           </h2>
@@ -632,11 +646,12 @@ export default function JudgesPage() {
             disabled={busy}
             onClick={closeDialog}
             title="Close invitation" aria-label="Close invitation"
-            className="rounded-full border border-outline bg-raised p-2 text-muted hover:text-[#111111]"
+            className="grid min-h-[44px] min-w-[44px] place-items-center rounded-full border-2 border-[#111111] bg-raised text-[#111111] hover:bg-[#FFF3EC] sm:min-h-[36px] sm:min-w-[36px]"
           >
             <X size={18} />
           </button>
         </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
 
         {created ? (
           <div className="space-y-5">
@@ -769,6 +784,7 @@ export default function JudgesPage() {
         )}
 
         {modalError && <p role="alert" className="error mt-4">{modalError}</p>}
+        </div>
           </div>
         </div>
       )}

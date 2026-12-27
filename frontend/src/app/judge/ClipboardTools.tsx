@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Layers,Lightbulb,Rocket,Timer} from 'lucide-react';
 
-export function PitchClock({table,queued}:{table:string;queued:number}){
+export function PitchClock({table,teamName,isOnline=true,queued}:{table:string;teamName?:string;isOnline?:boolean;queued:number}){
   const [remaining,setRemaining]=useState(180);
   const [end,start]=useState(0);
   useEffect(()=>{
@@ -15,14 +15,24 @@ export function PitchClock({table,queued}:{table:string;queued:number}){
     return ()=>clearInterval(timer);
   },[end]);
   const label=end?'Pause pitch timer':remaining?'Start pitch timer':'Restart pitch timer';
-  return <div className="pitch mx-auto max-w-3xl">
-    <strong>Table {table}</strong>
-    <button className="neo-btn" title={label} aria-label={label} data-warning={remaining<30}
+  const offlineQueued = !isOnline || queued > 0;
+  return <div className="pitch mx-auto mt-2 flex max-w-3xl flex-wrap items-center justify-between gap-2">
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <strong className="shrink-0 rounded-full border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-sans text-xs font-extrabold tabular-nums text-[#FAF9F5]">{table}</strong>
+      {teamName && <span className="min-w-0 truncate text-xs font-extrabold text-[#111111]">{teamName}</span>}
+    </div>
+    <span
+      className={`shrink-0 rounded-full border-2 border-[#111111] px-2 py-1 font-sans text-[10px] font-extrabold uppercase tabular-nums ${
+        offlineQueued ? 'bg-[#F15A14] text-[#111111]' : 'bg-[#15803D] text-[#FFFFFF]'
+      }`}
+    >
+      {queued ? `Offline queued (${queued})` : !isOnline ? 'Offline' : 'Synced'}
+    </span>
+    <button type="button" className="neo-btn min-h-[44px] shrink-0 font-sans text-sm font-extrabold tabular-nums" title={label} aria-label={label} data-warning={remaining<30}
       onClick={()=>{if(end)start(0);else{if(!remaining)setRemaining(180);start(Date.now()+1000*(remaining||180))}}}>
-      <Timer size={18} fill="#F15A14"/>
+      <Timer size={16} fill="#F15A14"/>
       {String(Math.floor(remaining/60)).padStart(2,'0')}:{String(remaining%60).padStart(2,'0')}
     </button>
-    <span className="neo-sticker">{queued?queued+' queued':'Offline ready'}</span>
   </div>
 }
 
@@ -82,7 +92,7 @@ export function Recorder({stream,seconds,disabled,hasAudio,begin,stop}:{
     clearTimeout(press.current);
     if(held.current)stop();
   }
-  return <button type="button" disabled={disabled&&!stream} className="neo-btn signal voice"
+  return <button type="button" disabled={disabled&&!stream} className="neo-btn signal voice min-h-[52px] w-full touch-manipulation active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
     title="Record by holding, or tap once to start and again to stop"
     onContextMenu={e=>e.preventDefault()}
     onPointerDown={e=>{
@@ -97,8 +107,14 @@ export function Recorder({stream,seconds,disabled,hasAudio,begin,stop}:{
       if(held.current&&e.detail){held.current=false;return}
       if(stream)stop();else record();
     }}>
-    {stream?'Stop recording · '+seconds+' / 30s':hasAudio?'Hold to re-record voice note':'Hold to record 30s voice note'}
+    <span className="font-sans text-sm font-extrabold tabular-nums">
+      {stream
+        ? `Stop recording · 00:${String(seconds).padStart(2,'0')} / 00:30`
+        : hasAudio
+          ? 'Tap or hold to re-record (00:30 max)'
+          : 'Tap or hold for 30s voice note'}
+    </span>
     <Wave key={stream?.id} stream={stream}/>
-    <small className="font-mono">Hold to record · Tap to start or stop</small>
+    <small className="font-sans text-[11px] font-bold">Hold to record · Tap to start or stop</small>
   </button>
 }

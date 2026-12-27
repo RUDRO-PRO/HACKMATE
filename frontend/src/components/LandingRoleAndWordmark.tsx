@@ -137,7 +137,7 @@ export function BuiltForEveryRoleSection() {
             <div
               role="tablist"
               aria-label="Choose a HackMate role"
-              className="flex flex-wrap gap-2.5"
+              className="no-scrollbar flex w-full snap-x snap-mandatory gap-2 overflow-x-auto pb-1 lg:w-auto lg:flex-wrap lg:gap-2.5 lg:overflow-visible lg:pb-0"
             >
               {ROLE_TABS.map((role) => {
                 const active = role.key === activeKey;
@@ -150,7 +150,7 @@ export function BuiltForEveryRoleSection() {
                     aria-selected={active}
                     aria-controls={`role-panel-${role.key}`}
                     onClick={() => setActiveKey(role.key)}
-                    className={`min-h-[42px] rounded-lg border-2 border-[#111111] px-4 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] ${
+                    className={`min-h-[44px] shrink-0 snap-start whitespace-nowrap rounded-lg border-2 border-[#111111] px-4 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none lg:shadow-[3px_3px_0px_#111111] ${
                       active
                         ? 'bg-[#F15A14] text-[#111111]'
                         : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
@@ -651,38 +651,38 @@ export function HackMateShuffleWordmark() {
     <section
       aria-label="Interactive HackMate wordmark"
       data-shuffle-mode={activeMode}
-      className="mx-auto max-w-6xl overflow-x-clip px-4 pb-8 pt-12 sm:px-6"
+      className="mx-auto flex w-full max-w-6xl flex-col-reverse overflow-hidden px-3 pb-8 pt-10 sm:px-6 md:flex-col md:pt-12"
     >
-      <div className="mb-3 flex items-center justify-end gap-2">
+      <div className="mt-4 flex items-center justify-center gap-3 md:mb-3 md:mt-0 md:justify-end md:gap-2">
         <button
           type="button"
           onClick={() => setMuted((curr) => !curr)}
           aria-label={muted ? 'Unmute shuffle sound' : 'Mute shuffle sound'}
           title={muted ? 'Sound muted' : 'Sound on'}
-          className={`inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full border-2 border-[#111111] px-2.5 py-1.5 shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] ${
+          className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border-2 border-[#111111] px-3 py-1.5 shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none md:min-h-[38px] md:min-w-[38px] md:px-2.5 md:shadow-[3px_3px_0px_#111111] ${
             muted
               ? 'bg-[#EFECE4] text-[#57534E] hover:bg-[#111111] hover:text-[#FAF9F5]'
               : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
           }`}
         >
           {muted ? (
-            <VolumeX size={15} strokeWidth={2.4} aria-hidden="true" />
+            <VolumeX size={16} strokeWidth={2.4} aria-hidden="true" />
           ) : (
-            <Volume2 size={15} strokeWidth={2.4} aria-hidden="true" />
+            <Volume2 size={16} strokeWidth={2.4} aria-hidden="true" />
           )}
         </button>
 
         <button
           type="button"
           onClick={handleShuffleAll}
-          className="inline-flex min-h-[38px] items-center gap-2 rounded-full border-2 border-[#111111] bg-[#FFFFFF] px-4 py-1.5 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111]"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border-2 border-[#111111] bg-[#FFFFFF] px-5 py-1.5 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none md:min-h-[38px] md:px-4 md:shadow-[3px_3px_0px_#111111]"
         >
           <Shuffle size={14} strokeWidth={2.4} aria-hidden="true" />
           Shuffle
         </button>
       </div>
 
-      <div className="flex flex-nowrap items-center justify-center gap-[clamp(1px,0.7vw,10px)] py-3">
+      <div className="flex max-w-full flex-nowrap items-center justify-center gap-[clamp(1px,0.7vw,10px)] overflow-hidden py-3">
         {WORDMARK_CHARS.map((origChar, idx) => {
           const state = letters[idx]!;
           const preset = WORDMARK_PALETTE[state.colorIdx]!;
@@ -716,7 +716,7 @@ export function HackMateShuffleWordmark() {
               } ${animClass}`}
               style={
                 {
-                  fontSize: 'clamp(2.45rem, 11.2vw, 8.5rem)',
+                  fontSize: 'clamp(1.9rem, 10.6vw, 8.5rem)',
                   '--wm-tilt': `${state.tilt}deg`,
                   '--wm-domino-start': idx % 2 === 0 ? '-6deg' : '6deg',
                   animationDelay: `${staggerMs}ms`,

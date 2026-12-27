@@ -30,8 +30,12 @@ input.input { width: 100%; padding-left: 27px; font-weight: 500; }
 @media (min-width: 640px) {
   select.input:not([id]) { max-width: 230px; }
 }
+@media (max-width: 767px) {
+  .action, .filter, select.input, input.input { min-height: 44px; }
+  input.input { padding-left: 32px; }
+}
 @media (max-width: 639px) {
-  input.input::placeholder { font-size: 12px; }
+  input.input::placeholder { font-size: 13px; }
 }
 
 .highlight {

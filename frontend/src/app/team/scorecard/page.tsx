@@ -517,8 +517,8 @@ export default function TeamScorecard() {
       : [];
 
   return (
-    <main className="hm-scorecard mx-auto min-h-screen max-w-7xl px-4 pb-8 sm:px-8">
-      <header className="sticky top-0 z-20 mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-outline bg-surface/95 py-3">
+    <main className="hm-scorecard mx-auto min-h-dvh max-w-7xl px-3.5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8">
+      <header className="sticky top-0 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#111111] bg-[#FAF9F5] py-3 sm:mb-5">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">HACKMATE / TEAM PORTAL</p>
           <h1 className="mt-2 page-title">Private Scorecard</h1>
@@ -633,22 +633,32 @@ export default function TeamScorecard() {
             </section></>}
           </div>
 
-          {feedback.length ? <div className="my-4 grid gap-4 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
-            {feedback.map((card) => (
-              <section key={card.title} className="panel p-6">
-                <h2 className="font-semibold">{card.title}</h2>
-                <p className="mt-1 text-xs text-muted">{data.feedbackStatus === 'generated' ? 'AI-selected excerpts' : 'Score-based guidance'}</p>
-                <ul className="mt-4 space-y-3 text-sm leading-6 text-secondary">
-                  {card.items.map((item, i) => item.trim() && (
-                    <li key={i}>
-                      {card.sources?.[i] && <span className="block text-xs font-medium text-[#111111]">{card.sources[i]}</span>}
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div> : data.evaluationCount>0 && <p className="my-4 text-sm text-muted">No written feedback is available.</p>}
+          {feedback.length ? (
+            <details className="panel my-4 overflow-hidden" open>
+              <summary className="flex min-h-[48px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-base font-extrabold text-[#111111] sm:px-6">
+                <span>Feedback &amp; Next Steps</span>
+                <span className="rounded-full border border-[#111111] bg-[#FAF9F5] px-2 py-0.5 font-sans text-xs font-bold tabular-nums text-[#57534E]">
+                  {feedback.length} sections
+                </span>
+              </summary>
+              <div className="grid gap-3 border-t-2 border-[#111111]/10 p-4 sm:gap-4 sm:p-6 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
+                {feedback.map((card) => (
+                  <section key={card.title} className="rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4 sm:p-5">
+                    <h2 className="font-extrabold text-[#111111]">{card.title}</h2>
+                    <p className="mt-1 text-xs text-muted">{data.feedbackStatus === 'generated' ? 'AI-selected excerpts' : 'Score-based guidance'}</p>
+                    <ul className="mt-3 space-y-2.5 text-sm leading-6 text-secondary">
+                      {card.items.map((item, i) => item.trim() && (
+                        <li key={i}>
+                          {card.sources?.[i] && <span className="block text-xs font-bold text-[#111111]">{card.sources[i]}</span>}
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            </details>
+          ) : data.evaluationCount>0 && <p className="my-4 text-sm text-muted">No written feedback is available.</p>}
 
           <div className="grid gap-4 lg:grid-cols-2">
             {benchmark && <section className="panel p-7">
@@ -726,7 +736,7 @@ export default function TeamScorecard() {
                 </div>
                 {data.certificateStatus?.state==='correction' && <p>{data.certificateStatus.message}</p>}
                 {certificateRecipients.length>1 && (
-                  <button type="button" className="btn-primary" disabled={Boolean(certBusyKey)}
+                  <button type="button" className="btn-primary min-h-[44px] w-full sm:w-auto" disabled={Boolean(certBusyKey)}
                     onClick={() => { void downloadOfficialCertificate('', 'ZIP'); }}>
                     <Download size={14} />
                     {certBusyKey === ':ZIP' ? 'Preparing…' : 'Download All Team Certificates (ZIP)'}
@@ -748,12 +758,12 @@ export default function TeamScorecard() {
                       <p className="text-xs text-secondary">{certificate?.type || 'Participation'} · Available</p>
                       {certificate && <a className="text-xs underline"  href={'/verify/' + certificate.id} target="_blank" rel="noreferrer">Verify certificate · {certificate.id.slice(-10)}</a>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
                       <button
                         type="button"
                         disabled={Boolean(certBusyKey)}
                         onClick={() => { void downloadOfficialCertificate(member, 'PNG', certificate?.id); }}
-                        className="btn min-h-9 px-3.5 py-1.5 text-xs"
+                        className="btn min-h-[44px] w-full px-3.5 py-2 text-xs sm:min-h-9 sm:w-auto sm:py-1.5"
                       >
                         <Download size={14} />
                         {certBusyKey === `${key}:PNG` ? 'Preparing…' : 'Download PNG'}
@@ -762,7 +772,7 @@ export default function TeamScorecard() {
                         type="button"
                         disabled={Boolean(certBusyKey)}
                         onClick={() => { void downloadOfficialCertificate(member, 'PDF', certificate?.id); }}
-                        className="btn-primary min-h-9 px-4 py-1.5 text-xs"
+                        className="btn-primary min-h-[44px] w-full px-4 py-2 text-xs sm:min-h-9 sm:w-auto sm:py-1.5"
                       >
                         <Download size={14} />
                         {certBusyKey === `${key}:PDF` ? 'Preparing…' : 'Download official certificate (PDF)'}
@@ -786,7 +796,7 @@ export default function TeamScorecard() {
               </div>
               <button
                 type="button"
-                className="btn"
+                className="btn min-h-[44px] w-full sm:w-auto"
                 disabled={exportingSummary || !data.evaluationCount}
                 onClick={() => { void downloadScorecardSummaryPdf(); }}
               >

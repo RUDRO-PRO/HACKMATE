@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 import { messageOf } from '@/lib/api';
 
 export function Modal({ title, children, close, busy }: { title: string; children: ReactNode; close: () => void; busy?: boolean }) {
@@ -29,7 +30,7 @@ export function Modal({ title, children, close, busy }: { title: string; childre
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/70 p-0 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) close();
       }}
@@ -41,10 +42,23 @@ export function Modal({ title, children, close, busy }: { title: string; childre
         aria-busy={busy}
         aria-label={title}
         tabIndex={-1}
-        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-6 text-[#111111] shadow-[8px_8px_0px_#111111] outline-none"
+        className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-[#FFFFFF] pb-[env(safe-area-inset-bottom)] text-[#111111] shadow-[0_-4px_0px_#111111] outline-none sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:pb-0 sm:shadow-[8px_8px_0px_#111111]"
       >
-        <h2 className="mb-4 text-xl font-extrabold text-[#111111]">{title}</h2>
-        {children}
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-[#FFFFFF] px-4 py-3.5 sm:px-6 sm:py-4">
+          <h2 className="min-w-0 truncate text-lg font-extrabold text-[#111111] sm:text-xl">{title}</h2>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="Close"
+            onClick={close}
+            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] hover:bg-[#FFF3EC] disabled:opacity-40 sm:min-h-[36px] sm:min-w-[36px]"
+          >
+            <X size={17} strokeWidth={2.4} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+          {children}
+        </div>
       </div>
     </div>,
     document.body,

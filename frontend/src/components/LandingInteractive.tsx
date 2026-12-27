@@ -391,7 +391,7 @@ export function HowItWorksShowcase() {
         ))}
       </div>
 
-      <div className="relative z-10 mx-auto grid max-w-6xl items-start gap-12 px-6 sm:px-12 md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+      <div className="relative z-10 mx-auto grid max-w-6xl items-start gap-8 px-4 sm:gap-12 sm:px-12 md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
         <ScrollReveal className="md:sticky md:top-20">
           <span className="hm-kicker border-[#111111] text-[#111111]">
             From setup to results
@@ -657,10 +657,10 @@ export function HowItWorksShowcase() {
                       onMouseEnter={() => {
                         if (!userLocked) setActiveStep(idx);
                       }}
-                      className={`flex w-full items-start gap-5 rounded-xl border-2 border-[#111111] p-5 text-left transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-1 sm:p-6 ${
+                      className={`flex w-full items-start gap-4 rounded-xl border-2 border-[#111111] p-4 text-left touch-manipulation transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-1 sm:gap-5 sm:p-6 ${
                         active
-                          ? 'bg-[#F15A14] text-[#111111] shadow-[5px_5px_0px_#FAF9F5]'
-                          : 'bg-[#FAF9F5] text-[#111111] shadow-[4px_4px_0px_#F15A14]'
+                          ? 'bg-[#F15A14] text-[#111111] shadow-[3px_3px_0px_#FAF9F5] sm:shadow-[5px_5px_0px_#FAF9F5]'
+                          : 'bg-[#FAF9F5] text-[#111111] shadow-[3px_3px_0px_#F15A14] sm:shadow-[4px_4px_0px_#F15A14]'
                       }`}
                     >
                       <span

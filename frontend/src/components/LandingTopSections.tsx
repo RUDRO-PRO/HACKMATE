@@ -228,12 +228,12 @@ export function HeroInteractiveCanvas() {
 export function HeroBenefitBar() {
   return (
     <div className="hm-hero-enter relative z-10 w-full max-w-4xl shrink-0" style={{ '--d': '0.44s' } as React.CSSProperties}>
-      <div className="overflow-hidden rounded-xl border-2 border-[#111111] bg-[#111111] shadow-[5px_5px_0px_#111111]">
-        <div className="grid grid-cols-2 gap-[2px] lg:grid-cols-4">
+      <div className="sm:overflow-hidden sm:rounded-xl sm:border-2 sm:border-[#111111] sm:bg-[#111111] sm:shadow-[5px_5px_0px_#111111]">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-[2px]">
           {BENEFIT_ITEMS.map(({ Icon, label }) => (
             <div
               key={label}
-              className="group flex items-center justify-center gap-2 bg-[#FFFFFF] px-2.5 py-3.5 text-center transition-colors hover:bg-[#fff1e4] sm:justify-start sm:px-4"
+              className="group flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-3 text-center shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#fff1e4] sm:justify-start sm:rounded-none sm:border-0 sm:px-4 sm:py-3.5 sm:shadow-none"
             >
               <span className="grid size-7 shrink-0 place-items-center rounded-md border-2 border-[#111111] bg-[#F15A14] text-[#111111] transition-transform duration-150 group-hover:scale-105">
                 <Icon size={14} strokeWidth={2.4} aria-hidden="true" />

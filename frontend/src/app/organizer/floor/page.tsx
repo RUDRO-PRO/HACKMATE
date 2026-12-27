@@ -49,7 +49,7 @@ function Tile({ table, target, inspect, now }: { table: Table; target: number; i
   const count = table.judges.length;
   const done = count >= target;
   const state = status[done ? 2 : count ? 1 : 0];
-  return <button onClick={inspect} className={'relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border-2 border-[#111111] p-3 pl-4 text-left shadow-[2px_2px_0px_#111111] transition-transform hover:-translate-y-0.5 ' + (done ? 'bg-[#F0FDF4]' : 'bg-white')}>
+  return <button onClick={inspect} className={'relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border-2 border-[#111111] p-2.5 pl-3.5 text-left shadow-[2px_2px_0px_#111111] touch-manipulation transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none sm:gap-3 sm:p-3 sm:pl-4 ' + (done ? 'bg-[#F0FDF4]' : 'bg-white')}>
     <span className="absolute inset-y-0 left-0" style={{ width: count ? 4 : 3, background: count ? state.dot : '#D6D3D1' }}/>
     {table.changedAt && <span key={table.changedAt} className={styles.highlight} aria-hidden/>}
     <span className="flex w-full flex-wrap items-center justify-between gap-1">
@@ -253,6 +253,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
   const [query, search] = useState('');
   const [least, sort] = useState(false);
   const [detail, open] = useState('');
+  const [mobilePane, setMobilePane] = useState<'grid' | 'pulse'>('grid');
   const close = useCallback(() => open(''), []);
   const { data, error, roundError, refresh, switching, changeRound } = useFloor(active, person);
   const staff = data?.staff ?? [];
@@ -289,10 +290,35 @@ function LiveFloor({ active }: { active: Hackathon }) {
       <span>Floor sync failed. {error}</span><button className="btn" onClick={() => void refresh()}>Retry</button>
     </div>}
     {!data ? !error && <p role="status">Loading tables…</p> :
-    <div className="grid items-start gap-5 text-[#111111] lg:grid-cols-[minmax(0,1fr)_296px]">
-      <section className="min-w-0">
-        <div className={panel + ' p-4'}>
-          <div className="flex flex-wrap items-center gap-4">
+    <div className="grid items-start gap-4 text-[#111111] md:gap-5 lg:grid-cols-[minmax(0,1fr)_296px]">
+      {/* Mobile Pane Toggle (md:hidden) */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-1 shadow-[2px_2px_0px_#111111] md:hidden" role="tablist" aria-label="Floor view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'grid'}
+          onClick={() => setMobilePane('grid')}
+          className={`min-h-[44px] rounded-lg font-sans text-xs font-extrabold tabular-nums transition-colors ${
+            mobilePane === 'grid' ? 'border-2 border-[#111111] bg-[#F15A14] text-[#111111]' : 'text-[#57534E]'
+          }`}
+        >
+          Floor Grid ({tables.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'pulse'}
+          onClick={() => setMobilePane('pulse')}
+          className={`min-h-[44px] rounded-lg font-sans text-xs font-extrabold transition-colors ${
+            mobilePane === 'pulse' ? 'border-2 border-[#111111] bg-[#F15A14] text-[#111111]' : 'text-[#57534E]'
+          }`}
+        >
+          Staff Pulse &amp; Desk QR
+        </button>
+      </div>
+      <section className={`min-w-0 ${mobilePane === 'pulse' ? 'hidden md:block' : ''}`}>
+        <div className={panel + ' p-3 sm:p-4'}>
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             {active.rounds.length > 1 ? <select className={styles.input} aria-label="Active Round" value={active.activeRound}
               disabled={switching || !!active.finalizedAt || active.status === 'published'} onChange={e => void changeRound(Number(e.target.value))}>
               {active.rounds.map(r => <option key={r.roundNumber} value={r.roundNumber}>Round {r.roundNumber} · {r.name}</option>)}
@@ -306,13 +332,13 @@ function LiveFloor({ active }: { active: Hackathon }) {
             {!complete && active.finalizedAt && !error && <Link className="btn-primary ml-auto text-xs" href="/organizer/leaderboard">Finish Floor → Ranking</Link>}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#111111]/20 pt-3">
-            <div className="flex flex-wrap gap-1.5">
-              {labels.map((label,i) => <button key={label} className={styles.filter} aria-pressed={filter === i} onClick={() => select(i)}>
+            <div className="no-scrollbar flex w-full snap-x snap-mandatory gap-1.5 overflow-x-auto pb-1 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
+              {labels.map((label,i) => <button key={label} className={styles.filter + ' shrink-0 snap-start'} aria-pressed={filter === i} onClick={() => select(i)}>
                 {label} <span className={numbers}>({groups[i]!.length})</span>
               </button>)}
             </div>
-            <label className="relative min-w-[185px] flex-1">
-              <Search size={14} className="absolute left-2 top-1/2 -translate-y-1/2"/>
+            <label className="relative w-full min-w-0 sm:min-w-[185px] sm:flex-1">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2"/>
               <input type="search" aria-label="Search table, team, or room" className={styles.input} value={query} onChange={e => search(e.target.value)} placeholder="Search table, team, or room..."/>
             </label>
             <button className={styles.action} aria-pressed={least} onClick={() => sort(!least)} title="Toggle table number or least judged">
@@ -330,13 +356,13 @@ function LiveFloor({ active }: { active: Hackathon }) {
               <button className={styles.advance} disabled={switching} onClick={() => void changeRound(nextRound)}>Activate Round {nextRound} →</button>}
           </>}
         </div>}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 lg:gap-3">
           {visible.map(t => <Tile key={t.teamId} table={t} now={data.now} target={target} inspect={() => open(t.teamId)}/>)}
         </div>
         {!tables.length ? <div className={panel + ' p-5 text-sm'}>No tables yet. <Link className="underline" href="/organizer/setup">Import a roster</Link></div>
           : !visible.length && <p className="text-sm">No tables match. <button className="underline" onClick={() => { search(''); select(0); }}>Clear filters</button></p>}
       </section>
-      <aside className="min-w-0 space-y-4 lg:sticky lg:top-4">
+      <aside className={`min-w-0 space-y-4 lg:sticky lg:top-4 ${mobilePane === 'grid' ? 'hidden md:block' : ''}`}>
         <section className={panel + ' p-3'}>
           <h2 className={styles.heading}><span className={error ? 'text-[#F15A14]' : 'text-[#15803D]'}>●</span> Live staff pulse</h2>
           <p className={numbers + ' mt-1 text-[11px] text-[#57534E]'}>{error ? 'OFFLINE' : 'LIVE'} · Syncs every 3s · Last {data.time}</p>

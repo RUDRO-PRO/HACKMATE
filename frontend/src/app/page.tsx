@@ -99,25 +99,8 @@ function HackMateMark() {
 }
 
 export default function LandingPage() {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [activeSection, setActiveSection] = useState<string>('');
-
-  // Mobile sheet listeners (Escape + resize > 720px)
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    const onResize = (): void => {
-      if (window.innerWidth > 720) setMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
 
   // Track active navbar section while scrolling
   useEffect(() => {
@@ -157,8 +140,8 @@ export default function LandingPage() {
       <div className="hm-page">
         <HeroInteractiveCanvas />
         <BlueprintCrosshairs />
-        {/* 1) Header (Desktop Centered Row / Mobile Logo + Burger) */}
-        <header className="hm-header-anim relative z-20 w-full shrink-0">
+        {/* 1) Header (Desktop Centered Pill / Sticky Compact Mobile Bar) */}
+        <header className="hm-header-anim sticky top-0 z-30 -mx-4 w-[calc(100%+2rem)] shrink-0 border-b-2 border-[#111111] bg-[#FAF9F5] min-[721px]:static min-[721px]:mx-0 min-[721px]:w-full min-[721px]:border-b-0 min-[721px]:bg-transparent">
           {/* Desktop Header */}
           <div className="mx-auto hidden w-full max-w-[720px] items-center justify-center gap-[clamp(18px,2.8vw,28px)] min-[721px]:flex">
             <Link
@@ -193,102 +176,27 @@ export default function LandingPage() {
             </Link>
           </div>
 
-          {/* Mobile Header (<= 720px) */}
-          <div className="flex w-full items-center justify-between min-[721px]:hidden">
+          {/* Sticky Compact Mobile Header (<= 720px) */}
+          <div className="flex h-14 w-full items-center justify-between px-4 min-[721px]:hidden">
             <Link
               href="/"
               aria-label="HackMate Home"
-              className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-white shadow-nav"
+              className="inline-flex min-h-[44px] items-center gap-2 text-[#111111]"
             >
               <HackMateMark />
+              <span className="font-sans text-base font-extrabold tracking-tight text-[#111111]">
+                HackMate
+              </span>
             </Link>
 
-            <button
-              type="button"
-              aria-expanded={menuOpen}
-              aria-controls="mobile-nav-sheet"
-              aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              onClick={() => setMenuOpen((prev) => !prev)}
-              className={`relative z-40 flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-[5px] rounded-full shadow-nav transition-colors ${
-                menuOpen ? 'bg-white' : 'bg-pill-dark'
-              }`}
+            <Link
+              href="/login"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg border-2 border-[#111111] bg-[#F15A14] px-4 font-sans text-xs font-extrabold uppercase tracking-[0.04em] text-[#111111] shadow-[2px_2px_0px_#111111] touch-manipulation active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
             >
-              <span
-                className={`block h-[1.5px] w-[18px] transition-all duration-200 ${
-                  menuOpen ? 'translate-y-[6.5px] rotate-45 bg-black' : 'bg-white'
-                }`}
-              />
-              <span
-                className={`block h-[1.5px] w-[18px] transition-opacity duration-200 ${
-                  menuOpen ? 'opacity-0 bg-black' : 'opacity-100 bg-white'
-                }`}
-              />
-              <span
-                className={`block h-[1.5px] w-[18px] transition-all duration-200 ${
-                  menuOpen ? '-translate-y-[6.5px] -rotate-45 bg-black' : 'bg-white'
-                }`}
-              />
-            </button>
+              Start
+            </Link>
           </div>
         </header>
-
-        {/* Mobile White Sheet Menu Overlay */}
-        {menuOpen && (
-          <div
-            id="mobile-nav-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation menu"
-            onClick={() => setMenuOpen(false)}
-            className="hm-overlay-in overflow-y-auto pb-6 fixed inset-0 z-30 bg-black/60 px-3.5 pt-[76px] min-[721px]:hidden"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="hm-menu-in mx-auto w-full max-w-[400px] rounded-[28px] bg-white px-[18px] pb-5 pt-[22px] neo-card"
-            >
-              <nav className="flex flex-col gap-1">
-                {NAV_LINKS.map((item) => (
-                  <a
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMenuOpen(false)}
-                    className="hm-sheet-link"
-                  >
-                    {item.label}
-                  </a>
-                ))}
-                <Link href="/" onClick={() => setMenuOpen(false)} className="hm-sheet-link is-active">
-                  Home
-                </Link>
-                <Link href="/login" onClick={() => setMenuOpen(false)} className="hm-sheet-link">
-                  Organizer Console
-                </Link>
-                <Link
-                  href="/judge/login"
-                  onClick={() => setMenuOpen(false)}
-                  className="hm-sheet-link"
-                >
-                  Judge &amp; Mentor Portal
-                </Link>
-                <Link
-                  href="/team/login"
-                  onClick={() => setMenuOpen(false)}
-                  className="hm-sheet-link"
-                >
-                  Team Scorecard
-                </Link>
-              </nav>
-
-              <Link
-                href="/login"
-                onClick={() => setMenuOpen(false)}
-                className="mt-4 h-12 w-full btn-primary hover:bg-[#111111] hover:text-[#FAF9F5]"
-              >
-                Sign in
-              </Link>
-            </div>
-          </div>
-        )}
 
         {/* 2) Compact Single-Viewport Architectural Blueprint Hero */}
         <main className="hm-hero-tight relative z-10 flex w-full max-w-4xl flex-1 flex-col items-center justify-center py-10 text-center">
@@ -330,19 +238,19 @@ export default function LandingPage() {
 
           {/* Clean 2-CTA Pair */}
           <div
-            className="hm-hero-enter mt-8 flex flex-wrap items-center justify-center gap-3.5"
+            className="hm-hero-enter mt-8 flex w-full flex-col items-stretch justify-center gap-3 sm:w-auto sm:flex-row sm:items-center sm:gap-3.5"
             style={{ '--d': '0.36s' } as React.CSSProperties}
           >
             <Link
               href="/login"
-              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-6 py-3 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] sm:text-sm"
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-6 py-3 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 touch-manipulation hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none sm:w-auto sm:text-sm"
             >
               Create a hackathon
               <ArrowRight size={15} strokeWidth={2.5} aria-hidden="true" />
             </Link>
             <Link
               href="/judge/login"
-              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-6 py-3 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] sm:text-sm"
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-6 py-3 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 touch-manipulation hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none sm:w-auto sm:text-sm"
             >
               Enter venue pass
             </Link>
@@ -360,7 +268,7 @@ export default function LandingPage() {
         <HowItWorksShowcase />
 
         {/* Portals + FAQ + Closing CTA Banner + Footer */}
-        <div className="mx-auto max-w-6xl px-6 text-[#111111] sm:px-12">
+        <div className="mx-auto max-w-6xl px-4 text-[#111111] sm:px-12">
           <section id="portals" className="border-b-2 border-[#111111]/15 py-20">
             <ScrollReveal>
               <span className="hm-kicker">Portals</span>
@@ -555,7 +463,7 @@ export default function LandingPage() {
                         aria-expanded={isOpen}
                         aria-controls={panelId}
                         onClick={() => setOpenFaq((curr) => (curr === idx ? null : idx))}
-                        className={`flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-[#111111] transition-colors ${
+                        className={`flex min-h-[56px] w-full items-center justify-between gap-4 px-4 py-4 text-left text-[#111111] touch-manipulation transition-colors sm:px-5 ${
                           isOpen
                             ? 'border-b-2 border-[#111111] bg-[#F15A14] hover:bg-[#F15A14] hover:text-[#111111]'
                             : 'bg-[#FFFFFF] hover:bg-[#FAF9F5] hover:text-[#111111]'

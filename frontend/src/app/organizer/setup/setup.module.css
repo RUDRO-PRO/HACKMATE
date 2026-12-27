@@ -217,3 +217,9 @@ body:has(.workspace) > :global(.fixed):has(> [role="dialog"]) { z-index: 1000; }
 .csvMapping { border: 2px solid #111111; background: #FAF9F5; border-radius: 10px; padding: 12px; font-size: 12px; font-weight: 700; }
 .csvMapping summary { cursor: pointer; font-size: 13px; }
 .csvMapping select { display: block; width: 100%; margin-top: 4px; border: 2px solid #111111; background-color: #FFFFFF; padding: 7px 30px 7px 8px; border-radius: 7px; font-size: 12px; }
+@media (max-width: 767px) {
+  .workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .workspace .button, .idBox button, .filter, .live, .workspace .round { min-height: 44px; }
+  .pin .button, .actions .button { min-height: 44px; min-width: 44px; padding: 0 10px; }
+  .pin .button, .actions .button:last-of-type { width: 44px; padding: 0; }
+}

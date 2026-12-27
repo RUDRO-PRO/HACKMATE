@@ -133,7 +133,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
 
   return (
     <ConsoleContext.Provider value={{ session, events, active, selectEvent, commitEvent, refreshEvents, emailEnabled }}>
-      <div className="min-h-screen bg-[#FAF9F5] text-[#111111] hm-operations">
+      <div className="min-h-dvh bg-[#FAF9F5] text-[#111111] hm-operations">
         <Sidebar onError={setError} />
         <div className="min-w-0 flex-1">
           <header className="border-b border-outline bg-[#FAF9F5]">
@@ -179,7 +179,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
               </button>
             </div>
           )}
-          <main key={activeId} className="hm-workspace mx-auto p-3 lg:p-4 xl:p-5">
+          <main key={activeId} className="hm-workspace mx-auto p-3 pb-24 md:pb-8 lg:p-4 xl:p-5">
             {children}
           </main>
         </div>
