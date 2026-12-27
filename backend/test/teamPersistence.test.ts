@@ -116,6 +116,10 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     assert.equal((await request(endpoint + '/archive', 'POST', { ...confirm, reason: 'Withdrawn' })).status, 200);
     assert.ok(await db.collection('rosterAudit').findOne({ teamId: first.id, action: 'archive', reason: 'Withdrawn' }));
     assert.equal((await request(path, 'DELETE', { confirmation: 'test' })).status, 400);
+    await Team.updateOne({ _id: json.data[0].id }, { $set: { pinEncrypted: 'unreadable' } });
+    const repair = await request(path);
+    assert.equal(repair.status, 200);
+    assert.equal(repair.data[0].pin, null);
     const cleared = await request(path, 'DELETE', { confirmation: 'Test' });
     assert.equal(cleared.status, 200);
     assert.equal(cleared.data.deletedCount, 1);

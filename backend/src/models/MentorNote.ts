@@ -17,4 +17,5 @@ schema.index({ hackathonId: 1, mentorId: 1, clientSubmissionId: 1 }, {
 });
 schema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'clientSubmissionId'); return ret; } });
 schema.index({hackathonId:1, teamId:1, roundNumber:1});
+schema.index({hackathonId:1, roundNumber:1, teamId:1});
 export const MentorNote = model('MentorNote', schema);

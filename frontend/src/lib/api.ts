@@ -1,5 +1,6 @@
 'use client';
 
+import { notify } from './feedback';
 import { createContext, useContext } from 'react';
 import type { RubricItem } from '@hackmate/shared/types';
 import type { TeamMetadata } from '@hackmate/shared/teamMetadata';
@@ -80,6 +81,7 @@ export interface Hackathon {
   status: 'draft' | 'live' | 'published';
   normalizationEnabled: boolean;
   autoEmailAt: string | null;
+  hasCertificateTemplate?: boolean;
   certificateTemplate?: CertificateTemplate | null;
 }
 
@@ -374,11 +376,52 @@ export function readSession(): Session | null {
   }
 }
 
+// Session-scoped SWR snapshots are used for instant 0ms tab switching. Every read still revalidates.
+const eventList = '/api/organizer/hackathons';
+type Snapshot = { data: unknown; ts: number };
+const snapshots = new Map<string, Snapshot>();
+const invalidators = new Set<(eventId: string) => void>();
+let owner = '';
+let generation = 0;
+
+export function onCacheInvalidate(listener: (eventId: string) => void): () => void {
+  invalidators.add(listener);
+  return () => { invalidators.delete(listener); };
+}
+
+function resetReads(token = '') {
+  snapshots.clear();
+  owner = token;
+  generation++;
+  for (const listener of invalidators) listener('');
+}
+
+export function cached<T>(path: string): { data: T; ts: number } | undefined {
+  const current = readSession();
+  if (!current) return;
+  if (owner !== current.token) resetReads(current.token);
+  const entry = snapshots.get(path);
+  if (entry && Date.now() - entry.ts < 300_000) return entry as { data: T; ts: number };
+}
+
+export function invalidateEvent(path: string) {
+  const id = path.slice(eventList.length + 1).split('/')[0] ?? '';
+  generation++;
+  for (const key of snapshots.keys()) {
+    if (!id || key === eventList || key.startsWith(eventList + '/' + id + '/')) snapshots.delete(key);
+  }
+  for (const listener of invalidators) listener(id);
+}
+
+const reads = /^\/api\/organizer\/hackathons(?:\/[a-f0-9]{24}\/(?:teams|archived-teams|overview|staff|judges|floor|coverage|leaderboard|certificates))?(?:\?.*)?$/i;
+
 export function storeSession(value: Session): void {
+  resetReads(value.token);
   localStorage.setItem(sessionKey, JSON.stringify(value));
 }
 
 export function logout(): void {
+  resetReads();
   try { localStorage.removeItem(sessionKey); } catch {} finally { window.location.replace('/login'); }
 }
 
@@ -420,15 +463,29 @@ export class ApiError extends Error {
   }
 }
 
+// Accept both envelopes during a rolling deployment.
+export function apiErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object' || !('error' in payload)) return fallback;
+  const error = payload.error;
+  const details = error && typeof error === 'object' ? error : payload;
+  const message = typeof error === 'string' ? error :
+    'message' in details && typeof details.message === 'string' ? details.message : fallback;
+  if (!('issues' in details) || !Array.isArray(details.issues)) return message;
+  const issues = details.issues.filter(issue => typeof issue?.message === 'string')
+    .map(issue => ((Array.isArray(issue.path) ? issue.path.join('.') : '') + ' ' + issue.message).trim());
+  return issues.length ? message + ': ' + issues.join('; ') : message;
+}
+
 export const messageOf = (error: unknown): string => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
   public?: boolean;
   timeout?: number;
   retries?: number;
+  successToast?: string;
   onColdStart?: () => void;
 }
 
@@ -483,12 +540,7 @@ async function executeRequest<T>(path: string, token: string | null, onUnauthori
         throw new ApiError(response.status, 'The API returned an invalid response');
       }
       if (!response.ok || !result.success) {
-        const error = 'error' in result ? result.error : null;
-        const detail = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Request failed';
-        const issues = error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues)
-          ? (error.issues as { path?: (string | number)[]; message?: string }[])
-          : [];
-        throw new ApiError(response.status, issues.length ? `${detail}: ${issues.map((issue) => `${issue.path?.join('.') ?? ''} ${issue.message ?? ''}`.trim()).join('; ')}` : detail);
+        throw new ApiError(response.status, apiErrorMessage(result, 'Request failed'));
       }
       if (!('data' in result)) throw new ApiError(response.status, 'The API response is missing data');
       return result.data as T;
@@ -520,12 +572,30 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     logout();
     throw new ApiError(401, 'Sign in to continue');
   }
-  return executeRequest<T>(
+  if (session && owner !== session.token) resetReads(session.token);
+  const version = generation;
+  const request = executeRequest<T>(
     path,
     session?.token ?? null,
     () => { if (!options.public && readSession()?.token === session?.token) logout(); },
     options,
   );
+  try {
+    const data = await request;
+    if (session && owner === session.token && !options.signal?.aborted) {
+      if (options.method && options.method !== 'GET') {
+        if (path.startsWith(eventList) || path === '/api/organizer/restore') invalidateEvent(path);
+      } else if (version === generation && reads.test(path)) {
+        snapshots.set(path, { data, ts: Date.now() });
+        if (snapshots.size > 40) snapshots.delete(snapshots.keys().next().value!);
+      }
+    }
+    if (options.successToast) notify(options.successToast);
+    return data;
+  } catch (error) {
+    if (options.successToast && !options.signal?.aborted) notify('Changes could not be saved.', 'error');
+    throw error;
+  }
 }
 
 export async function staffApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -559,9 +629,9 @@ export async function uploadStaffAudio(blob: Blob, teamId: string, uploadKey = `
     },
     body: blob,
   });
-  const result = (await response.json().catch(() => null)) as { success?: boolean; data?: { path?: string }; error?: { message?: string } } | null;
+  const result = (await response.json().catch(() => null)) as { success?: boolean; data?: { path?: string }; error?: unknown } | null;
   if (!response.ok || !result?.success || !result.data?.path) {
-    throw new ApiError(response.status, result?.error?.message ?? 'Audio upload failed');
+    throw new ApiError(response.status, apiErrorMessage(result, 'Audio upload failed'));
   }
   return `${API_BASE}${result.data.path}`;
 }
@@ -577,8 +647,8 @@ export async function transcribeStaffAudio(blob: Blob, signal?: AbortSignal): Pr
   const timer = setTimeout(cancel, 120000);
   try {
     const response = await fetch(`${API_BASE}/api/judge/transcribe`, { method: 'POST', signal: controller.signal, headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': (blob.type || 'audio/webm').split(';')[0]! }, body: blob });
-    const result = await response.json().catch(() => null) as { success?: boolean; data?: { text?: string }; error?: { message?: string } } | null;
-    if (!response.ok || !result?.success || typeof result.data?.text !== 'string') throw new ApiError(response.status, result?.error?.message ?? 'Could not transcribe recording');
+    const result = await response.json().catch(() => null) as { success?: boolean; data?: { text?: string }; error?: unknown } | null;
+    if (!response.ok || !result?.success || typeof result.data?.text !== 'string') throw new ApiError(response.status, apiErrorMessage(result, 'Could not transcribe recording'));
     return result.data.text;
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
@@ -596,8 +666,8 @@ export async function fetchAuthBlob(path: string, token: string, signal?: AbortS
     cache: 'no-store',
   });
   if (!response.ok) {
-    const err = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new ApiError(response.status, err?.error?.message ?? 'Could not download file');
+    const err = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    throw new ApiError(response.status, apiErrorMessage(err, 'Could not download file'));
   }
   return response.blob();
 }
@@ -623,6 +693,12 @@ export function useConsole(): ConsoleState {
 }
 
 export async function copyText(value: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error('Copy requires HTTPS or localhost. Select and copy the value manually.');
-  await navigator.clipboard.writeText(value);
+  try {
+    if (!navigator.clipboard) throw new Error('Copy requires HTTPS or localhost. Select and copy the value manually.');
+    await navigator.clipboard.writeText(value);
+    notify('Copied to clipboard.');
+  } catch (error) {
+    notify('Could not copy to clipboard.', 'error');
+    throw error;
+  }
 }

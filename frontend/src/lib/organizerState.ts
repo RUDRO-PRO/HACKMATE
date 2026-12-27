@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, eventPath, readSession, useConsole, type SavedTeam, type Overview } from './api';
+import { api, eventPath, onCacheInvalidate, readSession, useConsole, type SavedTeam, type Overview } from './api';
+
+export function useDebouncedValue<T>(value: T, delayMs = 120): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 export function usePreference<T>(name: string, initial: T) {
   const { session, active } = useConsole();
@@ -13,6 +22,12 @@ export function usePreference<T>(name: string, initial: T) {
 
 type Snapshot = [SavedTeam[], Overview];
 const cache = new Map<string, { data?: Snapshot; pending?: Promise<Snapshot> }>();
+onCacheInvalidate((eventId) => {
+  if (!eventId) { cache.clear(); return; }
+  for (const key of cache.keys()) {
+    if (key.endsWith(':' + eventId)) cache.delete(key);
+  }
+});
 export function rosterRequest(id: string, token: string, refresh = false) {
   const key = token + ':' + id;
   if (refresh) cache.delete(key);

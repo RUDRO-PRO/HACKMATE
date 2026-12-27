@@ -92,12 +92,12 @@ export default function Readiness() {
     !!active && active.status !== 'draft',
     !!active?.finalizedAt || active?.status === 'published',
     active?.status === 'published',
-    active?.status === 'published' && active.certificatesReleased && !!active.certificateTemplate,
+    active?.status === 'published' && active.certificatesReleased && !!(active.hasCertificateTemplate ?? active.certificateTemplate),
   ];
   const optional = [2, 7];
   const next = checks.findIndex((done, i) => !done && !optional.includes(i));
   const stage = !active ? 'Create a hackathon' : active.status === 'published'
-    ? active.certificatesReleased && active.certificateTemplate ? 'Results published · Certificates released' : 'Results published'
+    ? active.certificatesReleased && (active.hasCertificateTemplate ?? active.certificateTemplate) ? 'Results published · Certificates released' : 'Results published'
     : active.finalizedAt ? 'Results finalized · Awaiting publication'
     : active.status === 'live' ? active.rounds.every(r => active.closedRounds.includes(r.roundNumber))
       ? 'Rounds closed · Review coverage' : stats?.evaluationCount ? 'Judging in progress' : 'Live · Awaiting evaluations'

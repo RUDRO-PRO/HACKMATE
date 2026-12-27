@@ -7,7 +7,7 @@ import { MentorNote } from '../models/MentorNote.js';
 import { ApiError } from '../middleware/auth.js';
 
 export async function loadEventContext(id: string, session?: mongoose.ClientSession, organizerId?: string) {
-  const event = await Hackathon.findOne({ _id: id, ...(organizerId ? { organizerId } : {}) }).select('+revision').session(session ?? null);
+  const event = await Hackathon.findOne({ _id: id, ...(organizerId ? { organizerId } : {}) }).select(organizerId ? '+revision -certificateTemplate' : '+revision').session(session ?? null);
   if (!event) throw new ApiError(404, 'Hackathon not found');
   const [teams, evaluations, staff, notes] = await Promise.all([
     Team.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean(),

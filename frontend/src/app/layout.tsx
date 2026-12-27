@@ -1,3 +1,4 @@
+import Interactions from '@/components/Interactions';
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import '@fontsource-variable/plus-jakarta-sans';
@@ -34,7 +35,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><SwRegister /><InitialSplashLoader /><CustomSwordCursor />{children}</body>
+      <body><SwRegister /><InitialSplashLoader /><CustomSwordCursor /><Interactions />{children}</body>
     </html>
   );
 }

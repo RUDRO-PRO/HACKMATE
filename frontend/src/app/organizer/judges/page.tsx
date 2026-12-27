@@ -2,7 +2,7 @@
 import ConfirmationDialog from '@/components/ConfirmationDialog';
 import HackMateLoader from '@/components/HackMateLoader';
 
-import { usePreference, useDraft } from '@/lib/organizerState';
+import { usePreference, useDraft, useDebouncedValue } from '@/lib/organizerState';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  cached,
   copyText,
   eventPath,
   messageOf,
@@ -152,13 +153,25 @@ export default function JudgesPage() {
     }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    const staffPath = `${eventPath(active.id)}/staff`;
+    const overviewPath = `${eventPath(active.id)}/overview`;
+    const covPath = `${eventPath(active.id)}/coverage?roundNumber=all`;
+    const cachedStaff = cached<StaffMember[]>(staffPath);
+    const cachedOverview = cached<Overview>(overviewPath);
+    const cachedCov = cached<LeaderboardResponse>(covPath);
+    if (cachedStaff?.data) {
+      setStaff(array(cachedStaff.data).filter(m => str(m.id)).map(normalizeStaff));
+      setLoading(false);
+    }
+    if (cachedOverview?.data?.hackathon) setOverview(cachedOverview.data);
+    if (cachedCov?.data) setCoverage(cachedCov.data);
     const load = async (): Promise<void> => {
       try {
         if (document.visibilityState === 'visible') {
           const [list, stats, cov] = await Promise.allSettled([
-            api<StaffMember[]>(`${eventPath(active.id)}/staff`, { signal: controller.signal }),
-            api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal }),
-            api<LeaderboardResponse>(`${eventPath(active.id)}/coverage?roundNumber=all`, { signal: controller.signal }),
+            api<StaffMember[]>(staffPath, { signal: controller.signal }),
+            api<Overview>(overviewPath, { signal: controller.signal }),
+            api<LeaderboardResponse>(covPath, { signal: controller.signal }),
           ]);
           if (!controller.signal.aborted) {
             if (list.status === 'fulfilled') {
@@ -222,6 +235,7 @@ export default function JudgesPage() {
     setModalError('');
     try {
       const result = await api<CreatedStaff>(`${eventPath(active.id)}/staff`, {
+        successToast: 'Staff pass created.',
         method: 'POST',
         body: {
           name: String(values.get('name')).trim(),
@@ -296,12 +310,13 @@ export default function JudgesPage() {
   const activeMentorsCount = mentors.filter((s) => s.verified && !s.revokedAt).length;
   const [pendingOnly, setPendingOnly] = useState(false);
   const [staffQuery, setStaffQuery] = useState('');
+  const debouncedStaffQuery = useDebouncedValue(staffQuery, 120);
   const roleStaff = tab === 'judge' ? judges : mentors;
-  const needle = staffQuery.trim().toLowerCase();
-  const visibleStaff = roleStaff.filter(member =>
+  const needle = debouncedStaffQuery.trim().toLowerCase();
+  const visibleStaff = useMemo(() => roleStaff.filter(member =>
     (!pendingOnly || (!member.revokedAt && member.verified && member.coverage.some(t => !t.synced))) &&
     [member.name, member.email, member.organization, member.lifecycle].join(' ').toLowerCase().includes(needle)
-  );
+  ), [roleStaff, pendingOnly, needle]);
 
   const judgeAvgMap = useMemo(() => {
     const map = new Map<string, number | null>();

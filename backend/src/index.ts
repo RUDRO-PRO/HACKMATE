@@ -1,8 +1,9 @@
+import 'dotenv/config';
+import { allowedOrigins } from './config/origins.js';
 import { issue, issues } from './services/issuance.service.js';
 import { recoverReports } from './services/reportJobs.service.js';
 import dns from 'node:dns';
 if (process.env.NODE_ENV !== 'production') dns.setServers(['8.8.8.8', '1.1.1.1']);
-import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import compression from 'compression';
 import express, { type ErrorRequestHandler } from 'express';
@@ -26,33 +27,30 @@ import { TeamReport } from './models/TeamReport.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', z.coerce.number().int().min(0).parse(process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER === 'true' ? 1 : 0)));
+app.set('trust proxy', z.coerce.number().int().min(0).parse(process.env.TRUST_PROXY_HOPS ?? (process.env.NODE_ENV === 'production' || process.env.RENDER === 'true' ? 1 : 0)));
 app.use(compression({threshold:1024}));
-const origins = new Set((process.env.CORS_ORIGINS || process.env.CERTIFICATE_PUBLIC_ORIGIN || 'https://hackmate-tech.vercel.app')
-  .split(',').map(value => value.trim().replace(/\/$/, '')));
-origins.add('https://hackmate-tech.vercel.app');
-origins.add('http://localhost:3000');
 app.use(cors({
   credentials: true,
   exposedHeaders: ['X-Session-Invalid', 'X-Font-Variant', 'X-Fit-Warning'],
   origin(origin, done) {
     const local = process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin ?? '');
-    done(null, !!origin && (local || origins.has(origin)));
+    done(null, !!origin && (local || allowedOrigins.has(origin)));
   },
-  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Upload-Key', 'X-Template-Name'],
 }));
-app.use('/api/organizer/drafts', express.json({ limit: '5mb' }));
-app.use('/api/organizer/hackathons/:id/teams/bulk', express.json({ limit: '4mb' }));
-const json1mb = express.json({ limit: '1mb' });
+app.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
+app.get(['/health', '/api/health'], (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+const jsonBody = express.json({ limit: '10mb' });
 app.use((req, res, next) => {
   if (/^\/api\/organizer\/restore\/?$/i.test(req.path)) return next();
   if (/^\/api\/organizer\/hackathons\/[a-f0-9]{24}\/certificate-template$/i.test(req.path)) return next();
-  return json1mb(req, res, next);
+  return jsonBody(req, res, next);
 });
-app.use(express.text({ type: ['text/csv', 'application/csv'], limit: '1mb' }));
-app.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
-app.get('/health', async (_req,res)=>{
+app.use(express.text({ type: ['text/csv', 'application/csv'], limit: '10mb' }));
+app.get('/ready', async (_req,res)=>{
   const start=performance.now();
   let ok=false;
   if(mongoose.connection.readyState===1 && mongoose.connection.db){
@@ -68,19 +66,33 @@ app.use((_req, _res, next) => next(new ApiError(404, 'Route not found')));
 
 const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
   if(res.headersSent){res.destroy();return;}
+  const fail = (status: number, message: string) => {
+    res.status(status).json({ success: false, error: message });
+  };
   if (error instanceof z.ZodError) {
-    res.status(400).json({ success: false, error: { message: 'Validation failed', issues: error.issues.map(({ path, message }) => ({ path, message })) } });
+    res.status(400).json({ success: false, error: 'Validation failed',
+      issues: error.issues.map(({ path, message }) => ({ path, message })) });
   } else if (error instanceof ApiError) {
-    res.status(error.status).json({ success: false, error: { message: error.message } });
+    fail(error.status, error.message);
   } else if (error instanceof mongoose.mongo.MongoServerError && error.code === 11000) {
-    res.status(409).json({ success: false, error: { message: 'A record with these unique fields already exists' } });
-  } else if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError) {
-    res.status(400).json({ success: false, error: { message: 'Invalid record data' } });
+    fail(409, 'A record with these unique fields already exists');
+  } else if (error instanceof mongoose.Error.DocumentNotFoundError) {
+    fail(404, 'Record not found');
+  } else if (error instanceof mongoose.Error.VersionError) {
+    fail(409, 'Record changed. Refresh and retry.');
+  } else if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError ||
+             error instanceof URIError || (error instanceof Error && error.name === 'BSONError')) {
+    fail(400, 'Invalid record data or identifier');
+  } else if (error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError ||
+             error instanceof mongoose.Error.MongooseServerSelectionError ||
+             (error instanceof mongoose.mongo.MongoError && (error.hasErrorLabel('TransientTransactionError') ||
+               error.hasErrorLabel('RetryableWriteError') || error.code === 50))) {
+    fail(503, 'Database temporarily unavailable. Please retry.');
   } else if (typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' && [400, 413, 415].includes(error.status)) {
-    res.status(error.status).json({ success: false, error: { message: error.status === 413 ? 'Request body too large' : 'Invalid request body or encoding' } });
+    fail(error.status, error.status === 413 ? 'Request body too large' : 'Invalid request body or encoding');
   } else {
     console.error('Unhandled API error:', error instanceof Error ? (process.env.NODE_ENV === 'test' ? error.stack : error.name) : 'Unknown error');
-    res.status(500).json({ success: false, error: { message: 'Internal server error' } });
+    fail(500, 'Internal server error');
   }
 };
 app.use(errorHandler);

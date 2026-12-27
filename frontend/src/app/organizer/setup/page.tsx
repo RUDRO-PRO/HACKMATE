@@ -1,15 +1,17 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { Archive, MemberEditor, PinControls, TeamMenu, RosterGuard, type Guard } from './RosterControls';
-import { useDraft, usePreference, rosterRequest } from '@/lib/organizerState';
+import { useDebouncedValue, useDraft, usePreference, rosterRequest } from '@/lib/organizerState';
 import { teamMembers, type Delimiter } from '@hackmate/shared/teamMetadata';
 import Readiness from '@/components/Readiness';
-import { SetupDialog } from './SetupControls';
 import s from './setup.module.css';
-import HackMateLoader from '@/components/HackMateLoader';
-import Papa from 'papaparse';
+import { Skeleton } from '@/components/Skeleton';
+import { notify } from '@/lib/feedback';
+
+const SetupDialog = dynamic(() => import('./SetupControls').then(m => m.SetupDialog), { ssr: false });
 import {
   Check,
   ChevronDown,
@@ -194,7 +196,7 @@ export default function SetupPage() {
     return <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">Workspace edits
       {state.status === 'failed' ? <button className="btn" onClick={state.retry} type="button">Not saved — retry</button>
         : state.status === 'conflict' ? 'Another version was saved. Review the recovered draft.'
-        : <span className="pill">{state.status === 'saved' ? 'All changes saved' : state.status === 'loading' ? 'Loading draft…' : 'Saving changes...'}</span>}
+        : <span className="pill">{state.status === 'saved' ? 'All changes saved' : state.status === 'loading' ? <Skeleton variant="inline" label="Loading draft"/> : 'Saving changes...'}</span>}
     </div>;
   }
   const reloadRoster = () => { setRevealedId(null); setReload(v => v + 1); };
@@ -357,6 +359,7 @@ export default function SetupPage() {
     setNotice('');
     try {
       const created = await api<Hackathon>('/api/organizer/hackathons', {
+        successToast: 'Event created.',
         method: 'POST',
         body: {
           name: String(form.get('name')).trim(),
@@ -394,6 +397,7 @@ export default function SetupPage() {
     setNotice('');
     try {
       const updated = await api<Partial<Hackathon>>(`${eventPath(active.id)}/rounds`, {
+        successToast: 'Rounds and criteria saved.',
         method: 'PATCH',
         body: {
           rounds: cleanRoundsPayload(rounds),
@@ -413,17 +417,25 @@ export default function SetupPage() {
 
   async function switchActiveRound(nextRound: number): Promise<void> {
     if (!active || busy || nextRound === active.activeRound) return;
+    const prevEvent = active;
     setBusy('active-round');
     setError('');
     setNotice('');
+    commitEvent({
+      ...active,
+      activeRound: nextRound,
+      rounds: active.rounds.map((r) => ({ ...r, isActive: r.roundNumber === nextRound })),
+    });
     try {
       const updated = await api<Partial<Hackathon>>(`${eventPath(active.id)}/active-round`, {
+        successToast: 'Active round updated.',
         method: 'PATCH',
         body: { activeRound: nextRound },
       });
-      commitEvent({ ...active, ...updated });
+      commitEvent({ ...prevEvent, ...updated });
       setNotice(`Active round switched to Round ${nextRound}. Judges & mentors now score Round ${nextRound}.`);
     } catch (reason) {
+      commitEvent(prevEvent);
       setError(messageOf(reason));
     } finally {
       setBusy('');
@@ -437,6 +449,7 @@ export default function SetupPage() {
     setNotice('');
     try {
       const updated = await api<Hackathon>(`${eventPath(active.id)}/go-live`, {
+        successToast: 'Event is live.',
         method: 'PATCH',
         body: {},
       });
@@ -488,11 +501,13 @@ export default function SetupPage() {
           activity: '✓ Saved ' + saved.map(t => t.tableNumber + ' ' + t.name).join(', ') };
         setProgress(plan);
       }
+      notify('Team roster saved.');
       handleCsvChange('');
       resetFilters();
       reloadRoster();
     } catch (reason) {
       if (mounted.current) {
+        notify('Team import interrupted.', 'error');
         setError(messageOf(reason));
         reloadRoster();
       }
@@ -506,7 +521,8 @@ export default function SetupPage() {
   const importPercent = progress ? Math.floor(progress.done * 100 / totalImport) : 0;
   const importComplete = progress?.done === totalImport;
 
-  function downloadRoster() {
+  async function downloadRoster() {
+    const { default: Papa } = await import('papaparse');
     const rows = roster.map(team => ({
       team_code: team.teamCode, team_name: team.name, table_number: team.tableNumber, leader_email: team.leaderEmail,
       team_lead_name: team.leaderName, members: team.members?.join('; '), project_title: team.projectTitle,
@@ -520,8 +536,9 @@ export default function SetupPage() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
-  function exportCredentials(): void {
+  async function exportCredentials(): Promise<void> {
     if (withPins.length !== roster.length) return setError('Reset unavailable PINs before exporting credentials.');
+    const { default: Papa } = await import('papaparse');
     const optionalColumns = populatedOptionalColumns(withPins).filter(column => column.key !== 'leaderEmail');
 
     const fields = [
@@ -656,8 +673,9 @@ export default function SetupPage() {
     [roster],
   );
 
+  const debouncedRosterSearch = useDebouncedValue(rosterSearch, 120);
   const filteredRoster = useMemo(() => {
-    const q = rosterSearch.trim().toLowerCase();
+    const q = debouncedRosterSearch.trim().toLowerCase();
     return roster.filter((team) => {
       if (rosterFilter === 'missing' && (team.members?.length ?? 0) > 0) return false;
       if (!q) return true;
@@ -674,14 +692,17 @@ export default function SetupPage() {
         .toLowerCase()
         .includes(q);
     });
-  }, [roster, rosterSearch, rosterFilter]);
+  }, [roster, debouncedRosterSearch, rosterFilter]);
 
   const PAGE_SIZE = 10;
   const totalRosterPages = Math.max(1, Math.ceil(filteredRoster.length / PAGE_SIZE));
   const safeRosterPage = Math.min(rosterPage, totalRosterPages - 1);
-  const visibleRoster = filteredRoster.length <= PAGE_SIZE
-    ? filteredRoster
-    : filteredRoster.slice(safeRosterPage * PAGE_SIZE, safeRosterPage * PAGE_SIZE + PAGE_SIZE);
+  const visibleRoster = useMemo(
+    () => (filteredRoster.length <= PAGE_SIZE
+      ? filteredRoster
+      : filteredRoster.slice(safeRosterPage * PAGE_SIZE, safeRosterPage * PAGE_SIZE + PAGE_SIZE)),
+    [filteredRoster, safeRosterPage],
+  );
 
   const memberCount = reviewed.reduce((sum, team) => sum + (team.members?.length ?? 0), 0);
 
@@ -719,7 +740,7 @@ export default function SetupPage() {
             </div>
             <div className={s.meta}>
               <p><CalendarDays size={15}/> {eventDate(active.date)}</p>
-              <p><Users size={15}/> {loadingRoster ? 'Loading roster…' : rosterError ? 'Roster unavailable' :
+              <p><Users size={15}/> {loadingRoster ? <Skeleton variant="inline" label="Loading roster"/> : rosterError ? 'Roster unavailable' :
                 <span><b className={s.mono}>{roster.length}</b> {roster.length === 1 ? 'Team' : 'Teams'} Registered · <b className={s.mono}>{participantCount}</b> Participants</span>}</p>
               <p><Layers size={15}/> {activeRoundList.length} {activeRoundList.length === 1 ? 'Round' : 'Rounds'} · {active.normalizationEnabled ? 'Judge-adjusted' : 'Raw scores'}</p>
               <p>
@@ -727,7 +748,7 @@ export default function SetupPage() {
                   : draft.status === 'conflict' ? 'Draft changed on another device'
                   : dirty || policyEdit ? 'Settings pending · Review before publishing'
                   : draft.status === 'saved' ? <span className="inline-flex items-center gap-1 font-bold text-[#15803D]"><Check size={14}/> Saved</span>
-                  : draft.status === 'loading' ? 'Loading draft…' : 'Saving draft…'}
+                  : draft.status === 'loading' ? <Skeleton variant="inline" label="Loading draft"/> : 'Saving draft…'}
               </p>
             </div>
             <div className={s.idBox}>
@@ -794,7 +815,7 @@ export default function SetupPage() {
             </div>}
             {!csvOpen && !settingsOpen && feedback}
           </div>
-          {loadingRoster ? <div className="grid min-h-40 place-items-center"><HackMateLoader variant="inline" statusText="LOADING TEAM ROSTER..."/></div> :
+          {loadingRoster ? <Skeleton label="Loading team roster"/> :
             !roster.length ? !rosterError && <p className="p-8 text-center text-sm text-[#57534E]">{!active ? 'Select or create an event to view its roster.' : locked ? 'No active teams.' : 'No teams yet. Import a CSV to get started.'}</p> :
             <>
               {/* Mobile Roster Cards (<md) */}
@@ -923,8 +944,8 @@ export default function SetupPage() {
                   style: 'bg-[#F15A14] text-[#111111] shadow-[3px_3px_0px_#111111]' },
                 { title: 'Private PIN Slips (A4)', hint: 'Secret team login slips', run: () => void exportPdf(roster, true),
                   style: 'bg-[#111111] text-white shadow-[3px_3px_0px_#F15A14]' },
-                { title: 'Credentials CSV', hint: 'Team IDs + Access PINs', run: exportCredentials },
-                { title: 'Roster CSV', hint: 'Teams + member names', run: downloadRoster },
+                { title: 'Credentials CSV', hint: 'Team IDs + Access PINs', run: () => void exportCredentials() },
+                { title: 'Roster CSV', hint: 'Teams + member names', run: () => void downloadRoster() },
               ].map(({ title, hint, run, style }) => (
                 <button key={title} type="button" disabled={!!busy || !roster.length} onClick={run}
                   className={'flex min-w-0 flex-col items-start gap-1 rounded-lg border-2 border-[#111111] p-3 text-left transition-transform enabled:hover:-translate-y-0.5 disabled:opacity-50 ' +
@@ -1067,6 +1088,7 @@ export default function SetupPage() {
                           setBusy('policy');
                           try {
                             const updated = await api<Hackathon>(eventPath(active.id) + '/policy', {
+                              successToast: 'Scoring policy saved.',
                               method: 'PATCH',
                               body: {
                                 normalizationEnabled: policy.adjusted,

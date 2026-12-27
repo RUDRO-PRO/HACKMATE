@@ -1,4 +1,5 @@
 'use client';
+import { notify } from '@/lib/feedback';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -7,8 +8,10 @@ import { useDraft } from '@/lib/organizerState';
 import {
   api,
   API_BASE,
+  cached,
   eventPath,
   logout,
+  apiErrorMessage,
   messageOf,
   useConsole,
   type CertificateField as Field,
@@ -17,13 +20,16 @@ import {
 } from '@/lib/api';
 import { CERTIFICATE_FIELD_LABELS as labels } from '@/lib/certificate';
 import { defaultCertificateFields, printWarning } from '@hackmate/shared/constants';
-import ConfirmationDialog from '@/components/ConfirmationDialog';
 import { asset } from '@/lib/certificateRenderer';
 import { Canvas } from './Canvas';
-import { Properties } from './Properties';
 import dynamic from 'next/dynamic';
 import type { Manifest } from './Delivery';
 
+const ConfirmationDialog = dynamic(() => import('@/components/ConfirmationDialog'), { ssr: false });
+const Properties = dynamic(() => import('./Properties').then(m => m.Properties), {
+  ssr: false,
+  loading: () => <div className="hm-skeleton" role="status" aria-label="Loading field properties" />,
+});
 const Delivery = dynamic(() => import('./Delivery').then(module => module.Delivery), {
   loading: () => <div className="hm-skeleton" role="status" aria-label="Loading certificate delivery" />,
 });
@@ -81,7 +87,10 @@ function Studio({ event }: { event: Hackathon }) {
   const [dirty, setDirty] = useState(false);
   const [selected, setSelected] = useState<Field['key']>('participantName');
   const [image, setImage] = useState('');
-  const [manifest, setManifest] = useState<Manifest>();
+  const [manifest, setManifest] = useState<Manifest | undefined>(() => {
+    const snap = cached<Manifest>(path);
+    return snap?.data && Array.isArray(snap.data.rows) ? snap.data : undefined;
+  });
   const [recipient, setRecipient] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -194,7 +203,8 @@ function Studio({ event }: { event: Hackathon }) {
     });
     if (result.status===401) logout();
     const json = await result.json().catch(()=>({error:{message:'Upload failed. Check your connection and retry.'}}));
-    if (!result.ok) throw new Error(json.error?.message ?? 'Upload failed.');
+    if (!result.ok) throw new Error(apiErrorMessage(json, 'Upload failed.'));
+    notify(font ? 'Typeface saved.' : 'Certificate template saved.');
     return json.data;
   }
   async function upload(file: File, confirmation = '') {
@@ -238,7 +248,7 @@ function Studio({ event }: { event: Hackathon }) {
   }, [manifest, path, dirty, template, retry]);
   const [reissueLayout,setReissueLayout]=useState(false);
   async function saveLayout(confirmation?:string){
-    const saved=await api<CertificateTemplate>(root+'/certificate-template/layout',{method:'PATCH',body:{fields,confirmation,layoutVersion:layoutVersion.current}});
+    const saved=await api<CertificateTemplate>(root+'/certificate-template/layout',{successToast:'Certificate layout saved.',method:'PATCH',body:{fields,confirmation,layoutVersion:layoutVersion.current}});
     setDirty(false);
     layoutVersion.current = saved.layoutVersion;
     resetHistory();
@@ -249,14 +259,20 @@ function Studio({ event }: { event: Hackathon }) {
     setNotice('Certificate layout saved.');
   }
   async function policy(patch: Partial<Hackathon>) {
-    await api(root + '/certificate-release', {
+    const result = await api<{released:boolean}>(root + '/certificate-release', {
       method: 'PATCH',
       body: {
         released: patch.certificatesReleased ?? event.certificatesReleased,
         requireNamedMember: patch.requireNamedMember ?? event.requireNamedMember,
         requireEvaluation: patch.requireEvaluation ?? event.requireEvaluation,
       },
+    }).catch(error => {
+      notify('Could not update certificate settings.', 'error');
+      throw error;
     });
+    if (patch.certificatesReleased === true && result.released) notify('Certificates released.', 'success', true);
+    else if (patch.certificatesReleased === false && !result.released) notify('Certificate access withdrawn.', 'info');
+    else notify('Certificate settings saved.');
     await refreshEvents(event.id);
     await refresh();
   }

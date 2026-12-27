@@ -10,7 +10,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { assignRosterTables, teamMembers, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
 import { parseTeamImport } from '../services/teamImport.service.js';
-import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
+import { encryptPin, revealPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
 import { ApiError, authenticate, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
@@ -89,7 +89,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
   const { params } = validateRequest(req, z.unknown(), idParams);
   const incoming = parseTeamImport(req.body, true);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' }, finalizedAt: null })) {
-    throw new ApiError(404, 'Editable hackathon not found');
+    throw new ApiError(409, 'The roster is locked.');
   }
   await requireTransactions();
   const importKey = z.string().uuid().optional().parse(req.body?.importKey);
@@ -115,7 +115,7 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     const receipt = importKey ? await batches.findOne({ _id: batchId }, { session }) : null;
     const serialize = (t: InstanceType<typeof Team>) => ({
       id: t.id, teamCode: t.teamCode, name: t.name, tableNumber: t.tableNumber, ...teamMetadata(t),
-      pin: t.pinEncrypted ? decryptPin(t.pinEncrypted) : null,
+      pin: revealPin(t.pinEncrypted),
       qrPayload: JSON.stringify({ hackathonId: params.id, teamId: t.id, teamCode: t.teamCode }),
     });
     if (receipt) {
@@ -187,40 +187,44 @@ export async function buildLeaderboard(id: string, ranking: 'legacy' | 'raw' | '
     }));
 }
 
-function eventData(event: mongoose.HydratedDocument<mongoose.InferSchemaType<typeof Hackathon.schema>>) {
+function eventData(event: { _id?: unknown; id?: string; organizerId: { toString(): string }; name: string; date?: Date | null; rubric: unknown; rounds?: unknown; activeRound?: number; targetJudgeCount?: number; status: string; normalizationEnabled: boolean; tieBreakers?: string[]; finalizedAt?: Date | null; closedRounds?: number[]; requireEvaluation?: boolean; requireNamedMember?: boolean; autoEmailAt?: Date | null; certificatesReleased?: boolean; certificateTemplate?: { fileId?: unknown } | null }) {
   return {
-    id: event.id as string,
+    id: String(event.id ?? event._id),
     organizerId: event.organizerId.toString(),
     name: event.name,
-    date: event.date?.toJSON() ?? null,
+    date: event.date instanceof Date ? event.date.toJSON() : event.date ?? null,
     rubric: event.rubric,
-    rounds: getRounds(event),
+    rounds: getRounds(event as Parameters<typeof getRounds>[0]),
     activeRound: event.activeRound ?? 1,
     targetJudgeCount: event.targetJudgeCount ?? 1,
     status: event.status,
     normalizationEnabled: event.normalizationEnabled, tieBreakers: event.tieBreakers ?? [],
     finalizedAt: event.finalizedAt, closedRounds: event.closedRounds ?? [],
     requireEvaluation: event.requireEvaluation, requireNamedMember: event.requireNamedMember,
-    autoEmailAt: event.autoEmailAt?.toJSON() ?? null,
+    autoEmailAt: event.autoEmailAt instanceof Date ? event.autoEmailAt.toJSON() : event.autoEmailAt ?? null,
     certificatesReleased: !!event.certificatesReleased,
-    certificateTemplate: serializeTemplateMetadata(event.certificateTemplate),
+    hasCertificateTemplate: !!event.certificateTemplate?.fileId,
+    certificateTemplate: null,
   };
 }
 
 router.get('/hackathons', async (req, res) => {
   validateRequest(req, empty);
-  const events = await Hackathon.find({ organizerId: req.auth!.sub, archivedAt:null }).sort({ createdAt: -1 });
+  const events = await Hackathon.find({ organizerId: req.auth!.sub, archivedAt:null }).select('-certificateTemplate.fields').sort({ createdAt: -1 }).lean();
   res.json({ success: true, data: { hackathons: events.map(eventData), emailEnabled: emailEnabled() } });
 });
 
 router.get('/hackathons/:id/overview', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
-  const hackathon = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
+  const [hackathon, activeTeams, verifiedJudges] = await Promise.all([
+    Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub }).select('-certificateTemplate.fields').lean(),
+    Team.find({ hackathonId: params.id }).select('members leaderName participants').lean(),
+    Judge.countDocuments({ hackathonId: params.id, verified: true, role: { $ne: 'mentor' } }),
+  ]);
   if (!hackathon) throw new ApiError(404, 'Hackathon not found');
-  const activeTeams = await Team.find({ hackathonId: params.id }).select('members leaderName participants').lean();
+  const totalTeams = activeTeams.length;
   const activeIds = activeTeams.map(t => t._id);
-  const [totalTeams, verifiedJudges, evaluationCount, judgedTeams, emailed, emailErrors] = await Promise.all([
-    Team.countDocuments({ hackathonId: params.id }), Judge.countDocuments({ hackathonId: params.id, verified: true, role: { $ne: 'mentor' } }),
+  const [evaluationCount, judgedTeams, emailed, emailErrors] = await Promise.all([
     Evaluation.countDocuments({ hackathonId: params.id, teamId: { $in: activeIds } }), Evaluation.distinct('teamId', { hackathonId: params.id, teamId: { $in: activeIds } }),
     TeamReport.countDocuments({ hackathonId: params.id, teamId: { $in: activeIds }, emailSentAt: { $ne: null } }),
     TeamReport.countDocuments({ hackathonId: params.id, teamId: { $in: activeIds }, emailError: { $ne: null } }),
@@ -232,16 +236,19 @@ router.get('/hackathons/:id/overview', async (req, res) => {
 
 router.get('/hackathons/:id/teams', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
-  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  const teams = await Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true });
-  const protectedIds = new Set([...(await Evaluation.distinct('teamId', { hackathonId: params.id })),
-    ...(await MentorNote.distinct('teamId', { hackathonId: params.id }))].map(String));
+  // Ownership is checked by the parent router before any roster read.
+  const [teams, scored, mentored] = await Promise.all([
+    Team.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ tableNumber: 1 }).collation({ locale: 'en', numericOrdering: true }).lean(),
+    Evaluation.distinct('teamId', { hackathonId: params.id }),
+    MentorNote.distinct('teamId', { hackathonId: params.id }),
+  ]);
+  const protectedIds = new Set([...scored, ...mentored].map(String));
   res.json({ success: true, data: teams.map((team) => ({
-    protected: protectedIds.has(team.id), needsReview: team.needsReview || activeNames(team).some(n=>!validName(n,team.participants?.find(p=>p.fullName===n)?.confirmedName)),
+    protected: protectedIds.has(String(team._id)), needsReview: team.needsReview || activeNames(team).some(n=>!validName(n,team.participants?.find(p=>p.fullName===n)?.confirmedName)),
     rosterVersion: team.updatedAt?.toISOString() ?? 'legacy',
     participants: team.participants?.length ? team.participants : legacyParticipants(team),
-    id: team.id, hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
-    leaderEmail: team.leaderEmail, ...teamMetadata(team), members:activeNames(team).length ? activeNames(team) : undefined, pin: team.pinEncrypted ? decryptPin(team.pinEncrypted) : null,
+    id: String(team._id), hackathonId: params.id, name: team.name, teamCode: team.teamCode, tableNumber: team.tableNumber,
+    leaderEmail: team.leaderEmail, ...teamMetadata(team), members:activeNames(team).length ? activeNames(team) : undefined, pin: revealPin(team.pinEncrypted),
   })) });
 });
 
@@ -413,19 +420,13 @@ router.get('/hackathons/:id/floor', async (req, res) => {
   const { params, query } = validateRequest(req, empty, idParams, z.object({ staffId: objectId.optional(), round, roundId: round, roundNumber: round }).strict());
   const selected = [query.round, query.roundId, query.roundNumber].filter(n => n !== undefined);
   if (new Set(selected).size > 1) throw new ApiError(400, 'Choose a single round.');
-  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null });
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null }).select('-certificateTemplate.fields').lean();
   if (!event) throw new ApiError(404, 'Hackathon not found');
-  const floor = await liveFloor(params.id, event, selected[0]);
-  let pin: string | null = null;
-  if (query.staffId) {
-    const person = await Judge.findOne({ _id: query.staffId, hackathonId: params.id, verified: true, revokedAt: null })
-      .select('+pinEncrypted');
-    if (person?.pinEncrypted) {
-      // An unreadable pass must not take the coverage board offline.
-      try { pin = decryptPin(person.pinEncrypted); }
-      catch { pin = null; }
-    }
-  }
+  const [floor, person] = await Promise.all([
+    liveFloor(params.id, event, selected[0]),
+    query.staffId ? Judge.findOne({ _id: query.staffId, hackathonId: params.id, verified: true, revokedAt: null }).select('pinEncrypted').lean() : null,
+  ]);
+  const pin = revealPin(person?.pinEncrypted);
   res.set('Cache-Control', 'private, no-store').json({ success: true, data: { ...floor, event: eventData(event), pin,
     deskCheckIn: { staffId: query.staffId ?? null, pin, path: '/judge/login?e=' + params.id } } });
 });
@@ -434,8 +435,10 @@ router.get(['/hackathons/:id/leaderboard', '/hackathons/:id/coverage'], async (r
   const { params, query } = validateRequest(req, empty, idParams, z.object({ offset:z.coerce.number().int().nonnegative().default(0), limit: z.union([z.literal('all'), z.coerce.number().int().min(1).max(500)]).default(50), ranking: z.enum(['legacy', 'raw', 'zscore']).default('legacy'), roundNumber: roundQuery.optional() }).strict());
   const context = await loadEventContext(params.id, undefined, req.auth!.sub);
   const roundNumber = query.roundNumber ?? (req.path.endsWith('/coverage') ? context.event.activeRound ?? 1 : 'all');
-  const coverage = await floorCoverage(params.id, roundNumber, context);
-  const ranked = await buildLeaderboard(params.id, query.ranking, undefined, roundNumber, context);
+  const [coverage, ranked] = await Promise.all([
+    floorCoverage(params.id, roundNumber, context),
+    buildLeaderboard(params.id, query.ranking, undefined, roundNumber, context),
+  ]);
   const leaderboard = ranked.slice(query.offset, query.limit === 'all' ? undefined : query.offset + query.limit);
   const page = {offset:query.offset,total:ranked.length,hasMore:query.offset + leaderboard.length < ranked.length};
   // Keep legacy array responses. Structured requests receive coverage exactly once.

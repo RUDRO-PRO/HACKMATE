@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { api, eventPath, messageOf, type Hackathon, type LeaderboardResponse } from '@/lib/api';
 import ConfirmationDialog, { Modal } from '@/components/ConfirmationDialog';
-import Papa from 'papaparse';
 
 export async function exportBoard(event: Hackathon, format: 'CSV' | 'PDF') {
   const data = await api<LeaderboardResponse>(eventPath(event.id) + '/leaderboard?roundNumber=all&ranking=legacy&limit=all');
@@ -18,6 +17,7 @@ export async function exportBoard(event: Hackathon, format: 'CSV' | 'PDF') {
     }).join(' | '), TieBreakers: ties,
   }));
   if (format === 'CSV') {
+    const { default: Papa } = await import('papaparse');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\uFEFF', Papa.unparse(rows,{ escapeFormulae:true })], { type:'text/csv' }));
     a.download = 'final-leaderboard.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -94,7 +94,7 @@ export function Results({ event, board, refresh }: { event: Hackathon; board: Le
       description={action === 'Finalize results' ? 'This permanently locks rankings and stops all score submissions. Sync offline devices first.' : 'This changes submission access for round ' + event.activeRound + '. Sync outstanding work first.'}
       confirm={async ({confirmation}) => {
         const finalize = action === 'Finalize results';
-        await api(eventPath(event.id) + (finalize ? '/finalize' : '/round-state'), {method:'PATCH',body: finalize ? { confirmation, acceptMissing } : { confirmation, round:event.activeRound, closed:!closed }});
+        await api(eventPath(event.id) + (finalize ? '/finalize' : '/round-state'), {method:'PATCH',successToast: finalize ? 'Rankings finalized.' : 'Round updated.',body: finalize ? { confirmation, acceptMissing } : { confirmation, round:event.activeRound, closed:!closed }});
         await refresh();
       }} />}
   </section>;

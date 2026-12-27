@@ -20,6 +20,7 @@ const judgeSchema = new Schema({
   verified: { type: Boolean, default: false, required: true },
 }, { timestamps: true, autoIndex: false });
 judgeSchema.index({ hackathonId: 1, email: 1, role: 1 }, { name: 'unique_staff_email_role', unique: true, partialFilterExpression: { email: { $gt: '' } } });
+judgeSchema.index({ hackathonId: 1, verified: 1, revokedAt: 1 });
 judgeSchema.index({ email: 1, verified: 1, revokedAt: 1 });
 judgeSchema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'pinHash'); Reflect.deleteProperty(ret, 'pinEncrypted'); return ret; } });
 

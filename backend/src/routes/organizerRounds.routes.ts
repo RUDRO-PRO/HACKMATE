@@ -1,4 +1,5 @@
-import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
+import { allowedOrigins, frontendOrigin } from '../config/origins.js';
+import { encryptPin, revealPin } from '../services/teamCredentials.service.js';
 import mongoose from 'mongoose';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -15,10 +16,6 @@ import { roundsInput, prepareRounds, getRounds, legacyRubric } from '../services
 import { staffRole } from '../services/staffAuth.service.js';
 import { groupBy } from '../services/eventContext.service.js';
 import { emailEnabled, emailStaffInvitation } from '../services/email.service.js';
-
-function revealPin(value?: string | null) {
-  try { return value ? decryptPin(value) : null; } catch { return null; }
-}
 
 // The event write lock serializes allocation, including concurrent resets.
 async function freshPin(eventId: string, session: mongoose.ClientSession, priorId?: string) {
@@ -109,8 +106,7 @@ router.post(['/hackathons/:id/staff', '/hackathons/:id/judges'], async (req, res
     return { staff, event };
   });
   const origin = req.get('origin');
-  const allowed = ['https://hackmate-tech.vercel.app', 'http://localhost:3000', ...(process.env.CORS_ORIGINS ?? '').split(',').map(v => v.trim())];
-  const url = new URL('/judge/login', origin && allowed.includes(origin) ? origin : allowed[0]!);
+  const url = new URL('/judge/login', origin && allowedOrigins.has(origin) ? origin : frontendOrigin);
   url.searchParams.set('e', params.id);
   url.searchParams.set(body.email ? 'email' : 'pass', body.email || result.staff.id);
   const inviteUrl = url.href;
@@ -132,31 +128,38 @@ router.post(['/hackathons/:id/staff', '/hackathons/:id/judges'], async (req, res
 
 router.get(['/hackathons/:id/staff', '/hackathons/:id/judges'], async (req, res) => {
   const { params, query } = validateRequest(req, empty, paramsSchema, z.object({ role: staffRole.optional() }).strict());
-  const current = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
-  if (!current) throw new ApiError(404, 'Hackathon not found');
   const role = query.role ?? (req.path.endsWith('/judges') ? 'judge' : undefined);
-  const activeTeams = await Team.find({ hackathonId: params.id, archivedAt: null }).select('name tableNumber');
-  const [staff, evaluations, notes] = await Promise.all([
-    Judge.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ name: 1 }),
-    Evaluation.find({ hackathonId: params.id, teamId: { $in: activeTeams.map(t => t._id) } }).select('judgeId teamId roundNumber updatedAt').lean(),
-    MentorNote.find({ hackathonId: params.id, teamId: { $in: activeTeams.map(t => t._id) } }).select('mentorId teamId roundNumber updatedAt').lean(),
+  const [current, activeTeams, staff, allEvaluations, allNotes] = await Promise.all([
+    Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub }).select('activeRound organizerId').lean(),
+    Team.find({ hackathonId: params.id, archivedAt: null }).select('name tableNumber').lean(),
+    Judge.find({ hackathonId: params.id }).select('+pinEncrypted').sort({ name: 1 }).lean(),
+    Evaluation.find({ hackathonId: params.id }).select('judgeId teamId roundNumber updatedAt').lean(),
+    MentorNote.find({ hackathonId: params.id }).select('mentorId teamId roundNumber updatedAt').lean(),
   ]);
+  if (!current) throw new ApiError(404, 'Hackathon not found');
+  const activeIds = new Set(activeTeams.map(t => String(t._id)));
+  const evaluations = allEvaluations.filter(e => activeIds.has(String(e.teamId)));
+  const notes = allNotes.filter(n => activeIds.has(String(n.teamId)));
   const notesByMentor = groupBy(notes, (note) => note.mentorId.toString());
   const evaluationsByJudge = groupBy(evaluations, (evaluation) => evaluation.judgeId.toString());
   res.json({ success: true, data: staff.filter((s) => !role || (s.role ?? 'judge') === role).map((s) => {
-    const activity = (s.role === 'mentor' ? notesByMentor.get(s.id) : evaluationsByJudge.get(s.id)) ?? [];
+    const sid = String(s._id);
+    const activity = (s.role === 'mentor' ? notesByMentor.get(sid) : evaluationsByJudge.get(sid)) ?? [];
     const roundNumbers = [...new Set(activity.map((a) => a.roundNumber ?? 1))].sort();
     const last = activity.map(a => a.updatedAt).filter(d => Number.isFinite(d?.getTime())).sort((a,b) => b.getTime() - a.getTime())[0];
     const round = current.activeRound ?? 1;
-    const assigned = activeTeams.filter(t => (!s.assignedTeams?.length || s.assignedTeams.includes(t.id)) &&
-      (!s.assignedRounds?.length || s.assignedRounds.includes(round)));
+    const assigned = activeTeams.filter(t => {
+      const tid = String(t._id);
+      return (!s.assignedTeams?.length || s.assignedTeams.includes(tid)) &&
+        (!s.assignedRounds?.length || s.assignedRounds.includes(round));
+    });
     const done = new Set(activity.filter(a => (a.roundNumber ?? 1) === round).map(a => a.teamId.toString()));
-    const coverage = assigned.map(t => ({ id: t.id, name: t.name, table: t.tableNumber, synced: done.has(t.id) }));
+    const coverage = assigned.map(t => { const tid = String(t._id); return { id: tid, name: t.name, table: t.tableNumber, synced: done.has(tid) }; });
     const lifecycle = !s.verified || s.revokedAt ? 'Revoked' : coverage.length && coverage.every(t => t.synced) ? 'Completed'
       : activity.length ? 'Evaluating' : s.checkedInAt ? 'Checked in' : 'Invited';
     return { lifecycle, status: lifecycle, tablesScoredCount: done.size, lastActiveAt: last?.toJSON() ?? s.checkedInAt?.toJSON() ?? null,
       coverage, organization: s.organization ?? '', assignedRounds: s.assignedRounds ?? [], assignedCriteria: s.assignedCriteria ?? [],
-      pin: s.verified && !s.revokedAt && s.pinEncrypted ? revealPin(s.pinEncrypted) : null, id: s.id, hackathonId: params.id, name: s.name, email: s.email, role: (s.role ?? 'judge').toUpperCase(), track: s.track ?? '', expertise: s.expertise ?? [], verified: s.verified, revokedAt: s.revokedAt,
+      pin: s.verified && !s.revokedAt && s.pinEncrypted ? revealPin(s.pinEncrypted) : null, id: sid, hackathonId: params.id, name: s.name, email: s.email, role: (s.role ?? 'judge').toUpperCase(), track: s.track ?? '', expertise: s.expertise ?? [], verified: s.verified, revokedAt: s.revokedAt,
       totalTeams: new Set(activity.map((a) => a.teamId.toString())).size, evaluationCount: activity.length,
       rounds: roundNumbers.map((roundNumber) => { const rows = activity.filter((a) => (a.roundNumber ?? 1) === roundNumber); return { roundNumber, count: rows.length, teamCount: new Set(rows.map((r) => r.teamId.toString())).size }; }),
       lastActivityAt: last?.toISOString() ?? null, lastSyncedAt: last?.toISOString() ?? null };
@@ -195,22 +198,26 @@ for (const reset of [true, false]) {
 
 router.get('/hackathons/:id/mentor-notes', async (req, res) => {
   const { params, query } = validateRequest(req, empty, paramsSchema, z.object({ roundNumber: z.coerce.number().int().min(1).max(5).optional(), teamId: objectId.optional(), mentorId: objectId.optional() }).strict());
-  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
-  const active = await Team.find({ hackathonId: params.id, ...(query.teamId ? { _id: query.teamId } : {}) }).select('_id');
-  res.json({ success: true, data: await MentorNote.find({ hackathonId: params.id, ...query, teamId: { $in: active.map(t => t._id) } }).sort({ createdAt: -1 }) });
+  const [exists, active] = await Promise.all([
+    Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub }),
+    Team.find({ hackathonId: params.id, ...(query.teamId ? { _id: query.teamId } : {}) }).select('_id').lean(),
+  ]);
+  if (!exists) throw new ApiError(404, 'Hackathon not found');
+  res.json({ success: true, data: await MentorNote.find({ hackathonId: params.id, ...query, teamId: { $in: active.map(t => t._id) } }).sort({ createdAt: -1 }).lean() });
 });
 
 router.get('/hackathons/:id/evaluations', async (req, res) => {
   const { params, query } = validateRequest(req, empty, paramsSchema, z.object({ roundNumber: z.coerce.number().int().min(1).max(5).optional(), teamId: objectId.optional() }).strict());
-  if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
   const filter: Record<string, unknown> = { hackathonId: params.id };
   if (query.roundNumber) filter.roundNumber = query.roundNumber;
-  const active = await Team.find({ hackathonId: params.id, ...(query.teamId ? { _id: query.teamId } : {}) }).select('_id');
-  filter.teamId = { $in: active.map(t => t._id) };
-  const [evaluations, staff] = await Promise.all([
-    Evaluation.find(filter).sort({ updatedAt: -1 }).lean(),
+  const [exists, active, staff] = await Promise.all([
+    Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub }),
+    Team.find({ hackathonId: params.id, ...(query.teamId ? { _id: query.teamId } : {}) }).select('_id').lean(),
     Judge.find({ hackathonId: params.id }).select('name email role verified revokedAt').lean(),
   ]);
+  if (!exists) throw new ApiError(404, 'Hackathon not found');
+  filter.teamId = { $in: active.map(t => t._id) };
+  const evaluations = await Evaluation.find(filter).sort({ updatedAt: -1 }).lean();
   const staffMap = new Map(staff.map((s) => [s._id.toString(), s]));
   res.json({ success: true, data: evaluations.map((e) => ({
     id: e._id.toString(),

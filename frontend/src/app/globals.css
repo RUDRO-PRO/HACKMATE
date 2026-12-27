@@ -680,38 +680,109 @@ input[type=range]{padding:0;border:0}
 }
 
 .hm-loader-grid {
-  background-color:#FAF9F5;
   background-image:
     linear-gradient(to right,#E6E2D8 1px,transparent 1px),
     linear-gradient(to bottom,#E6E2D8 1px,transparent 1px);
   background-size:32px 32px;
+
 }
-.hm-keycap-wave {
-  will-change:transform,background-color;
-  animation:hmKeycapWave 1.2s cubic-bezier(.22,1,.36,1) infinite;
+@keyframes gridDrift {to {transform:translate3d(32px,32px,0)}}
+.hm-loader-sweep {display:none}
+@keyframes hmLoaderSweep {to {transform:translate3d(0,100dvh,0)}}
+.hm-boot-cross {transition:transform 140ms cubic-bezier(.34,1.56,.64,1)}
+.hm-boot-sticker {transform:rotate(var(--angle))}
+.hm-boot-sticker[data-index="0"] {left:4%;top:24%;--angle:-7deg;animation-delay:-1s}
+.hm-boot-sticker[data-index="1"] {right:4%;top:38%;--angle:6deg;animation-delay:-3s}
+.hm-boot-sticker[data-index="2"] {left:5%;bottom:23%;--angle:4deg;animation-delay:-5s}
+@keyframes hmBootFloat {
+  from {transform:translateY(-6px) rotate(var(--angle))}
+  to {transform:translateY(6px) rotate(var(--angle))}
 }
-.hm-keycap-wave-sm {
-  animation-name:hmKeycapWaveSm;
+
+.hm-boot-key {
+  --lift:-14px;
+  --delay:calc(360ms + var(--order) * 116ms);
+  --depth:6px;
+  animation:hmBootDrop 330ms cubic-bezier(.34,1.56,.64,1) calc(var(--order) * 45ms) backwards;
+  user-select:none;
+  font-weight:900;
+  font-family:var(--font-sans);
 }
-.hm-loader-sweep {
-  will-change:transform;
-  animation:hmLoaderSweep 1.35s ease-in-out infinite;
+.hm-boot-small {--lift:-6px;--depth:3px}
+.hm-boot-face,.hm-boot-accent {
+  display:grid;
+  place-items:center;
+  border:2px solid #111111;
+  border-radius:9px;
+
 }
-@keyframes hmKeycapWave {
-  0%,60%,100% {transform:translateY(0) rotate(0deg) scale(1,1);background-color:#FFFFFF;color:#111111}
-  12% {transform:translateY(2px) rotate(0deg) scale(1.06,0.92);background-color:#FFFFFF;color:#111111}
-  26% {transform:translateY(-14px) rotate(var(--kc-tilt,-4deg)) scale(1.04,1.06);background-color:#F15A14;color:#111111}
-  44% {transform:translateY(2px) rotate(0deg) scale(1.03,0.96);background-color:#FFFFFF;color:#111111}
+.hm-boot-face {
+  position:relative;
+  height:100%;
+  background:white;
+  color:#111111;
+  box-shadow:3px 3px 0 #111111;
 }
-@keyframes hmKeycapWaveSm {
-  0%,58%,100% {transform:translateY(0);background-color:#FFFFFF;color:#111111}
-  20% {transform:translateY(-6px);background-color:#F15A14;color:#111111}
-  40% {transform:translateY(1px);background-color:#FFFFFF;color:#111111}
+.hm-boot-accent {
+  position:absolute;
+  inset:-2px;
+  color:white;
+  background:#F15A14;
+  box-shadow:var(--depth) var(--depth) 0 #111111;
+  opacity:0;
+  animation-name:hmBootLight;
 }
-@keyframes hmLoaderSweep {
-  0% {transform:translateX(-110%)}
-  50% {transform:translateX(210%)}
-  100% {transform:translateX(-110%)}
+@keyframes hmBootDrop {
+  from {transform:translate3d(0,-48px,0);opacity:0}
+  to {transform:translate3d(0,0,0);opacity:1}
+}
+@keyframes hmBootWave {
+  0%,24%,100% {transform:translateY(0) rotate(0)}
+  9%,12% {transform:translateY(var(--lift)) rotate(var(--tilt))}
+  19% {transform:translateY(2px) scaleY(.96)}
+}
+@keyframes hmBootLight {0%,20%,100% {opacity:0} 5%,15% {opacity:1}}
+.hm-boot-block {animation:hmBootPop 210ms cubic-bezier(.34,1.56,.64,1)}
+.hm-boot-block[data-leading="true"] {animation:hmBootPop 140ms ease-out}
+@keyframes hmBootPop {from {transform:scale(.85)} to {transform:scale(1)}}
+@keyframes hmBootPulse {to {opacity:.7}}
+.hm-boot-cursor {opacity:1}
+@keyframes hmBootBlink {50% {opacity:0}}
+.hm-boot-signal {transform-origin:bottom;transform:scaleY(.75)}
+@keyframes hmBootSignal {from {transform:scaleY(.24)} to {transform:scaleY(1)}}
+.hm-boot-readout,.hm-boot-final {animation:hmBootReadout 140ms ease-out}
+@keyframes hmBootReadout {from {opacity:0;transform:translateY(4px)}}
+.hm-boot-counter {font-feature-settings:"zero" 0,"tnum" 1,"lnum" 1}
+.hm-boot[data-complete="true"] {
+  pointer-events:none;
+  animation:hmBootShutter var(--shutter) cubic-bezier(.76,0,.24,1) var(--lock) forwards;
+}
+.hm-boot[data-complete="true"] .hm-boot-face {animation:hmBootLock var(--lock) ease-out}
+.hm-boot[data-complete="true"] .hm-boot-accent {animation:hmBootFlash var(--lock) ease-out}
+.hm-boot-green {animation:hmBootGreen var(--lock) ease-out}
+@keyframes hmBootLock {0% {transform:scale(1.06)} 65% {transform:scale(.98)} 100% {transform:scale(1)}}
+@keyframes hmBootFlash {0%,55% {opacity:1} 100% {opacity:0}}
+@keyframes hmBootGreen {0% {opacity:0} 45%,100% {opacity:1}}
+@keyframes hmBootShutter {to {transform:translate3d(0,-105%,0)}}
+@keyframes hmBootFade {to {opacity:0}}
+@media (min-width:640px) {
+  .hm-boot-key:not(.hm-boot-small) :is(.hm-boot-face,.hm-boot-accent) {border-radius:12px}
+}
+@media (max-height:520px) {
+  .hm-boot .hm-boot-sticker {display:none}
+  .hm-boot .hm-boot-stage {gap:12px}
+  .hm-boot .hm-boot-counter {font-size:36px;bottom:24px}
+  .hm-boot .hm-boot-heading {top:12px}
+  .hm-boot .hm-boot-live {top:16px}
+}
+@media (max-height:380px) {
+  .hm-boot .hm-boot-heading,.hm-boot .hm-boot-live,.hm-boot .hm-boot-hud {display:none}
+  .hm-boot .hm-boot-stage {transform:translateY(-12px)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .hm-boot *,.hm-boot-key,.hm-boot-face,.hm-boot-accent {animation:none !important;transition:none !important}
+  .hm-boot .hm-loader-sweep {display:none}
+  .hm-boot[data-complete="true"] {animation:hmBootFade 150ms ease-out forwards}
 }
 @media (hover: hover) and (pointer: fine) {
   html.sword-cursor-active,
@@ -747,8 +818,6 @@ input[type=range]{padding:0;border:0}
   .hm-wm-bounce,
   .hm-wm-flap,
   .hm-wm-domino,
-  .hm-keycap-wave,
-  .hm-loader-sweep,
   .burst-wobble,
   .poster-float,
   .pass-anchor,

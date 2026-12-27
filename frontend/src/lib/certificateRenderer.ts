@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, type CertificateField as Field, type CertificateFieldKey } from './api';
+import { API_BASE, ApiError, apiErrorMessage, type CertificateField as Field, type CertificateFieldKey } from './api';
 
 export type Values = Partial<Record<CertificateFieldKey, string>>;
 const fonts = new Map<string,Promise<string>>();
@@ -12,7 +12,7 @@ export async function asset(path: string, token: string, signal?: AbortSignal) {
         cache:'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (response.ok) return response;
       const body = await response.json().catch(() => null);
-      throw new ApiError(response.status, body?.error?.message || 'Certificate request failed.');
+      throw new ApiError(response.status, apiErrorMessage(body, 'Certificate request failed.'));
     } catch (error) {
       if (signal?.aborted || attempt >= 2 || (error instanceof ApiError && ![502,503,504].includes(error.status))) throw error;
       await new Promise(resolve => setTimeout(resolve, 650 * (attempt + 1)));

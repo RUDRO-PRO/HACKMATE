@@ -64,7 +64,7 @@ export default function PhaseBar({onError}:{onError:(error:string)=>void}) {
         <span className="font-extrabold tracking-tight text-xl text-[#111111] lg:text-2xl">HackMate<small className="block font-mono text-[10px] tracking-normal uppercase text-[#57534E]">Organizer console</small></span>
       </Link>
       <nav id="phase-links" aria-label="Organizer console">{phases.map(([slug,label],i)=>
-        <Link key={slug} className="neo-btn" aria-label={label} href={'/organizer/'+slug} aria-current={path.endsWith('/'+slug)?'page':undefined}>
+        <Link prefetch={true} key={slug} className="neo-btn" aria-label={label} href={'/organizer/'+slug} aria-current={path.endsWith('/'+slug)?'page':undefined}>
           <span className="font-mono font-normal">0{i+1}</span>{label}
         </Link>)}</nav>
       <div className="flex gap-3 items-center">
@@ -160,6 +160,7 @@ export default function PhaseBar({onError}:{onError:(error:string)=>void}) {
       return (
         <Link
           key={slug}
+          prefetch={true}
           href={'/organizer/' + slug}
           aria-current={current ? 'page' : undefined}
           className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] tracking-tight touch-manipulation ${

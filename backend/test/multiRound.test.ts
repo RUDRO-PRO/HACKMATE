@@ -160,7 +160,12 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await sync(ja, [{ teamId: teams[0].id, scores: { unknown: 5 }, clientUpdatedAt: timestamp }])).statusCode, 400);
     const ea = teams.slice(0, 3).map((t: { id: string }, i: number) => ({ teamId: t.id, scores: { pitch: 10 + i * 5, tech: null }, clientUpdatedAt: timestamp }));
     const eb = teams.slice(0, 3).map((t: { id: string }, i: number) => ({ teamId: t.id, roundNumber: 1, scores: { tech: 30 + i * 15 }, clientUpdatedAt: timestamp }));
-    const firstSync = await sync(ja, ea);
+    const [firstSync, retrySync] = await Promise.all([sync(ja, ea), sync(ja, ea)]);
+    assert.equal(retrySync.statusCode, 200);
+    assert.deepEqual(retrySync.data, firstSync.data);
+    const submitted = ea.map((e:{teamId:string})=>e.teamId);
+    assert.equal(await Evaluation.countDocuments({teamId:{$in:submitted},roundNumber:1}),3);
+    assert.equal(await mongoose.connection.collection('scoreHistory').countDocuments({teamId:{$in:submitted},round:1}),3);
     assert.equal(firstSync.statusCode, 200);
     assert.deepEqual(firstSync.data.map((row: { teamId: string }) => row.teamId), ea.map((row: { teamId: string }) => row.teamId));
     const mixed = await sync(ja, [

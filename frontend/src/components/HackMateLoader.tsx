@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Skeleton } from './Skeleton';
 import HackMateLogo from '@/components/HackMateLogo';
 
 const LETTERS = ['H', 'A', 'C', 'K', 'M', 'A', 'T', 'E'] as const;
@@ -17,71 +18,31 @@ function firePrewarmPing(): void {
   prewarmSent = true;
   void fetch(`${base}/health`, {
     method: 'GET',
+    keepalive: true,
     cache: 'no-store',
   }).catch(() => {
     // Silent non-blocking wake-up ping
   });
 }
 
-function useElapsedStatus(override?: string): { status: string; elapsedMs: number } {
-  const [elapsedMs, setElapsedMs] = useState(0);
+const milestones = [30, 65, 100];
+const telemetry = ['BOOT_SEQ: 0x04', 'RENDER_SYNC: WARM', 'PASSES: READY'];
+const stickers = ['OFFLINE-SAFE', 'Z-SCORE', 'LIVE FLOOR'];
 
-  useEffect(() => {
-    const startedAt = Date.now();
-    const id = window.setInterval(() => {
-      setElapsedMs(Date.now() - startedAt);
-    }, 250);
-    return () => window.clearInterval(id);
-  }, []);
-
-  let status = override ?? 'CONNECTING VENUE FLOOR...';
-  if (elapsedMs >= 6000) status = 'SYNCING VENUE DATA · HANG TIGHT...';
-  else if (elapsedMs >= 2500) status = 'WAKING RENDER SERVER · ALMOST THERE...';
-  return { status, elapsedMs };
-}
-
-function useBootPercent(exiting: boolean): number {
-  const [percent, setPercent] = useState(0);
-
-  useEffect(() => {
-    if (exiting) {
-      setPercent(100);
-      return;
-    }
-
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reducedMotion) {
-      setPercent(92);
-      return;
-    }
-
-    let rafId = 0;
-    const startedAt = performance.now();
-
-    const tick = (now: number): void => {
-      const elapsed = now - startedAt;
-      let next: number;
-      if (elapsed <= 750) {
-        // Fast crisp ease-out from 0% to 92%
-        const t = Math.max(0, Math.min(1, elapsed / 750));
-        const eased = 1 - Math.pow(1 - t, 3);
-        next = Math.round(eased * 92);
-      } else {
-        // Slow realistic creep up to 98% while waiting on slow servers
-        const extra = Math.min(6, Math.floor((elapsed - 750) / 1400));
-        next = 92 + extra;
-      }
-      setPercent((curr) => (curr === next ? curr : next));
-      if (next < 98) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [exiting]);
-
-  return exiting ? 100 : percent;
+function Keycaps({ small = false }: { small?: boolean }) {
+  return (
+    <div aria-hidden="true" className={small ? 'flex flex-wrap justify-center gap-1.5' : 'flex w-full justify-center gap-1 sm:gap-2'}>
+      {LETTERS.map((letter, i) => (
+        <span key={i} className={small ? 'hm-boot-key hm-boot-small h-8 w-7 text-xs' : 'hm-boot-key h-10 w-9 text-base sm:h-14 sm:w-[52px] sm:text-xl'}
+          style={{ '--order': i, '--tilt': i % 2 ? '6deg' : '-6deg' } as React.CSSProperties}>
+          <span className="hm-boot-face">
+            {letter}
+            <span className="hm-boot-accent">{letter}</span>
+          </span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export interface HackMateLoaderProps {
@@ -91,181 +52,130 @@ export interface HackMateLoaderProps {
   label?: string;
 }
 
-export default function HackMateLoader({
-  variant = 'fullscreen',
-  statusText,
-  exiting = false,
-  label,
-}: HackMateLoaderProps) {
-  const { status: resolvedStatus } = useElapsedStatus(statusText);
-  const percent = useBootPercent(variant === 'fullscreen' ? exiting : false);
-
+export default function HackMateLoader({ variant = 'fullscreen', statusText, label }: HackMateLoaderProps) {
+  const status = statusText ?? 'CONNECTING VENUE FLOOR...';
   if (variant === 'inline') {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        aria-label={label ?? resolvedStatus}
-        className="flex flex-col items-center justify-center gap-3 py-4"
-      >
-        <div className="flex flex-wrap items-center justify-center gap-1.5" aria-hidden="true">
-          {LETTERS.map((ch, idx) => (
-            <span
-              key={`${ch}-${idx}`}
-              className="hm-keycap-wave hm-keycap-wave-sm grid h-8 w-7 select-none place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-sans text-xs font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111]"
-              style={{ animationDelay: `${idx * 80}ms` }}
-            >
-              {ch}
-            </span>
-          ))}
-        </div>
-        <p className="font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#57534E]">
-          {resolvedStatus}
-        </p>
+      <div role="status" aria-live="polite" aria-label={label ?? status}
+        className="flex flex-col items-center justify-center gap-3 py-4">
+        <Keycaps small />
+        <p className="font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#57534E]">{status}</p>
       </div>
     );
   }
 
-  const filledSegments = Math.min(TOTAL_SEGMENTS, Math.round(percent / 10));
-  const queueArmed = percent >= 18;
-  const zScoreReady = percent >= 48;
-  const floorConnected = exiting || percent >= 100;
+  return <Skeleton label={label ?? status}/>;
+}
+
+function BootScreen({ exiting, percent }: { exiting: boolean; percent: number }) {
+  const status = 'CONNECTING VENUE FLOOR...';
+  const filled = Math.min(TOTAL_SEGMENTS, Math.floor(percent / 10));
+  const stage = milestones.filter(point => percent >= point).length;
+  const lines = ['OFFLINE QUEUE ARMED', 'Z-SCORE ENGINE READY', exiting || percent >= 100 ? 'VENUE FLOOR CONNECTED' : status];
+  const signal = exiting || percent >= 100 ? 2 : stage >= 1 ? 1 : 0;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-label={label ?? resolvedStatus}
-      className={`hm-loader-grid fixed inset-0 z-[99990] flex flex-col items-center justify-center overflow-x-clip border-b-4 border-[#F15A14] px-3 sm:px-4 transition-transform duration-500 ease-[cubic-bezier(0.76,0,0.24,1)] motion-reduce:transition-opacity motion-reduce:duration-200 ${
-        exiting
-          ? 'pointer-events-none -translate-y-full motion-reduce:translate-y-0 motion-reduce:opacity-0'
-          : 'translate-y-0 opacity-100'
+    <div role="status" aria-live="polite" aria-label="Loading HackMate"
+      className={`hm-boot fixed inset-0 z-[9999] isolate flex items-center justify-center overflow-hidden border-b-4 border-[#F15A14] bg-[#FAF9F5] px-3 text-[#111111] transition-transform duration-300 ease-[cubic-bezier(0.76,0,0.24,1)] motion-reduce:transition-opacity motion-reduce:duration-150 ${
+        exiting ? 'pointer-events-none -translate-y-full motion-reduce:translate-y-0 motion-reduce:opacity-0' : 'translate-y-0'
       }`}
-    >
-      {/* Top-Left Hardware Spec Mark */}
-      <div className="pointer-events-none absolute left-3 top-4 flex max-w-[calc(100%-5rem)] items-center gap-2 sm:left-8 sm:top-7 sm:gap-2.5">
+      data-complete={exiting}
+      style={{ '--lock': '0ms', '--shutter': '300ms' } as React.CSSProperties}>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <div className="hm-loader-grid absolute -inset-8"/>
+        <div className="hm-loader-sweep absolute inset-x-0 top-0 h-[1.5px] bg-[#F15A14]/25"/>
+        {['left-3 top-3','right-3 top-3','bottom-4 left-3','bottom-4 right-3'].map(corner =>
+          <svg key={corner} className={'hm-boot-cross absolute ' + corner} width="16" height="16" viewBox="0 0 16 16"
+            style={{ transform: `rotate(${filled * 90}deg)` }}>
+            <path d="M8 1V15M1 8H15" stroke="currentColor" strokeWidth="1.6"/>
+          </svg>)}
+        {stickers.map((text, i) =>
+          <span key={text} className="hm-boot-sticker absolute hidden border-2 border-[#111111] bg-white px-2.5 py-1 font-mono text-[11px] font-bold shadow-[2px_2px_0px_#111111] md:block"
+            data-index={i}>{text}</span>)}
+      </div>
+
+      <div className="hm-boot-heading absolute left-9 top-8 flex items-center gap-2 sm:left-12 sm:top-10">
         <HackMateLogo size={26} className="shrink-0" />
-        <span className="inline-flex items-center gap-1.5 truncate rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[#111111] shadow-[2px_2px_0px_#111111] sm:px-2.5 sm:text-xs sm:tracking-[0.08em]">
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full bg-[#F15A14] animate-pulse motion-reduce:animate-none"
-          />
-          HACKMATE OS // BOOTING
+        <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] bg-white px-2 py-1 font-mono text-[10px] font-bold tracking-[0.06em] shadow-[2px_2px_0px_#111111] sm:text-xs">
+          <span className="size-2 animate-pulse rounded-full bg-[#F15A14]" />
+          HACKMATE OS // {exiting || percent >= 100 ? 'READY' : 'BOOTING'}
         </span>
       </div>
+      <span aria-hidden="true" className="hm-boot-live absolute right-9 top-10 flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-widest sm:right-12 sm:top-11">
+        <span className="size-2 animate-pulse rounded-full bg-[#15803D]"/>
+        <span className="hidden sm:inline">LIVE</span>
+      </span>
 
-      {/* Top-Right Registration Crosshair + Blinking LIVE Dot */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute right-4 top-4 flex items-center gap-3 sm:right-8 sm:top-7"
-      >
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#111111]">
-          <span className="size-2 rounded-full bg-[#15803D] animate-pulse motion-reduce:animate-none" />
-          <span className="hidden sm:inline">LIVE</span>
-        </span>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="text-[#111111]">
-          <path d="M8 1.5V14.5M1.5 8H14.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" />
-        </svg>
-      </div>
-
-      {/* Center Stage: Keycaps + 10-Block Segmented Bar + 3-Line Micro Boot Checklist */}
-      <div className="flex w-full max-w-xl flex-col items-center gap-6">
-        {/* 8 Animated Keycap Letter Tiles */}
-        <div className="flex max-w-full items-center justify-center gap-1 sm:gap-2" aria-hidden="true">
-          {LETTERS.map((ch, idx) => (
-            <span
-              key={`${ch}-${idx}`}
-              className="hm-keycap-wave grid h-10 w-9 shrink-0 select-none place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-sans text-base font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] sm:h-14 sm:w-12 sm:rounded-xl sm:text-xl sm:shadow-[4px_4px_0px_#111111]"
-              style={
-                {
-                  animationDelay: `${idx * 80}ms`,
-                  '--kc-tilt': idx % 2 === 0 ? '-4deg' : '4deg',
-                } as React.CSSProperties
-              }
-            >
-              {ch}
-            </span>
+      <div className="hm-boot-stage flex w-full max-w-xl flex-col items-center gap-6">
+        <Keycaps/>
+        <div aria-hidden="true" className="flex w-64 max-w-full gap-1 rounded-lg border-2 border-[#111111] bg-white p-1 shadow-[3px_3px_0px_#111111] sm:w-80">
+          {Array.from({ length: TOTAL_SEGMENTS }, (_, i) =>
+            <span key={i} className="relative h-3.5 flex-1 rounded-[3px] border border-[#111111]/15 bg-[#EFECE4]">
+              {i < filled && <span className="hm-boot-block absolute -inset-px rounded-[3px] border border-[#111111] bg-[#F15A14]"
+                data-leading={i === filled - 1 && !exiting}>
+                {exiting && <span className="hm-boot-green absolute inset-0 bg-[#15803D]"/>}
+              </span>}
+            </span>)}
+        </div>
+        <ul className="w-64 max-w-full space-y-1.5 font-mono text-[11px] font-bold uppercase tracking-wider sm:w-80">
+          {lines.map((line, i) => (
+            <li key={i} className={'flex gap-2 ' + (i < stage ? 'text-[#15803D]' : i === stage ? 'text-[#F15A14]' : 'text-[#57534E]')}>
+              <span className="whitespace-pre">{i < stage ? '[ ✓ ]' : i === stage ? '[ ● ]' : '[ · ]'}</span>
+              <span>{line}{i === stage && <span aria-hidden="true" className="hm-boot-cursor"> █</span>}</span>
+            </li>
           ))}
-        </div>
-
-        {/* Chunky 10-Block Segmented Hardware Progress Bar */}
-        <div
-          aria-hidden="true"
-          className="flex w-64 gap-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-1 shadow-[3px_3px_0px_#111111] sm:w-80"
-        >
-          {Array.from({ length: TOTAL_SEGMENTS }).map((_, idx) => {
-            const filled = idx < filledSegments;
-            return (
-              <span
-                key={idx}
-                className={`h-3.5 flex-1 rounded-[3px] border transition-colors duration-100 ${
-                  filled
-                    ? 'border-[#111111] bg-[#F15A14]'
-                    : 'border-[#111111]/15 bg-[#EFECE4]'
-                }`}
-              />
-            );
-          })}
-        </div>
-
-        {/* Live 3-Line Micro Boot Checklist */}
-        <ul className="w-64 space-y-1.5 font-mono text-[11px] font-bold uppercase tracking-wider sm:w-80">
-          <li className={queueArmed ? 'text-[#15803D]' : 'text-[#57534E]'}>
-            [{queueArmed ? ' ✓ ' : ' · '}] OFFLINE QUEUE ARMED
-          </li>
-          <li className={zScoreReady ? 'text-[#15803D]' : 'text-[#57534E]'}>
-            [{zScoreReady ? ' ✓ ' : ' · '}] Z-SCORE ENGINE READY
-          </li>
-          <li className={floorConnected ? 'text-[#15803D]' : 'text-[#F15A14]'}>
-            [{floorConnected ? ' ✓ ' : ' ● '}]{' '}
-            {floorConnected ? 'VENUE FLOOR CONNECTED' : resolvedStatus}
-          </li>
         </ul>
       </div>
 
-      {/* Giant Monospace Percentage Counter (Bottom-Right Corner) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-5 right-5 select-none font-mono text-5xl font-black leading-none tracking-tighter tabular-nums text-[#111111] sm:bottom-8 sm:right-8 sm:text-7xl"
-      >
-        {String(percent).padStart(2, '0')}
-        <span className="text-[#F15A14]">%</span>
+      <div aria-hidden="true" className="hm-boot-hud absolute bottom-10 left-12 hidden items-center gap-3 font-mono text-[11px] font-bold tracking-wider sm:flex">
+        <span className="flex h-5 items-end gap-0.5">
+          {[0, 1, 2, 3].map(i => <span key={i} className="hm-boot-signal h-full w-1 bg-[#F15A14]" style={{ animationDelay: `${-i * 130}ms` }}/>)}
+        </span>
+        <span key={signal} className="hm-boot-readout">{telemetry[signal]}</span>
       </div>
+      <div aria-hidden="true" className="hm-boot-counter absolute bottom-8 right-9 font-sans text-5xl font-black leading-none tracking-tighter tabular-nums sm:bottom-10 sm:right-12 sm:text-7xl">{String(percent).padStart(2, '0')}<span className="text-[#F15A14]">%</span></div>
+      <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-2 border-t-2 border-[#111111] bg-[#F15A14]"/>
     </div>
   );
 }
 
 export function InitialSplashLoader() {
   const [phase, setPhase] = useState<'visible' | 'exiting' | 'done'>('visible');
+  const [percent, setPercent] = useState(0);
 
   useEffect(() => {
     firePrewarmPing();
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const holdMs = reducedMotion ? 220 : 860;
-    const exitMs = reducedMotion ? 220 : 540;
+    const countDurationMs = reducedMotion ? 160 : 680;
+    const exitDelayMs = reducedMotion ? 200 : 740;
+    const doneDelayMs = reducedMotion ? 360 : 1060;
 
-    let exitTimer: number | null = null;
-    const holdTimer = window.setTimeout(() => {
+    let rafId = 0;
+    const startedAt = performance.now();
+    const tick = (now: number): void => {
+      const t = Math.min(1, (now - startedAt) / countDurationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const next = Math.round(eased * 100);
+      setPercent((curr) => (curr === next ? curr : next));
+      if (t < 1) rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    const exitTimer = window.setTimeout(() => {
+      setPercent(100);
       setPhase('exiting');
-      exitTimer = window.setTimeout(() => {
-        setPhase('done');
-      }, exitMs);
-    }, holdMs);
+    }, exitDelayMs);
+    const doneTimer = window.setTimeout(() => {
+      setPhase('done');
+    }, doneDelayMs);
 
     return () => {
-      window.clearTimeout(holdTimer);
-      if (exitTimer !== null) window.clearTimeout(exitTimer);
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(exitTimer);
+      window.clearTimeout(doneTimer);
     };
   }, []);
 
-  if (phase === 'done') return null;
-
-  return (
-    <HackMateLoader
-      variant="fullscreen"
-      exiting={phase === 'exiting'}
-      label="Loading HackMate"
-    />
-  );
+  return phase === 'done' ? null : <BootScreen exiting={phase === 'exiting'} percent={percent} />;
 }

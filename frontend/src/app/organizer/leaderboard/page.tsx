@@ -1,8 +1,11 @@
 'use client';
+import { notify } from '@/lib/feedback';
+import { Skeleton } from '@/components/Skeleton';
+import dynamic from 'next/dynamic';
 import { Results, HistoryButton } from './Results';
-import ConfirmationDialog from '@/components/ConfirmationDialog';
+const ConfirmationDialog = dynamic(() => import('@/components/ConfirmationDialog'), { ssr: false });
 
-import { usePreference } from '@/lib/organizerState';
+import { usePreference, useDebouncedValue } from '@/lib/organizerState';
 
 import { memo, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -22,8 +25,10 @@ import {
 } from 'lucide-react';
 import {
   api,
+  cached,
   eventPath,
   messageOf,
+  onCacheInvalidate,
   POSITIVE_CHIPS,
   useConsole,
   type CheckpointStatus,
@@ -49,6 +54,12 @@ const CHECKPOINT_STYLE: Record<CheckpointStatus, { label: string; cls: string }>
 };
 
 const cachedBoards = new Map<string, { data: LeaderboardResponse; time: Date }>();
+onCacheInvalidate((eventId) => {
+  if (!eventId) { cachedBoards.clear(); return; }
+  for (const key of cachedBoards.keys()) {
+    if (key.includes(':' + eventId + ':')) cachedBoards.delete(key);
+  }
+});
 const inFlight = new Map<string, Promise<LeaderboardResponse>>();
 function boardRequest(key: string, path: string) {
   const pending = inFlight.get(key);
@@ -155,6 +166,7 @@ export default function LeaderboardPage() {
   const [filtersOpen,setFiltersOpen]=useState(false);
   const [order, setOrder] = useState('rank');
   const [search, setSearch] = usePreference('search', '');
+  const debouncedSearch = useDebouncedValue(search, 120);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -192,38 +204,39 @@ export default function LeaderboardPage() {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const key = [session.token, active.id, mode, roundFilter].join(':');
-    const cached = cachedBoards.get(key);
+    const roundQuery = `roundNumber=${roundFilter}`;
+    const boardPath = `${eventPath(active.id)}/leaderboard?limit=all&ranking=${mode}&${roundQuery}`;
+    const overviewPath = eventPath(active.id) + '/overview';
+    const localHit = cachedBoards.get(key);
+    const apiHit = cached<LeaderboardResponse>(boardPath);
+    const ovHit = cached<Overview>(overviewPath);
+    const initialBoard = localHit?.data ?? apiHit?.data ?? null;
     setExpandedId(null);
     setEvaluations(null);
     setMentorNotes([]);
-    setBoard(cached?.data ?? null);
-    setUpdatedAt(cached?.time ?? null);
-    setLoading(!cached);
+    setBoard(initialBoard);
+    if (ovHit?.data) setOverview(ovHit.data);
+    setUpdatedAt(localHit?.time ?? (apiHit ? new Date(apiHit.ts) : null));
+    setLoading(!initialBoard);
 
     const load = async (): Promise<void> => {
       try {
         if (document.visibilityState === 'visible') {
-          const roundQuery = `roundNumber=${roundFilter}`;
-          const leaderboardRes = await boardRequest(
-            key,
-            `${eventPath(active.id)}/leaderboard?limit=all&ranking=${mode}&${roundQuery}`,
-          );
+          const [leaderboardRes, stats] = await Promise.all([
+            boardRequest(key, boardPath),
+            api<Overview>(overviewPath, { signal: controller.signal }),
+          ]);
           if (controller.signal.aborted) return;
           const time = new Date();
           cachedBoards.set(key, { data: leaderboardRes, time });
           if (cachedBoards.size > 12) cachedBoards.delete(cachedBoards.keys().next().value!);
           setBoard(previous=>JSON.stringify(previous)===JSON.stringify(leaderboardRes)?previous:leaderboardRes);
+          setOverview(stats);
+          window.dispatchEvent(new CustomEvent('hackmate:roster', { detail: stats }));
           setLoading(false);
           setUpdatedAt(time);
           setConnectionError(false);
-          const stats = await api<Overview>(eventPath(active.id) + '/overview', {
-            signal: controller.signal,
-          });
-          if (!controller.signal.aborted) {
-            setOverview(stats);
-            window.dispatchEvent(new CustomEvent('hackmate:roster', { detail: stats }));
-            setError('');
-          }
+          setError('');
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
@@ -317,7 +330,7 @@ export default function LeaderboardPage() {
         if (status === 'partial' && (!row.evaluationCount || !row.coverage?.isUnderJudged)) return false;
         if (status === 'complete' && row.coverage?.isUnderJudged !== false) return false;
         if (status === 'none' && row.evaluationCount) return false;
-        const q = search.trim().toLowerCase();
+        const q = debouncedSearch.trim().toLowerCase();
         if (!q) return true;
         return `${row.name} ${row.teamCode} ${row.tableNumber}`.toLowerCase().includes(q);
       })
@@ -328,7 +341,7 @@ export default function LeaderboardPage() {
             ? String(a.tableNumber).localeCompare(String(b.tableNumber), undefined, { numeric: true })
             : 0,
       );
-  }, [board, status, order, search]);
+  }, [board, status, order, debouncedSearch]);
 
   useEffect(() => {
     if (!active) return;
@@ -405,6 +418,7 @@ export default function LeaderboardPage() {
         retries: 0,
         body: { confirmation, releaseCertificates: release },
       });
+      if (result.status === 'published') notify('Results published.', 'success', true);
       setOverview((value) =>
         value ? { ...value, hackathon: { ...value.hackathon, status: result.status, certificatesReleased: release } } : value,
       );
@@ -413,6 +427,7 @@ export default function LeaderboardPage() {
       await refreshEvents();
       setRefresh((value) => value + 1);
     } catch (reason) {
+      notify('Results publication failed.', 'error');
       setError(messageOf(reason));
       setPublishOpen(false);
     } finally {
@@ -424,12 +439,17 @@ export default function LeaderboardPage() {
   async function toggleEmail(): Promise<void> {
     if (!active || mutation.current) return;
     mutation.current = true;
+    const prevOverview = overview;
+    const nextEnabled = !current?.autoEmailAt;
+    const optimisticDate = nextEnabled ? new Date(Date.now() + 86_400_000).toISOString() : null;
+    setOverview((value) => (value ? { ...value, hackathon: { ...value.hackathon, autoEmailAt: optimisticDate } } : value));
     setBusy('email');
     setError('');
     try {
       const event = await api<Hackathon>(`${eventPath(active.id)}/email-schedule`, {
+        successToast: 'Email schedule saved.',
         method: 'PATCH',
-        body: { enabled: !current?.autoEmailAt },
+        body: { enabled: nextEnabled },
       });
       setOverview((value) => (value ? { ...value, hackathon: event } : value));
       setNotice(
@@ -440,6 +460,7 @@ export default function LeaderboardPage() {
       await refreshEvents();
       setRefresh((value) => value + 1);
     } catch (reason) {
+      setOverview(prevOverview);
       setError(messageOf(reason));
     } finally {
       mutation.current = false;
@@ -573,7 +594,7 @@ export default function LeaderboardPage() {
           {detailsError} · Refresh the leaderboard to retry.
         </p>
       ) : !evaluations ? (
-        <div className="hm-skeleton" aria-label="Loading evaluation details" />
+        <Skeleton label="Loading evaluation details"/>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
           {/* Individual Judge Evaluations */}
@@ -880,7 +901,7 @@ export default function LeaderboardPage() {
           {loading && !board ? (
             <div role="status" aria-label="Loading leaderboard" className="space-y-2.5">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 animate-pulse rounded-xl bg-raised" />
+                <div key={n} className="h-20 animate-pulse motion-reduce:animate-none rounded-xl border-2 border-[#111111]/15 bg-[#FAF9F5]" />
               ))}
             </div>
           ) : displayRows.length === 0 ? (
@@ -1001,7 +1022,7 @@ export default function LeaderboardPage() {
                   <td colSpan={6} className="h-48 text-center">
                     <div role="status" aria-label="Loading leaderboard" className="space-y-3">
                       {[1, 2, 3].map((n) => (
-                        <div key={n} className="h-8 animate-pulse rounded bg-raised" />
+                        <div key={n} className="h-8 animate-pulse motion-reduce:animate-none rounded border-2 border-[#111111]/15 bg-[#FAF9F5]" />
                       ))}
                     </div>
                   </td>
@@ -1075,7 +1096,7 @@ export default function LeaderboardPage() {
               </div>)}
           </dl>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
-            <Clock3 size={13}/>{updatedAt ? 'Updated ' + updatedAt.toLocaleTimeString() : loading ? 'Loading rankings…' : 'Awaiting data'}
+            <Clock3 size={13}/>{updatedAt ? 'Updated ' + updatedAt.toLocaleTimeString() : loading ? <Skeleton variant="inline" label="Loading rankings"/> : 'Awaiting data'}
             <button type="button" onClick={() => setRefresh((value) => value + 1)} title="Refresh leaderboard" aria-label="Refresh leaderboard" className="ml-auto rounded-md border-2 border-[#111111] p-1.5">
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>
             </button>

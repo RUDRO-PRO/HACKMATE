@@ -6,7 +6,7 @@ import { LockKeyhole, Radio, RefreshCw } from 'lucide-react';
 import Readiness from '@/components/Readiness';
 import Sidebar from '@/components/Sidebar';
 import HackMateLoader from '@/components/HackMateLoader';
-import { activeKey, api, ConsoleContext, messageOf, readSession, type Hackathon, type Session } from '@/lib/api';
+import { activeKey, api, cached, ConsoleContext, messageOf, readSession, type Hackathon, type Session } from '@/lib/api';
 
 function normalizeEvent(event: Hackathon): Hackathon {
   if (typeof event?.id !== 'string' || !event.id || typeof event.name !== 'string' ||
@@ -48,27 +48,33 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     const saved = readSession();
     if (!saved) return;
     setColdStart(false);
-    const response = await api<{ hackathons: Hackathon[]; emailEnabled: boolean }>('/api/organizer/hackathons', {
-      timeout: 120_000,
-      onColdStart: () => setColdStart(true),
-    });
-    if (request !== requestVersion.current || readSession()?.token !== saved.token) return;
-    setColdStart(false);
-    const list = (response?.hackathons ?? []).filter(Boolean).map(normalizeEvent);
-    setEvents(list);
-    setEmailEnabled(Boolean(response?.emailEnabled));
-    setActiveId((current) => {
-      const preferred = selectionAtStart === selectionVersion.current ? selectedId ?? current : current;
-      let stored = '';
-      try { stored = localStorage.getItem(activeKey(saved.organizer.id)) ?? ''; } catch {}
-      return (
-        list.find((event) => event.id === preferred)?.id ??
-        list.find((event) => event.id === stored)?.id ??
-        list[0]?.id ??
-        ''
-      );
-    });
-    setError('');
+    type Events = { hackathons: Hackathon[]; emailEnabled: boolean };
+    const path = '/api/organizer/hackathons';
+    const apply = (response: Events) => {
+      if (request !== requestVersion.current || readSession()?.token !== saved.token) return;
+      setColdStart(false);
+      const list = (response?.hackathons ?? []).filter(Boolean).map(normalizeEvent);
+      setEvents(list);
+      setEmailEnabled(Boolean(response?.emailEnabled));
+      setActiveId((current) => {
+        const preferred = selectionAtStart === selectionVersion.current ? selectedId ?? current : current;
+        let stored = '';
+        try { stored = localStorage.getItem(activeKey(saved.organizer.id)) ?? ''; } catch {}
+        return (
+          list.find((event) => event.id === preferred)?.id ??
+          list.find((event) => event.id === stored)?.id ??
+          list[0]?.id ??
+          ''
+        );
+      });
+      setError('');
+      setLoading(false);
+    };
+    if (request === 1) {
+      const hit = cached<Events>(path);
+      if (hit) apply(hit.data);
+    }
+    apply(await api<Events>(path, { timeout: 120_000, onColdStart: () => setColdStart(true) }));
   }, []);
 
   useEffect(() => {

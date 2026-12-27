@@ -9,11 +9,11 @@ import { getRounds } from './rounds.service.js';
 import { evaluationTotal } from './scoring.service.js';
 
 // The organizer inspector needs score totals, never private comments or audio.
-export async function liveFloor(hackathonId: string, event: EventContext['event'], round = event.activeRound ?? 1) {
+export async function liveFloor(hackathonId: string, event: Parameters<typeof getRounds>[0] & { activeRound?: number; targetJudgeCount?: number }, round = event.activeRound ?? 1) {
   const rounds = getRounds(event);
   const rubric = rounds.find(r => r.roundNumber === round);
   if (!rubric) throw new ApiError(400, 'Choose a round in this event.');
-  const target = Number.isInteger(event.targetJudgeCount) && event.targetJudgeCount > 0 ? event.targetJudgeCount : 1;
+  const target = typeof event.targetJudgeCount === 'number' && Number.isInteger(event.targetJudgeCount) && event.targetJudgeCount > 0 ? event.targetJudgeCount : 1;
   const [teams, people, scores, notes] = await Promise.all([
     Team.find({ hackathonId, archivedAt: null }).select('name tableNumber teamCode members participants leaderName').lean(),
     Judge.find({ hackathonId }).select('name email role verified revokedAt checkedInAt').sort({ name: 1 }).lean(),

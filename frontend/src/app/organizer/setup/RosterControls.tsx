@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/Skeleton';
 import { useEffect, useState } from 'react';
 import { Copy, Eye, EyeOff, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import TeamDetails from '@/components/TeamDetails';
@@ -51,7 +52,7 @@ export function Archive({ eventId, locked, restore, revision }: {
     </button>
     {open && <Modal title="Removed / Archived Teams" close={() => setOpen(false)}>
       {rows && <p className="text-sm text-[#57534E]">Archived teams · {rows.length}</p>}
-      {error ? <p className="error">{error} <button className="btn" onClick={() => setRetry(v => v + 1)}>Retry</button></p> : !rows ? 'Loading…' : !rows.length ? 'No archived teams.' : rows.map(row =>
+      {error ? <p className="error">{error} <button className="btn" onClick={() => setRetry(v => v + 1)}>Retry</button></p> : !rows ? <Skeleton label="Loading archived teams"/> : !rows.length ? 'No archived teams.' : rows.map(row =>
         <div key={row.id} className="flex items-center justify-between gap-3 border-t border-outline py-3">
           <div>
             <p className="font-bold text-[#111111]">{row.name}</p>
@@ -102,7 +103,7 @@ export function MemberEditor({ team, reload, locked }: { locked: boolean; team: 
         if (removed.length && !window.confirm('Remove ' + removed.map(p => p.fullName).join(', ') + ' from ' + team.name + '? This also removes their certificate access.')) return;
         setBusy(true);
         try {
-          await api(eventPath(team.hackathonId) + '/teams/' + team.id + '/members', { method: 'PATCH', retries: 0, body: { name, tableNumber, rosterVersion: version, confirmation: locked ? confirmation : undefined, participants: rows.map(row => team.participants?.some(old => old.memberId === row.memberId) ? row : { ...row, memberId: undefined }) } });
+          await api(eventPath(team.hackathonId) + '/teams/' + team.id + '/members', { successToast: 'Team members saved.', method: 'PATCH', retries: 0, body: { name, tableNumber, rosterVersion: version, confirmation: locked ? confirmation : undefined, participants: rows.map(row => team.participants?.some(old => old.memberId === row.memberId) ? row : { ...row, memberId: undefined }) } });
           reload(); setOpen(false);
         } catch (err) { setError(messageOf(err)); } finally { setBusy(false); }
       }}>

@@ -1,3 +1,4 @@
+import { frontendOrigin } from '../config/origins.js';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { Hackathon } from '../models/Hackathon.js';
@@ -17,7 +18,7 @@ function config() {
     SMTP_PORT: process.env.SMTP_PORT?.trim() || undefined,
     SMTP_SECURE: process.env.SMTP_SECURE?.trim().toLowerCase() || undefined,
     EMAIL_FROM: process.env.EMAIL_FROM?.trim() || smtpUser,
-    TEAM_PORTAL_URL: process.env.TEAM_PORTAL_URL?.trim() || 'obsidianjudge://',
+    TEAM_PORTAL_URL: process.env.TEAM_PORTAL_URL?.trim() || frontendOrigin + '/team/login',
   });
 }
 export function emailConfigurationError() {

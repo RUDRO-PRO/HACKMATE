@@ -1,7 +1,11 @@
 'use client';
 
+import { notify } from '@/lib/feedback';
+
+import dynamic from 'next/dynamic';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useDebouncedValue } from '@/lib/organizerState';
 import HackMateLoader from '@/components/HackMateLoader';
 import {
   AlertTriangle,
@@ -31,7 +35,7 @@ import DictationButton from '@/components/DictationButton';
 import HackMateLogo from '@/components/HackMateLogo';
 import AuthAudioPlayer, { savedAudioId } from '@/components/AuthAudioPlayer';
 import {Mark, PitchClock, Recorder} from './ClipboardTools';
-import QrScannerModal from '@/components/QrScannerModal';
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
 import TeamDetails from '@/components/TeamDetails';
 import {
   logoutStaff,
@@ -112,7 +116,6 @@ function JudgeWorkspaceContent() {
   const [loading, setLoading] = useState(true);
   const [coldStart, setColdStart] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
 
   // Network & IndexedDB offline queue state
   const [isOnline, setIsOnline] = useState(true);
@@ -367,7 +370,7 @@ function JudgeWorkspaceContent() {
         const remaining = await listOfflineOutbox(scope,currentSession.staff.id);
         setOutbox(remaining);
         if (syncedCount > 0) {
-          setToast(`${syncedCount} submission${syncedCount === 1 ? '' : 's'} confirmed by server. Select the next team.`);
+          notify(`${syncedCount} submission${syncedCount === 1 ? '' : 's'} confirmed by server. Select the next team.`);
           await loadWorkspace(currentSession, true);
         }
         if (failedCount > 0) {
@@ -424,11 +427,6 @@ function JudgeWorkspaceContent() {
     };
   }, [flushOutbox, loadWorkspace, router, targetEventId, targetTeamParam]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 4500);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   const activeRound: Round | null = useMemo(() => {
     if (!bundle?.hackathon.rounds?.length) return null;
@@ -618,14 +616,15 @@ function JudgeWorkspaceContent() {
     }
   }
 
+  const debouncedSearch = useDebouncedValue(search, 120);
   const filteredTeams = useMemo(() => {
     const teams = bundle?.teams ?? [];
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return teams;
     return teams.filter((t) =>
       [t.tableNumber, t.name, t.teamCode, t.projectTitle, t.track, t.problemStatement].join(' ').toLowerCase().includes(q),
     );
-  }, [bundle, search]);
+  }, [bundle, debouncedSearch]);
   const roundEvaluations = useMemo(() => new Map(myEvaluations.filter((e) => e.roundNumber === selectedRoundNum)
     .map((e) => [e.teamId, e])), [myEvaluations, selectedRoundNum]);
   const roundMentorCounts = useMemo(() => {
@@ -713,7 +712,7 @@ function JudgeWorkspaceContent() {
       const updatedQueue = await listOfflineOutbox(scope,session.staff.id);
       setOutbox(updatedQueue);
       clearVoiceRecording();
-      setToast(`Saved score for ${selectedTeam.name} (${selectedTeam.tableNumber}) to device queue.`);
+      notify(`Saved score for ${selectedTeam.name} (${selectedTeam.tableNumber}) to device queue.`, 'info');
       setEdited(false);
       setSelectedTeam(null);
       setScannerOpen(true);
@@ -724,6 +723,7 @@ function JudgeWorkspaceContent() {
       await queueOffline();
       if (navigator.onLine) await flushOutbox(session);
     } catch (reason) {
+      notify('Could not save to this device.', 'error');
       setError(messageOf(reason));
     } finally {
       setSubmitting(false);
@@ -762,7 +762,7 @@ function JudgeWorkspaceContent() {
       if (!stored) throw new Error('Could not save offline. Keep this form open and retry.');
       const updatedQueue = await listOfflineOutbox(scope,session.staff.id);
       setOutbox(updatedQueue);
-      setToast(`Queued check-in for ${selectedTeam.name} (${selectedTeam.tableNumber}).`);
+      notify(`Queued check-in for ${selectedTeam.name} (${selectedTeam.tableNumber}).`, 'info');
       setEdited(false);
       setSelectedTeam(null);
       window.scrollTo(0,0);
@@ -772,6 +772,7 @@ function JudgeWorkspaceContent() {
       await queueOffline();
       if (navigator.onLine) await flushOutbox(session);
     } catch (reason) {
+      notify('Could not save to this device.', 'error');
       setError(messageOf(reason));
     } finally {
       setSubmitting(false);
@@ -897,12 +898,6 @@ function JudgeWorkspaceContent() {
             <span>
               Viewing cached event data offline. Any new scores or check-ins save to this device and sync automatically once connected.
             </span>
-          </div>
-        )}
-        {toast && (
-          <div role="status" className="notice flex items-center gap-2 border-emerald/40 bg-emerald-dim text-sm text-emerald-ink">
-            <CheckCircle2 size={16} className="shrink-0" />
-            <span>{toast}</span>
           </div>
         )}
         {error && <p role="alert" className="error text-sm">{error}</p>}

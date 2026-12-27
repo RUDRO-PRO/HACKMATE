@@ -47,7 +47,14 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
   };
 
   try {
-    const health = await fetch(base + '/health');
+    for (const path of ['/health', '/api/health']) {
+      const response = await fetch(base + path);
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.status, 'ok');
+      assert.ok(Number.isFinite(Date.parse(data.timestamp)));
+    }
+    const health = await fetch(base + '/ready');
     assert.equal(health.status, 200);
     const status=await health.json();
     assert.equal(status.ok,true);

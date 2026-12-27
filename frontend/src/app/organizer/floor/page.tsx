@@ -1,9 +1,11 @@
 'use client';
+import { Skeleton } from '@/components/Skeleton';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpDown, Copy, Eye, EyeOff, Printer, Search } from 'lucide-react';
-import { api, ApiError, type Overview, type StaffMember, type LeaderboardResponse, type OrganizerEvaluation, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
+import { api, ApiError, cached, type Overview, type StaffMember, type LeaderboardResponse, type OrganizerEvaluation, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
+import { useDebouncedValue } from '@/lib/organizerState';
 import { Modal } from '@/components/ConfirmationDialog';
 import styles from './floor.module.css';
 
@@ -47,7 +49,7 @@ function elapsed(at: number, now: number) {
   return Math.floor(minutes / 60) + 'h ago';
 }
 
-function Tile({ table, target, inspect, now }: { table: Table; target: number; inspect: () => void; now: number }) {
+const Tile = memo(function Tile({ table, target, inspect, now }: { table: Table; target: number; inspect: () => void; now: number }) {
   const { code, room } = tableLabel(table.tableNumber);
   const count = table.judges.length;
   const done = count >= target;
@@ -74,7 +76,7 @@ function Tile({ table, target, inspect, now }: { table: Table; target: number; i
     </span>
     {!!count && <span className="-mt-2 text-[11px] tabular-nums text-[#57534E]">{elapsed(lastScore(table), now)}</span>}
   </button>;
-}
+});
 
 type FloorData = Snapshot & { time: string; person: string; now: number; activity: string[] };
 
@@ -147,11 +149,23 @@ async function readFloor(active: Hackathon, person: string, signal: AbortSignal,
 
 function useFloor(active: Hackathon, person: string) {
   const { commitEvent } = useConsole();
-  const [data, setData] = useState<FloorData>();
+  const [data, setData] = useState<FloorData | undefined>(() => {
+    const snap = cached<Snapshot>(eventPath(active.id) + '/floor' + (person ? '?staffId=' + encodeURIComponent(person) : ''));
+    if (!snap?.data?.event) return undefined;
+    const now = Date.now();
+    const tables = list(snap.data.tables).filter(t => text(t.teamId)).map(t => ({
+      ...t, teamCode: text(t.teamCode), name: text(t.name ?? t.teamName), tableNumber: text(t.tableNumber),
+      judges: (Array.isArray(t.judges) ? list(t.judges) : list(t.evaluations).map(e => ({ name: e.judgeName, at: e.timestamp, score: e.score })))
+        .map(j => ({ name: text(j.name), at: text(j.at) || null, score: j.score })), members: list(t.members).map(text).filter(Boolean),
+    }));
+    const staff = list(snap.data.staff ?? snap.data.staffPulse).map(s => ({ ...s, count: s.count ?? s.tablesScoredCount ?? 0, role: text(s.role).toLowerCase() as Person['role'] })).filter(s => text(s.id) && text(s.name) && ['judge','mentor'].includes(s.role));
+    return { ...snap.data, event: { ...active, ...snap.data.event }, tables, staff, pin: snap.data.pin ?? snap.data.deskCheckIn?.pin ?? null, person, now, time: new Date(now).toTimeString().slice(0,8), activity: [] };
+  });
   const [error, fail] = useState('');
   const [roundError, setRoundError] = useState('');
   const [switching, setSwitching] = useState(false);
   const legacyUntil = useRef(0);
+  const lastSigRef = useRef('');
   const loading = useRef<AbortController | null>(null);
   const current = useRef({ active, commitEvent });
   current.current = { active, commitEvent };
@@ -181,8 +195,15 @@ function useFloor(active: Hackathon, person: string) {
           .map(j => ({ name: text(j.name), at: text(j.at) || null, score: j.score })), members: list(t.members).map(text).filter(Boolean),
       }));
       const staff = list(result.staff ?? result.staffPulse).map(s => ({ ...s, count: s.count ?? s.tablesScoredCount ?? 0, role: text(s.role).toLowerCase() as Person['role'] })).filter(s => text(s.id) && text(s.name) && ['judge','mentor'].includes(s.role));
+      const pin = result.pin ?? result.deskCheckIn?.pin ?? null;
+      const sig = JSON.stringify({ r: event.activeRound, s: event.status, f: event.finalizedAt, t: result.targetJudgesPerTeam, p: pin, tables, staff });
+      if (sig === lastSigRef.current) {
+        fail('');
+        return;
+      }
+      lastSigRef.current = sig;
       const now = Date.now();
-      const next = { ...result, event, tables, staff, pin: result.pin ?? result.deskCheckIn?.pin ?? null, person, now, time: new Date(now).toTimeString().slice(0,8) };
+      const next = { ...result, event, tables, staff, pin, person, now, time: new Date(now).toTimeString().slice(0,8) };
       setData(old => trackScores(old, next));
       fail('');
     } catch (e) {
@@ -226,14 +247,22 @@ function useFloor(active: Hackathon, person: string) {
 
   async function changeRound(activeRound: number) {
     if (switching || activeRound === active.activeRound) return;
+    const prevEvent = current.current.active;
+    const prevData = data;
     setRoundError('');
     setSwitching(true);
+    lastSigRef.current = '';
+    commitEvent({ ...prevEvent, activeRound, rounds: list(prevEvent.rounds).map(r => ({ ...r, isActive: r.roundNumber === activeRound })) });
     try {
-      const update = await api<Pick<Hackathon, 'activeRound' | 'rounds'>>(eventPath(id) + '/active-round', { method: 'PATCH', body: { activeRound } });
+      const update = await api<Pick<Hackathon, 'activeRound' | 'rounds'>>(eventPath(id) + '/active-round', { successToast: 'Active round updated.', method: 'PATCH', body: { activeRound } });
       if (update?.activeRound !== activeRound || !Array.isArray(update.rounds)) throw new Error('Round change not confirmed. Refresh the floor.');
-      commitEvent({ ...current.current.active, ...update });
+      commitEvent({ ...prevEvent, ...update });
       setData(undefined);
-    } catch (e) { setRoundError(messageOf(e)); }
+    } catch (e) {
+      commitEvent(prevEvent);
+      setData(prevData);
+      setRoundError(messageOf(e));
+    }
     finally { setSwitching(false); }
   }
   return { data: data?.event.activeRound === active.activeRound ? data : undefined, error, roundError, refresh, switching, changeRound };
@@ -305,6 +334,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
   const [visiblePin, reveal] = useState('');
   const [filter, select] = useState(0);
   const [query, search] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 120);
   const [least, sort] = useState(false);
   const [detail, open] = useState('');
   const [mobilePane, setMobilePane] = useState<'grid' | 'pulse'>('grid');
@@ -325,17 +355,25 @@ function LiveFloor({ active }: { active: Hackathon }) {
   const judges = staff.filter(p => p.role === 'judge').length;
   const tables = data?.tables ?? [];
   const target = data && Number.isInteger(data.targetJudgesPerTeam) && data.targetJudgesPerTeam > 0 ? data.targetJudgesPerTeam : 1;
-  const groups = [tables, tables.filter(t => !t.judges.length), tables.filter(t => t.judges.length && t.judges.length < target), tables.filter(t => t.judges.length >= target)];
+  const groups = useMemo(() => [
+    tables,
+    tables.filter(t => !t.judges.length),
+    tables.filter(t => t.judges.length && t.judges.length < target),
+    tables.filter(t => t.judges.length >= target),
+  ], [tables, target]);
   const completed = groups[3]!.length;
   const complete = tables.length > 0 && completed === tables.length;
   const rounds = list(active.rounds);
   const nextRound = rounds.find(r => r.roundNumber === active.activeRound + 1)?.roundNumber ?? list(data?.incompleteRounds).find(Number.isInteger);
   const percent = tables.length ? Math.floor(100 * completed / tables.length) : 0;
-  const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-  const visible = groups[filter]!.filter(t => [t.tableNumber, tableLabel(t.tableNumber).code, t.name, t.teamCode].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b) => (least && a.judges.length - b.judges.length)
-      || order.compare(tableLabel(a.tableNumber).code, tableLabel(b.tableNumber).code)
-      || order.compare(a.tableNumber, b.tableNumber));
+  const visible = useMemo(() => {
+    const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    const q = debouncedQuery.trim().toLowerCase();
+    return groups[filter]!.filter(t => !q || [t.tableNumber, tableLabel(t.tableNumber).code, t.name, t.teamCode].join(' ').toLowerCase().includes(q))
+      .sort((a,b) => (least && a.judges.length - b.judges.length)
+        || order.compare(tableLabel(a.tableNumber).code, tableLabel(b.tableNumber).code)
+        || order.compare(a.tableNumber, b.tableNumber));
+  }, [groups, filter, debouncedQuery, least]);
   const inspected = tables.find(t => t.teamId === detail);
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const portal = origin + '/judge/login?e=' + encodeURIComponent(active.id);
@@ -344,7 +382,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
     {error && <div role="alert" className="error mb-4 flex items-center justify-between gap-2">
       <span>Floor sync failed. {error}</span><button className="btn" onClick={() => void refresh()}>Retry</button>
     </div>}
-    {!data ? !error && <p role="status">Loading tables…</p> :
+    {!data ? !error && <Skeleton label="Loading tables" variant="cards"/> :
     <div className="grid items-start gap-4 text-[#111111] md:gap-5 lg:grid-cols-[minmax(0,1fr)_296px]">
       {/* Mobile Pane Toggle (md:hidden) */}
       <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-1 shadow-[2px_2px_0px_#111111] md:hidden" role="tablist" aria-label="Floor view">

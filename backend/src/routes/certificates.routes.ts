@@ -1,3 +1,4 @@
+import { frontendOrigin } from '../config/origins.js';
 import { Router, raw } from 'express';
 import { pipeline } from 'node:stream/promises';
 import { buffer } from 'node:stream/consumers';
@@ -23,7 +24,7 @@ async function artwork(event: EventDoc) {
   return {
     image: await buffer(bucket.openDownloadStream(t.fileId)),
     fields: certificateFieldsSchema.parse(t.fields.map((f) => f.toObject())),
-    origin: (process.env.CERTIFICATE_PUBLIC_ORIGIN || 'https://hackmate-tech.vercel.app').replace(/\/$/, ''),
+    origin: (process.env.CERTIFICATE_PUBLIC_ORIGIN?.trim() || frontendOrigin).replace(/\/$/, ''),
     custom: font?.data,
   };
 }
@@ -40,9 +41,12 @@ router.use(async (req, res, next) => {
 router.get('/', async (_, res) => {
   const e: EventDoc = res.locals.event;
   const id = String(e._id);
-  const { flags, rows, teams } = await roster(e);
+  const [{ flags, rows, teams }, font, issued] = await Promise.all([
+    roster(e),
+    customFonts().findOne({ _id: id }, { projection: { name: 1 } }),
+    issues().findOne({ eventId: id }, { projection: { _id: 1 } }),
+  ]);
   const rosterTeams = teams.map(t => ({ id:t.id, name:t.name, teamCode:t.teamCode, members:activeNames(t) }));
-  const font = await customFonts().findOne({ _id: id }, { projection: { name: 1 } });
   res.json({
     success: true,
     data: {
@@ -52,7 +56,7 @@ router.get('/', async (_, res) => {
       config: serializeTemplateMetadata(e.certificateTemplate), isReleased: released(e), releasedAt: e.releasedAt ?? null,
       font: font?.name,
       layoutSaved: !!e.certificateTemplate?.layoutSavedAt,
-      issued: !!(await issues().findOne({ eventId: id })),
+      issued: !!issued,
       released: released(e),
     },
   });

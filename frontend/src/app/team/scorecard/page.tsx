@@ -6,6 +6,7 @@ import { Award, Download, LockKeyhole, LogOut, RefreshCw, ShieldCheck } from 'lu
 import {
   API_BASE,
   ApiError,
+  apiErrorMessage,
   type CertificateField,
 } from '@/lib/api';
 import { TeamCertificates } from './TeamCertificates';
@@ -122,7 +123,7 @@ async function fetchTeamScorecard(current: Session, signal?: AbortSignal): Promi
   });
   const envelope = await response.json();
   if (!response.ok || !envelope.success) {
-    throw new ApiError(response.status, envelope.error?.message ?? 'Could not load the team scorecard.');
+    throw new ApiError(response.status, apiErrorMessage(envelope, 'Could not load the team scorecard.'));
   }
   const report = parseReport(envelope.data);
   if (!report.locked && report.teamId !== current.team.id) throw new Error('Scorecard does not match your team.');
