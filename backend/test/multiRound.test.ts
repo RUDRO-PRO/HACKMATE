@@ -86,11 +86,30 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     await req(separate + '/staff/'+subset.data.id,'DELETE',{confirmation:'Subset'});
     assert.equal(await life(),'Revoked');
     assert.equal((await sendScore(1,{tech:55})).statusCode,403);
-    const a = await req(`${path}/staff`, 'POST', { name: 'Judge A', email: 'shared@example.com', role: 'judge', track: 'AI', expertise: ['pitch'] });
+    const guest = await req(separate + '/staff', 'POST', { name: 'Guest', role: 'MENTOR' });
+    const secondPass = await req(separate + '/staff', 'POST', { name: 'Another Guest', role: 'MENTOR' });
+    assert.equal(guest.statusCode, 201);
+    assert.equal(secondPass.statusCode, 201);
+    assert.equal(guest.data.emailSent, false);
+    assert.equal(new URL(guest.data.inviteUrl).searchParams.get('pass'), guest.data.id);
+    assert.notEqual(guest.data.pin, secondPass.data.pin);
+    const credentials = { passId: guest.data.id, hackathonId: otherEvent.data.id, pin: guest.data.pin };
+    assert.equal((await req('/api/judge/discover', 'POST', { passId: guest.data.id })).data.length, 1);
+    assert.equal((await req('/api/judge/login', 'POST', credentials)).data.staff.role, 'mentor');
+    const reset = await req(separate + '/staff/' + guest.data.id + '/reset-pin', 'POST', { confirmation: 'Guest' });
+    assert.notEqual(reset.data.pin, guest.data.pin);
+    assert.equal((await req('/api/judge/login', 'POST', credentials)).statusCode, 401);
+    assert.equal((await req('/api/judge/login', 'POST', { ...credentials, pin: reset.data.pin })).statusCode, 200);
+    await req(separate + '/staff/' + guest.data.id, 'DELETE', { confirmation: 'Guest' });
+    assert.equal((await req('/api/judge/login', 'POST', { ...credentials, pin: reset.data.pin })).statusCode, 401);
+    const a = await req(path + '/staff', 'POST', { name: 'Judge A', email: 'shared@example.com', role: 'judge', track: 'AI', expertise: ['pitch'] });
     const b = await req(`${path}/judges`, 'POST', { name: 'Judge B', email: 'judge-b@example.com' });
     const m = await req(`${path}/staff`, 'POST', { name: 'Mentor A', email: 'shared@example.com', role: 'mentor' });
     assert.equal(a.statusCode, 201); assert.equal(b.statusCode, 201); assert.equal(m.statusCode, 201);
     assert.equal(m.data.emailStatus, 'disabled');
+    assert.equal(m.data.emailSent, false);
+    assert.match(m.data.message, /email not configured/);
+    assert.equal(new URL(m.data.inviteUrl).searchParams.get('email'), m.data.email);
     assert.deepEqual((await req('/api/judge/discover', 'POST', { email: 'shared@example.com' })).data, []);
     assert.equal((await req('/api/judge/login', 'POST', { email: 'shared@example.com', hackathonId: eventId, pin: a.data.pin })).statusCode, 401);
     assert.equal((await req(`${path}/publish-results`, 'PATCH')).statusCode, 409);
@@ -181,6 +200,13 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     const emptyFloor = (await req(path + '/floor')).data;
     assert.deepEqual([emptyFloor.totalTables, emptyFloor.needsJudge, emptyFloor.inProgress, emptyFloor.completed], [4,4,0,0]);
     assert.equal(emptyFloor.pin, null);
+    assert.deepEqual(emptyFloor.summary, { totalTables: 4, waiting: 4, inProgress: 0, completed: 0 });
+    for (const query of ['round=1','roundId=1','roundNumber=1']) {
+      const selected = (await req(path + '/floor?' + query)).data;
+      assert.equal(selected.roundNumber, 1);
+      assert.equal(selected.activeRound, 2);
+    }
+    assert.equal((await req(path + '/floor?round=1&roundId=2')).statusCode, 400);
     assert.equal(emptyFloor.targetJudgesPerTeam, 2);
     const coverage = (await req(path + '/coverage')).data;
     assert.equal(coverage.roundNumber, 2);
@@ -191,6 +217,9 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
       const degraded = await req(path + '/floor?staffId=' + a.data.id);
       assert.equal(degraded.statusCode, 200);
       assert.equal(degraded.data.pin, null);
+      const list = await req(path + '/staff');
+      assert.equal(list.statusCode, 200);
+      assert.equal(list.data.find((s: {id:string}) => s.id === a.data.id).pin, null);
       assert.equal(degraded.data.totalTables, 4);
     } finally {
       await Judge.updateOne({ _id: pass._id }, { $set: { pinEncrypted: pass.pinEncrypted } });
@@ -202,6 +231,9 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await sync(ja, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 100 }, clientUpdatedAt: timestamp }])).statusCode, 200);
     const partial = (await req(path + '/floor?staffId=' + a.data.id)).data;
     assert.equal(partial.pin, a.data.pin);
+    assert.equal(partial.deskCheckIn.pin, a.data.pin);
+    assert.equal(partial.recentActivity[0].teamId, teams[0].id);
+    assert.equal(partial.recentActivity[0].judgedCount, 1);
     assert.equal(partial.inProgress, 1);
     assert.equal(partial.staff.find((p: {id:string}) => p.id === a.data.id).count, 1);
     const table = partial.tables.find((t: {teamId:string}) => t.teamId === teams[0].id);
@@ -315,6 +347,12 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
       assert.ok(status.finishedAt);
       assert.equal(await TeamReport.countDocuments({ hackathonId: eventId }), 3);
     } finally { release(); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
+    const noProvider = await req(path + '/generate-reports?async=1', 'POST', { retryFailed: true });
+    assert.equal(noProvider.statusCode, 503);
+    assert.match(JSON.stringify(noProvider), /GEMINI_API_KEY/);
+    process.env.GEMINI_API_KEY = 'test-only';
+    globalThis.fetch = async (input, init) => String(input).startsWith('https://generativelanguage.googleapis.com/')
+      ? new Response('{}', { status: 503 }) : originalFetch(input, init);
     const reads = { teams: 0, evaluations: 0 };
     mongoose.set('debug', (collection: string, operation: string) => {
       if (operation === 'find' && (collection === 'teams' || collection === 'evaluations')) reads[collection]++;
@@ -324,7 +362,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
       assert.equal(reports.statusCode, 200, JSON.stringify(reports));
       assert.equal(reports.data.generated, 0);
       assert.deepEqual(reads, { teams: 1, evaluations: 1 });
-    } finally { mongoose.set('debug', false); }
+    } finally { mongoose.set('debug', false); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
     assert.equal((await req(path + '/finalize', 'PATCH', { confirmation: 'College Hack' })).statusCode, 409);
     assert.equal((await req(path + '/finalize', 'PATCH', { confirmation: 'College Hack', acceptMissing: true })).statusCode, 200);
     assert.equal((await req(path + '/publish-results', 'PATCH', { confirmation: 'College Hack' })).statusCode, 200);

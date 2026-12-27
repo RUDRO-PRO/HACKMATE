@@ -53,7 +53,7 @@ export async function migrateMultiRound(): Promise<void> {
   await db.collection('judges').updateMany({ role: { $exists: false } }, { $set: { role: 'judge' } });
   await db.collection('evaluations').updateMany({ roundNumber: { $exists: false } }, { $set: { roundNumber: 1 } });
   await Promise.all([Team.createIndexes(), Judge.createIndexes(), Evaluation.createIndexes()]);
-  for (const [collection, name] of [['teams', 'hackathonId_1_tableNumber_1'], ['judges', 'hackathonId_1_email_1'], ['evaluations', 'teamId_1_judgeId_1']] as const) {
+  for (const [collection, name] of [['teams', 'hackathonId_1_tableNumber_1'], ['judges', 'hackathonId_1_email_1'], ['judges', 'hackathonId_1_email_1_role_1'], ['evaluations', 'teamId_1_judgeId_1']] as const) {
     try { await db.collection(collection).dropIndex(name); }
     catch (error) { if (!(error instanceof mongoose.mongo.MongoServerError) || error.code !== 27) throw error; }
   }

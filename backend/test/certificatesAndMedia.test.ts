@@ -113,6 +113,9 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.equal(evalSync.statusCode, 200);
 
     // Team cannot fetch template image before publish (403)
+    const packet = async () => (await req('/api/team/certificates','GET',undefined,teamToken)).json.data;
+    assert.equal((await packet()).released,false);
+    assert.equal((await packet()).config,null);
     const prePublishImg = await fetch(base + '/api/team/certificate-template/image', { headers: { Authorization: `Bearer ${teamToken}` } });
     assert.equal(prePublishImg.status, 403);
 
@@ -179,6 +182,13 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     const recipients = teamScorecardWithTpl.json.data.certificateTemplate.recipients;
     assert.deepEqual(recipients.map((item: { name: string }) => item.name), ['Pat', 'Sam']);
     assert.notEqual(recipients[0].id, recipients[1].id);
+    const live = await packet();
+    assert.equal(live.released,true);
+    assert.ok(live.releasedAt);
+    assert.deepEqual(live.members.map(({name,certificateId}:{name:string;certificateId:string})=>({name,id:certificateId})),
+      recipients.map(({name,id}:{name:string;id:string})=>({name,id})));
+    assert.equal(live.config.fields[0].id,'participantName');
+    assert.equal(live.config.fields[0].label,'Participant Name');
     const verify = '/api/team/verify/' + recipients[1].id;
     assert.equal((await req('/api/team/verify/invalid','GET',undefined,'')).statusCode,404);
     const otherToken=signToken({role:'team',sub:noMembers.json.data[0].id,teamId:noMembers.json.data[0].id});
@@ -193,6 +203,8 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.equal((await req(eventPath + '/certificate-release', 'PATCH', { released: false })).statusCode, 200);
     assert.equal((await req(verify, 'GET', undefined, '')).statusCode, 404);
     assert.equal((await req('/api/team/scorecard', 'GET', undefined, teamToken)).json.data.certificateTemplate, null);
+    assert.deepEqual((await packet()).members,[]);
+    assert.equal((await packet()).releasedAt,null);
     assert.equal((await req(pdf,'GET',undefined,teamToken)).statusCode,403);
     assert.equal((await req('/api/team/scorecard','GET',undefined,teamToken)).json.data.certificateStatus.state,'held');
     const other=eventPath+'/teams/'+noMembers.json.data[0].id+'/members';
@@ -242,9 +254,18 @@ test('withdrawn and ineligible participants never receive fallback certificates'
 });
 
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { fit, renderer, outsideSubset } from '../src/services/renderCertificate.js';
-import { defaultCertificateFields, printWarning } from '../../packages/shared/src/constants.js';
+import { fit, renderer, outsideSubset, family } from '../src/services/renderCertificate.js';
+import { defaultCertificateFields, printWarning, certificateFonts } from '../../packages/shared/src/constants.js';
 import { PDFDocument } from 'pdf-lib';
+
+test('every studio font supports server preflight and rendering',async()=>{
+  const field=defaultCertificateFields().find(f=>f.enabled)!;
+  for(const fontFamily of Object.values(certificateFonts).flat()){
+    const selected={...field,fontFamily,italic:true};
+    assert.deepEqual(outsideSubset(selected,[{id:'latin',name:'Ada'}]),[]);
+    assert.ok(await family(selected));
+  }
+});
 
 test('print warning, actual ink fit and original PDF/PNG geometry',async()=>{
   assert.equal(printWarning(800,553),true);

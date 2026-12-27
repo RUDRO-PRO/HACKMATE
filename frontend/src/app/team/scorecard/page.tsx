@@ -6,14 +6,12 @@ import { Award, Download, LockKeyhole, LogOut, RefreshCw, ShieldCheck } from 'lu
 import {
   API_BASE,
   ApiError,
-  fetchAuthBlob,
   type CertificateField,
-  type CertificateFieldKey,
 } from '@/lib/api';
-import { loadImageFromBlob, renderOfficialCertificateCanvas } from '@/lib/certificate';
+import { TeamCertificates } from './TeamCertificates';
 import TeamDetails from '@/components/TeamDetails';
 import HackMateLoader from '@/components/HackMateLoader';
-import { teamMembers, type TeamMetadata } from '@hackmate/shared/teamMetadata';
+import { type TeamMetadata } from '@hackmate/shared/teamMetadata';
 
 const storageKey = `hackmate.team:${API_BASE}`;
 
@@ -56,17 +54,6 @@ const top = (r: Report) => Math.max(1, Math.ceil((r.rank / r.totalTeams) * 100))
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-
-function saveCertificateBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function parseReport(value: unknown): Result {
   if (!object(value)) throw new Error('Invalid scorecard response.');
@@ -271,15 +258,11 @@ export default function TeamScorecard() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [exportingSummary, setExportingSummary] = useState(false);
-  const [certBusyKey, setCertBusyKey] = useState<string | null>(null);
   const [exportError, setExportError] = useState('');
-  const [certError, setCertError] = useState('');
-  const download = useRef<AbortController | null>(null);
   const request = useRef<AbortController | null>(null);
 
   const logout = useCallback(() => {
     request.current?.abort();
-    download.current?.abort();
     request.current = null;
     setData(null);
     setSession(null);
@@ -336,7 +319,6 @@ export default function TeamScorecard() {
     const changed = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) {
         request.current?.abort();
-        download.current?.abort();
         request.current = null;
         setSession(null);
         setData(null);
@@ -346,7 +328,6 @@ export default function TeamScorecard() {
     window.addEventListener('storage', changed);
     return () => {
       request.current?.abort();
-      download.current?.abort();
       request.current = null;
       window.removeEventListener('storage', changed);
     };
@@ -377,7 +358,7 @@ export default function TeamScorecard() {
   useEffect(() => {
     if (!session || !data) return;
     const update = () => {
-      if (!document.hidden && !request.current && !download.current) void refresh(session);
+      if (!document.hidden && !request.current) void refresh(session);
     };
     const pending = data.locked || 'reportPending' in data || !data.certificateTemplate;
     const timer = pending ? window.setInterval(update, 60000) : undefined;
@@ -388,121 +369,6 @@ export default function TeamScorecard() {
     };
   }, [session, data, refresh]);
 
-  async function downloadOfficialCertificate(memberName: string, format: 'PNG' | 'PDF' | 'ZIP', recipientId?: string): Promise<void> {
-    if (!session || !data || data.locked || !data.certificateTemplate || certBusyKey) return;
-    if (download.current) return;
-    const controller = new AbortController();
-    download.current = controller;
-    request.current?.abort();
-    request.current = null;
-    setLoading(false);
-    const busyId = (recipientId ?? memberName) + ':' + format;
-    setCertBusyKey(busyId);
-    setCertError('');
-    try {
-      const latest = await fetchTeamScorecard(session, controller.signal);
-      controller.signal.throwIfAborted();
-      setError('');
-      setData(latest);
-      if (latest.locked) throw new Error(latest.message);
-      if (!latest.certificateTemplate) throw new Error(latest.certificateStatus?.message ?? 'Check certificate availability again.');
-      const recipients = latest.certificateTemplate.recipients?.map(r => r.name) ?? teamMembers(latest.team?.members, latest.team?.leaderName) ?? [''];
-      if (format !== 'ZIP' && !recipients.includes(memberName)) throw new Error('The roster changed. Select a certificate from the updated list.');
-      const template = latest.certificateTemplate;
-      if (recipientId && !template.recipients?.some(row => row.id === recipientId && row.name === memberName))
-        throw new Error('This certificate changed. Select the updated certificate below.');
-      if (template.recipients) {
-        const get = async (id:string, ext:string) => {
-          const file=await fetchAuthBlob('/api/team/certificates/'+encodeURIComponent(id)+'/'+ext,session.token,controller.signal);
-          const pdf=ext==='pdf';
-          const signature=pdf?[37,80,68,70,45]:[137,80,78,71,13,10,26,10];
-          const header=new Uint8Array(await file.slice(0,signature.length).arrayBuffer());
-          if(file.type.split(';')[0] !== (pdf?'application/pdf':'image/png') || signature.some((byte,i)=>header[i]!==byte))
-            throw new Error('The downloaded file was invalid. Refresh and try again.');
-          controller.signal.throwIfAborted();
-          return file;
-        };
-        const safe = (name:string) => name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu,'-') || session.team.teamCode;
-        if (format === 'ZIP') {
-          const {zipSync}=await import('fflate');
-          const files:Record<string,Uint8Array>={};
-          for (const [index,row] of template.recipients.entries()) {
-            files[(index+1)+'-'+safe(row.name)+'-certificate.pdf']=new Uint8Array(await (await get(row.id,'pdf')).arrayBuffer());
-          }
-          saveCertificateBlob(new Blob([Uint8Array.from(zipSync(files,{level:0}))],{type:'application/zip'}),session.team.teamCode+'-certificates.zip');
-        } else {
-          const row=template.recipients.find(r=>r.id===recipientId);
-          if (!row) throw new Error('Certificates have changed. Choose a participant again.');
-          saveCertificateBlob(await get(row.id,format.toLowerCase()),safe(memberName)+'-certificate.'+format.toLowerCase());
-        }
-        return;
-      }
-      await document.fonts.ready;
-      const blob = await fetchAuthBlob('/api/team/certificate-template/image', session.token, controller.signal);
-      const { image, revoke } = await loadImageFromBlob(blob);
-      try {
-        const values: Omit<Record<CertificateFieldKey, string>, 'participantName'> = {
-          verificationId:'', qr:'',award:'',
-          teamName: latest.team?.name ?? session.team.name,
-          eventName: latest.hackathon?.name ?? '',
-          rank: !('reportPending' in latest) && latest.evaluationCount ? `Rank #${latest.rank} of ${latest.totalTeams} (Top ${top(latest)}%)` : '',
-          projectTitle: latest.team?.projectTitle ?? '',
-          problemStatement: latest.team?.problemStatement ?? '',
-          track: latest.team?.track ?? '',
-          date: latest.hackathon?.date ? new Date(latest.hackathon.date).toLocaleDateString() : '',
-        };
-        const render = (name: string) => renderOfficialCertificateCanvas(image, template, { ...values, participantName: name });
-        const safeMember = memberName.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || session.team.teamCode;
-
-        if (format === 'PNG') {
-          const canvas = render(memberName);
-          const outBlob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob((val) => (val ? resolve(val) : reject(new Error('PNG export failed.'))), 'image/png'),
-          );
-          saveCertificateBlob(outBlob, `${safeMember}-certificate.png`);
-        } else {
-          const { jsPDF } = await import('jspdf');
-          const makePdf = (name: string) => {
-            const canvas = render(name);
-            const pxToMm = 25.4 / 300;
-            const wMm = canvas.width * pxToMm;
-            const hMm = canvas.height * pxToMm;
-            const pdf = new jsPDF({
-              orientation: wMm >= hMm ? 'landscape' : 'portrait',
-              unit: 'mm',
-              format: [wMm, hMm],
-              compress: true,
-            });
-            pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, wMm, hMm);
-            return pdf;
-          };
-          if (format === 'ZIP') {
-            const { zipSync } = await import('fflate');
-            const files: Record<string, Uint8Array> = {};
-            recipients.forEach((name, index) => {
-              const safeName = name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-') || session.team.teamCode;
-              files[`${index + 1}-${safeName}-certificate.pdf`] = new Uint8Array(makePdf(name).output('arraybuffer'));
-            });
-            const zip = new Blob([Uint8Array.from(zipSync(files, { level: 0 }))], { type: 'application/zip' });
-            saveCertificateBlob(zip, `${session.team.teamCode}-certificates.zip`);
-          } else {
-            makePdf(memberName).save(`${safeMember}-certificate.pdf`);
-          }
-        }
-      } finally {
-        revoke();
-      }
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (cause instanceof ApiError && cause.status === 401) { logout(); return; }
-      if (cause instanceof ApiError && [403,404,409].includes(cause.status)) void refresh(session);
-      setCertError(cause instanceof TypeError ? 'Download interrupted. Check your connection and try again.' : cause instanceof Error ? cause.message : 'Certificate download failed. Please retry.');
-    } finally {
-      download.current = null;
-      setCertBusyKey(null);
-    }
-  }
-
   const report=data && !data.locked && !('reportPending' in data) ? data : null;
   const comparisons = Object.fromEntries(Object.entries(report?.winnerGap ?? {}).filter(([,axis]) => axis.observations === 3));
   const benchmark = !!report?.evaluationCount && report.totalTeams >= 3 && Object.keys(comparisons).length > 0;
@@ -511,11 +377,6 @@ export default function TeamScorecard() {
     {title:'Areas to improve',items:report.aiFeedback.marksCut, sources:report.aiFeedback.sources?.marksCut},
     {title:'Next steps',items:report.aiFeedback.nextSteps, sources:report.aiFeedback.sources?.nextSteps},
   ].filter(card=>card.items.some(item=>item.trim())) : [];
-  const certificateRecipients =
-    data && !data.locked && data.certificateTemplate
-      ? data.certificateTemplate.recipients?.map(r => r.name) ?? teamMembers(data.team?.members, data.team?.leaderName) ?? ['']
-      : [];
-
   return (
     <main className="hm-scorecard mx-auto min-h-dvh max-w-7xl px-3.5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8">
       <header className="sticky top-0 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#111111] bg-[#FAF9F5] py-3 sm:mb-5">
@@ -552,6 +413,7 @@ export default function TeamScorecard() {
           <LockKeyhole size={36} className="mx-auto text-[#111111]" />
           <h2 className="mt-5 text-xl font-semibold text-[#111111]">Results haven’t been published yet</h2>
           <p className="my-5 text-sm leading-6 text-muted">{data.message}</p>
+          <p className="mb-4 text-sm">Certificates are not released yet. Once the organizer finalizes results, each team member’s named certificate will appear here.</p>
           <button className="btn-primary" onClick={() => session && void refresh(session)}>
             Refresh results
           </button>
@@ -561,7 +423,7 @@ export default function TeamScorecard() {
           <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-secondary">
             <ShieldCheck size={15} className="text-emerald" />
             {data.hackathon?.name} · {data.team?.name ?? session.team.name}
-            <a href="#certificates" className="ml-auto underline">{certificateRecipients.length ? 'Certificates (' + certificateRecipients.length + ')' : 'Certificates'}</a>
+            <a href="#certificates" className="ml-auto underline">Certificates</a>
           </p>
 
           {'reportPending' in data ? <div className="notice">Your scorecard is being prepared. <button className="underline" onClick={()=>void refresh(session)}>Refresh results</button></div> :
@@ -716,75 +578,7 @@ export default function TeamScorecard() {
             )}
           </div></>}
 
-          <div id="certificates" className="scroll-mt-36" />
-          {(!data.certificateTemplate || !certificateRecipients.length)&&<div className="panel mt-5 p-4 text-sm">
-            <h2 className="font-semibold">Your Team Certificates</h2>
-            <p role="status">{data.certificateStatus?.message ?? 'Check with your organizer about certificate availability.'}</p>
-            <button className="btn mt-3" onClick={()=>session&&void refresh(session)} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh certificates'}</button>
-          </div>}
-          {data.certificateTemplate && certificateRecipients.length > 0 && (
-            <section className="panel mt-6 border-outline-strong p-7">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <Award className="text-[#111111]" size={20} />
-                    <h2 className="text-xl font-semibold text-[#111111]">Your Team Certificates</h2>
-                  </div>
-                  {!certificateRecipients.some(Boolean) && <p className="mt-1 text-sm text-muted">
-                    No individual names are recorded. A team-level certificate is available below.
-                  </p>}
-                </div>
-                {data.certificateStatus?.state==='correction' && <p>{data.certificateStatus.message}</p>}
-                {certificateRecipients.length>1 && (
-                  <button type="button" className="btn-primary min-h-[44px] w-full sm:w-auto" disabled={Boolean(certBusyKey)}
-                    onClick={() => { void downloadOfficialCertificate('', 'ZIP'); }}>
-                    <Download size={14} />
-                    {certBusyKey === ':ZIP' ? 'Preparing…' : 'Download All Team Certificates (ZIP)'}
-                  </button>
-                )}
-                {data.hackathon?.name && (
-                  <span className="text-xs text-muted" role="status">{certBusyKey ? 'Preparing download…' : certificateRecipients.length + ' available'}</span>
-                )}
-              </div>
-
-              <div className="mt-5 divide-y divide-outline rounded-control border border-outline bg-raised">
-                {certificateRecipients.map((member, index) => {
-                  const certificate = data.certificateTemplate?.recipients?.[index];
-                  const key = certificate?.id ?? member;
-                  return (
-                  <div key={key} role="group" aria-label={member || session.team.name} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                    <div>
-                      {member && <p className="font-semibold text-[#111111]">{member}</p>}
-                      <p className="text-xs text-secondary">{certificate?.type || 'Participation'} · Available</p>
-                      {certificate && <a className="text-xs underline"  href={'/verify/' + certificate.id} target="_blank" rel="noreferrer">Verify certificate · {certificate.id.slice(-10)}</a>}
-                    </div>
-                    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-                      <button
-                        type="button"
-                        disabled={Boolean(certBusyKey)}
-                        onClick={() => { void downloadOfficialCertificate(member, 'PNG', certificate?.id); }}
-                        className="btn min-h-[44px] w-full px-3.5 py-2 text-xs sm:min-h-9 sm:w-auto sm:py-1.5"
-                      >
-                        <Download size={14} />
-                        {certBusyKey === `${key}:PNG` ? 'Preparing…' : 'Download PNG'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(certBusyKey)}
-                        onClick={() => { void downloadOfficialCertificate(member, 'PDF', certificate?.id); }}
-                        className="btn-primary min-h-[44px] w-full px-4 py-2 text-xs sm:min-h-9 sm:w-auto sm:py-1.5"
-                      >
-                        <Download size={14} />
-                        {certBusyKey === `${key}:PDF` ? 'Preparing…' : 'Download official certificate (PDF)'}
-                      </button>
-                    </div>
-                  </div>
-                ); })}
-              </div>
-              {certError && <p role="alert" className="error mt-4">{certError}</p>}
-            </section>
-          )}
-
+          <TeamCertificates token={session.token} teamId={session.team.id} logout={logout}/>
           {/* Scorecard Summary Export (never labeled as a certificate) */}
           {!('reportPending' in data) && data.evaluationCount>0 && <section className="panel mt-6 p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">

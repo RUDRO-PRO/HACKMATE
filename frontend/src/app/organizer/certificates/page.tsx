@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ImageUp, UploadCloud, Check } from 'lucide-react';
 import { useDraft } from '@/lib/organizerState';
@@ -8,7 +8,7 @@ import {
   api,
   API_BASE,
   eventPath,
-  fetchAuthBlob,
+  logout,
   messageOf,
   useConsole,
   type CertificateField as Field,
@@ -18,6 +18,7 @@ import {
 import { CERTIFICATE_FIELD_LABELS as labels } from '@/lib/certificate';
 import { defaultCertificateFields, printWarning } from '@hackmate/shared/constants';
 import ConfirmationDialog from '@/components/ConfirmationDialog';
+import { asset } from '@/lib/certificateRenderer';
 import { Canvas } from './Canvas';
 import { Properties } from './Properties';
 import dynamic from 'next/dynamic';
@@ -55,7 +56,7 @@ async function rasterize(file: File) {
 function normalize(t?: CertificateTemplate | null): Field[] {
   if (!t) return [];
   return defaultCertificateFields(t.width).map(
-    (f) => t.fields.find((v) => v.key === f.key) ?? { ...f, enabled: false },
+    (f) => ({ ...f, ...(Array.isArray(t.fields) ? t.fields.find(v => v?.key === f.key) : undefined) }),
   );
 }
 export default function CertificatesPage() {
@@ -93,8 +94,8 @@ function Studio({ event }: { event: Hackathon }) {
     event.id,
     { base: dirty ? JSON.stringify(template) : '', fields: dirty ? fields : null },
     (saved) => {
-      if (template && saved.base === JSON.stringify(template) && saved.fields) {
-        setFields(saved.fields);
+      if (template && saved.base === JSON.stringify(template) && Array.isArray(saved.fields)) {
+        setFields(normalize({...template,fields:saved.fields}));
         setDirty(true);
       }
     },
@@ -105,6 +106,12 @@ function Studio({ event }: { event: Hackathon }) {
     const idAtStart = ++requestId.current;
     const next = await api<Manifest>(path);
     if (requestId.current !== idAtStart) return;
+    if (!next || !Array.isArray(next.rows)) throw new Error('The certificate roster is unavailable. Check the API deployment.');
+    next.rows = next.rows.filter(r=>r?.id && typeof r.name==='string' && r.name.trim() && typeof r.team==='string');
+    next.flags = Array.isArray(next.flags) ? next.flags.filter(f=>typeof f==='string') : [];
+    next.teams = Array.isArray(next.teams) ? next.teams.filter(t=>t?.id && typeof t.name==='string').map(t=>({
+      ...t,members:Array.isArray(t.members)?t.members.filter(n=>typeof n==='string'):[],
+    })) : [];
     setManifest(next);
     setRecipient((prev) => next.rows.find((r) => r.id === (id ?? prev))?.id ?? next.rows[0]?.id ?? '');
   }
@@ -116,7 +123,7 @@ function Studio({ event }: { event: Hackathon }) {
     const c = new AbortController();
     let url = '';
     setImage('');
-    void fetchAuthBlob(root + '/certificate-template/image', session.token, c.signal)
+    void asset(root + '/certificate-template/image', session.token, c.signal).then(r=>r.blob())
       .then((blob) => {
         if (!c.signal.aborted) {
           url = URL.createObjectURL(blob);
@@ -124,7 +131,7 @@ function Studio({ event }: { event: Hackathon }) {
         }
       })
       .catch((e) => {
-        if (!c.signal.aborted) setError(messageOf(e));
+        if (!c.signal.aborted) { if (e?.status===401) logout(); else setError(messageOf(e)); }
       });
     return () => {
       c.abort();
@@ -158,7 +165,6 @@ function Studio({ event }: { event: Hackathon }) {
     setDirty(JSON.stringify(next) !== JSON.stringify(normalize(template)));
     setCheck(undefined);
     setNotice('');
-    preview(undefined);
   }
   useEffect(() => {
     if (!dirty || draft.status === 'saved') return;
@@ -168,7 +174,6 @@ function Studio({ event }: { event: Hackathon }) {
   }, [dirty, draft.status]);
 
   function edit(key: Field['key'], patch: Partial<Field>) {
-    preview(undefined);
     setNotice('');
     setCheck(undefined);
     setDirty(true);
@@ -179,7 +184,7 @@ function Studio({ event }: { event: Hackathon }) {
   async function send(file: File, font = false, confirmation = '') {
     const result = await fetch(API_BASE + (font ? path + '/font' : root + '/certificate-template'), {
       method: 'POST',
-      body: file,
+      body: file, signal: AbortSignal.timeout(90000),
       headers: {
         Authorization: 'Bearer ' + session.token,
         'Content-Type': font ? 'application/octet-stream' : file.type,
@@ -187,16 +192,16 @@ function Studio({ event }: { event: Hackathon }) {
         'X-Upload-Key': encodeURIComponent(confirmation),
       },
     });
-    const json = await result.json();
+    if (result.status===401) logout();
+    const json = await result.json().catch(()=>({error:{message:'Upload failed. Check your connection and retry.'}}));
     if (!result.ok) throw new Error(json.error?.message ?? 'Upload failed.');
     return json.data;
   }
   async function upload(file: File, confirmation = '') {
-    if (file.size > 32 * 1024 * 1024) throw new Error('Choose a file up to 32 MB.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Choose a file up to 5 MB.');
     const artwork = await rasterize(file);
     if (artwork.size > 32 * 1024 * 1024) throw new Error('Rendered artwork exceeds the 32 MB limit.');
     const saved: CertificateTemplate = await send(artwork, false, confirmation);
-    preview(undefined);
     layoutVersion.current = saved.layoutVersion;
     resetHistory();
     setFields(normalize(saved));
@@ -212,36 +217,25 @@ function Studio({ event }: { event: Hackathon }) {
     else void run(() => upload(file));
   }
 
-  const [tab, setTab] = useState('Editor');
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (!expanded) return;
-    function restore(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setExpanded(false);
-    }
-    document.addEventListener('keydown', restore);
-    return () => document.removeEventListener('keydown', restore);
-  }, [expanded]);
-  const [suggestion, preview] = useState<Partial<Field>>();
-  const [query, setQuery] = useState('');
   type Preflight = { missing: string[]; overflow: string[]; glyphReview?: string[] };
   const [check, setCheck] = useState<Preflight>();
   const [failure, setFailure] = useState('');
   const [retry, recheck] = useState(0);
   useEffect(() => {
-    if (tab !== 'Generation & release' || !template || dirty || !manifest) return;
+    if (!template || dirty || !manifest) return;
     const ctrl = new AbortController();
     setCheck(undefined);
     setFailure('');
     api<Preflight>(path + '/preflight', { signal: ctrl.signal })
       .then((result) => {
+        if (!Array.isArray(result?.missing) || !Array.isArray(result.overflow)) throw new Error('Could not verify this layout.');
         if (!ctrl.signal.aborted) setCheck(result);
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) setFailure(messageOf(e));
       });
     return () => ctrl.abort();
-  }, [tab, manifest, path, dirty, template, retry]);
+  }, [manifest, path, dirty, template, retry]);
   const [reissueLayout,setReissueLayout]=useState(false);
   async function saveLayout(confirmation?:string){
     const saved=await api<CertificateTemplate>(root+'/certificate-template/layout',{method:'PATCH',body:{fields,confirmation,layoutVersion:layoutVersion.current}});
@@ -264,211 +258,121 @@ function Studio({ event }: { event: Hackathon }) {
       },
     });
     await refreshEvents(event.id);
+    await refresh();
   }
-  const rows = useMemo(()=>manifest?.rows ?? [],[manifest]);
-  const teams = useMemo(()=>[...new Map(rows.map((r) => [r.teamId, r])).values()],[rows]);
-  const current = rows.find((r) => r.id === recipient);
-  const named = useMemo(()=>rows
-    .filter((r) => r.name)
-    .sort((a, b) => Array.from(a.name).length - Array.from(b.name).length),[rows]);
-  const field = fields.find((f) => f.key === selected);
-
-  const shown = useMemo(()=>rows.filter((row) =>
-    (row.name + ' ' + row.team + ' ' + row.code).toLowerCase().includes(query.toLowerCase()),
-  ),[rows,query]);
-  const flags = manifest?.flags ?? [];
-  const overflow = new Set(check?.overflow);
-  const glyphReview = new Set(check?.glyphReview);
-  const groups = [
-    {
-      label: 'Missing or invalid names',
-      items: flags.filter((s) => / · (No registered names|Invalid participant name)$/.test(s)),
-      route: 'setup',
-      hint: 'Check roster names and team fallback eligibility.',
-    },
-    {
-      label: 'Evaluation required',
-      items: flags.filter((s) => s.endsWith(' · Evaluation required')),
-      route: 'leaderboard',
-      hint: 'Review coverage or change eligibility in Participants.',
-    },
-    {
-      label: 'Excluded participants',
-      items: flags.filter(
-        (s) => !/ · (No registered names|Invalid participant name|Evaluation required)$/.test(s),
-      ),
-      route: 'setup',
-      hint: 'Check attendance and participant eligibility.',
-    },
-    {
-      label: 'Below minimum size',
-      items: rows.filter((row) => overflow.has(row.id)).map((r) => r.team + ' · ' + r.name),
-      hint: 'Enlarge the name box or adjust the minimum.',
-    },
-    {
-      label: 'Check lettering',
-      items: rows.filter(row => glyphReview.has(row.id)).map(r => r.team + ' · ' + r.name),
-      hint: 'These names contain characters outside the bundled font range. Check the PDF preview or upload a font that supports them.',
-    },
-    {
-      label: 'Missing typeface',
-      items: check?.missing ?? [],
-      hint: 'Upload the custom font or select a bundled family.',
-    },
-  ];
-  const blocked = dirty || !check || !!check.missing.length || !rows.length;
-  const source = (
-    <section className="hm-preview-source grid gap-3 text-sm sm:grid-cols-2">
-      {current ? (
-        <>
-          <label className="block">
-            Preview team
-            <select
-              value={current.teamId}
-              onChange={(e) => setRecipient(rows.find((r) => r.teamId === e.target.value)!.id)}
-            >
-              {teams.map((r) => (
-                <option key={r.teamId} value={r.teamId}>
-                  {r.team}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            Team Member
-            <select
-              value={current.name}
-              onChange={(e) =>
-                setRecipient(rows.find((r) => r.teamId === current.teamId && r.name === e.target.value)!.id)
-              }
-            >
-              {rows
-                .filter((r) => r.teamId === current.teamId)
-                .map((r) => (
-                  <option key={r.id} value={r.name}>
-                    {r.name || 'Team only'}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {!!named.length && (
-            <div className="flex flex-wrap gap-2 sm:col-span-2">
-              <button className="btn flex-1" onClick={() => setRecipient(named[0]!.id)}>
-                Shortest Name
-              </button>
-              <button className="btn flex-1" onClick={() => setRecipient(named[named.length - 1]!.id)}>
-                Longest Name
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <Link href="/organizer/setup">Check the eligible roster in Setup &amp; Teams</Link>
-      )}
-    </section>
-  );
-  const artwork=(
-        <section className="hm-artwork panel flex flex-wrap items-center gap-2 p-3">
-          {template && image && (
-            <img
-              className="h-14 w-20 rounded border border-outline bg-white object-contain"
-              alt=""
-              src={image}
-            />
-          )}
-          <div className="min-w-0 flex-1 basis-56 text-xs">
-            {template ? (
-              <>
-                <p className="font-semibold text-[#111111]">
-                  {template.originalName} · {template.width}×{template.height} px
-                </p>
-                <p className="mt-1 text-[#57534E]">
-                  {template.contentType.slice(6).toUpperCase()} ·{' '}
-                  {template.width === template.height
-                    ? 'Square'
-                    : template.width > template.height
-                      ? 'Landscape'
-                      : 'Portrait'}{' '}
-                  ·{' '}
-                  {printWarning(template.width, template.height)
-                    ? 'Low resolution. Upscaling cannot restore missing detail.'
-                    : 'Standard print resolution'}
-                </p>
-              </>
-            ) : (
-              <>
-                <h2 className="font-display text-lg">1 · Upload a blank certificate template</h2>
-                <p className="mt-1 text-xs text-secondary">
-                  PNG, JPEG or single-page PDF · Up to 32 MB · PDFs import at 300 DPI
-                </p>
-              </>
-            )}
+  const rows = manifest?.rows ?? [];
+  const current = rows.find(row=>row.id===recipient) ?? rows[0];
+  const field = fields.find(f=>f.key===selected) ?? fields[0];
+  const released = manifest?.released ?? !!event.certificatesReleased;
+  const teams = manifest?.teams?.length ?? new Set(rows.map(row=>row.teamId)).size;
+  const blocked = !template || !manifest || dirty || !rows.length || !check || !!check.missing.length ||
+    !fields.some(f=>f.enabled && f.key==='participantName') || event.status!=='published';
+  const card = 'min-w-0 rounded-xl border-2 border-[#111111] bg-white shadow-[4px_4px_0px_#111111]';
+  const button = 'inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] px-3 py-2 text-xs font-extrabold shadow-[2px_2px_0_#111111] disabled:opacity-50';
+  const reset = () => {
+    const defaults = defaultCertificateFields(template?.width);
+    setUndo(prev=>[...prev.slice(-39),fields]);
+    setRedo([]); setDirty(true); setCheck(undefined);
+    setFields(fields.map(f=>{
+      const original=defaults.find(d=>d.key===f.key);
+      return original ? {...f,xPercent:original.xPercent,yPercent:original.yPercent} : f;
+    }));
+  };
+  const reload = () => void run(async()=>{ await refreshEvents(event.id); await refresh(); bump(v=>v+1); recheck(v=>v+1); });
+  return (
+    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 bg-[#FAF9F5] px-4 py-5 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_360px] lg:px-6" style={{fontFeatureSettings:'"zero" 0'}}>
+      <section className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><p className="text-[11px] font-bold uppercase tracking-widest text-[#57534E]">05 / Awards &amp; Certs</p>
+            <h1 className="text-2xl font-extrabold tracking-tight">Certificate Studio</h1></div>
+          {template && <div className="flex gap-2">
+            <button className={button+' bg-white'} disabled={!undo.length||busy} onClick={()=>moveHistory(true)}>Undo</button>
+            <button className={button+' bg-white'} disabled={!redo.length||busy} onClick={()=>moveHistory(false)}>Redo</button>
+          </div>}
+        </div>
+        {(error||failure) && <div role="alert" className={card+' flex items-center justify-between gap-2 p-3 text-sm'}>
+          <span>{error||failure}</span><button className={button} onClick={reload}>Retry</button></div>}
+        {notice && <p role="status" className="text-sm font-bold text-[#15803D]">{notice}</p>}
+        <input ref={input} type="file" className="hidden" aria-label="Upload certificate template" accept="image/png,image/jpeg,image/webp,application/pdf"
+          onChange={e=>{choose(e.target.files?.[0]);e.target.value='';}}/>
+        <div className={card+' overflow-hidden'} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();choose(e.dataTransfer.files[0]);}}>
+          <div className="flex flex-wrap items-end gap-3 border-b-2 border-[#111111] p-4">
+            <label className="min-w-0 flex-1 basis-56 text-xs font-bold">Preview as
+              <select className="mt-1 block w-full truncate rounded-lg border-2 border-[#111111] bg-white p-2 text-sm"
+                value={current?.id ?? ''} disabled={!rows.length} onChange={e=>setRecipient(e.target.value)}>
+                {!rows.length && <option value="">{manifest?'No eligible named participants':'Loading roster…'}</option>}
+                {rows.map(row=><option value={row.id} key={row.id}>{row.team} — {row.name}</option>)}
+              </select>
+            </label>
+            <button className={button+' min-h-10 bg-[#F15A14]'} disabled={busy} onClick={()=>input.current?.click()}>
+              <ImageUp size={16}/>{template?'Replace Template':'Upload Template'}</button>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <input
-              ref={input}
-              aria-label="Certificate artwork"
-              className="sr-only"
-              type="file"
-              accept="image/png,image/jpeg,application/pdf"
-              onChange={(e) => {
-                choose(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
-            <button disabled={busy} className="btn" onClick={() => input.current?.click()}>
-              <ImageUp size={16} />
-              {template ? 'Replace Template' : 'Upload template'}
-            </button>
-            {template && (
-              <button disabled={busy} className="btn" onClick={() => setRemove(true)}>
-                Delete
-              </button>
-            )}
+          {!template ? <button className="m-5 flex min-h-72 w-[calc(100%-2.5rem)] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#111111] bg-[#FAF9F5] p-6 text-center"
+              disabled={busy} onClick={()=>input.current?.click()}>
+            <UploadCloud size={36}/><strong className="text-lg">{busy?'Uploading…':'Drop certificate artwork here'}</strong>
+            <span className="text-sm text-[#57534E]">PNG, JPEG, WebP or a single-page PDF · up to 5 MB</span></button>
+            : field && image ? <Canvas path={path} token={session.token} recipient={current} id={current?.id??''} name={current?.name??''}
+              revision={event.id+'-'+version} fields={fields} template={template} image={image} selected={field}
+              select={setSelected} edit={edit} reset={reset} dragState={moving=>{dragging.current=moving;}}/>
+            : <p className="p-6 text-sm">{error?'Artwork unavailable.':'Loading artwork…'}</p>}
+        </div>
+        {template && <div className="flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
+          <span className="min-w-0 truncate">{template.originalName} · {template.width} × {template.height} px</span>
+          {printWarning(template.width,template.height) && <span>Low resolution for print</span>}
+          <button className="ml-auto font-bold underline" onClick={()=>setRemove(true)}>Delete template</button>
+        </div>}
+        {manifest && <details className={card+' p-4 text-sm'}>
+          <summary className="cursor-pointer font-bold">Roster &amp; eligibility · {manifest.missingMembers ?? 0} teams missing names</summary>
+          <div className="my-3 max-h-60 space-y-2 overflow-auto">
+            {manifest.teams?.map(t=><p key={t.id}><strong>{t.name}</strong> · {t.members.join(', ') || 'No names recorded'}</p>)}
+            {manifest.flags.map((flag,i)=><p key={i} className="text-[#57534E]">{flag}</p>)}
+          </div>
+          <label className="flex items-center gap-2"><input type="checkbox" disabled={busy||!template} checked={!!event.requireEvaluation}
+            onChange={e=>void run(()=>policy({requireEvaluation:e.target.checked}))}/> Require an evaluation</label>
+        </details>}
+        {manifest && template && <details className={card+' p-4 text-sm'}>
+          <summary className="cursor-pointer font-bold">Batch downloads &amp; reissue</summary>
+          <Delivery path={path} manifest={manifest} current={current} dirty={dirty} refresh={refresh}/>
+        </details>}
+      </section>
+      <aside className="min-w-0 space-y-5 lg:sticky lg:top-4">
+        <section className={card+' space-y-3 p-4'}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold">Finalize &amp; Release</h2>
+            <span className={'rounded-full border border-[#111111] px-2 py-1 text-[10px] font-bold '+(released?'bg-[#F0FDF4] text-[#15803D]':'bg-[#FAF9F5]')}>
+              {released?'RELEASED TO TEAMS':'DRAFT'}</span>
+          </div>
+          <p className="text-sm font-semibold">{manifest ? teams+' teams · '+rows.length+' named participants ready' : 'Loading eligibility…'}</p>
+          <button className={button+' w-full bg-[#F15A14]'} disabled={!template||busy||(!dirty&&!!manifest?.layoutSaved)}
+            onClick={()=>manifest?.issued ? setReissueLayout(true) : void run(()=>saveLayout())}><Check size={15}/>Save Layout</button>
+          <button className={button+' min-h-11 w-full '+(released?'bg-white':'bg-[#15803D] text-white')}
+            disabled={busy||(!released && blocked)} onClick={()=>void run(()=>policy({certificatesReleased:!released}))}>
+            {released?'Released · Unrelease':'Finalize & Release Certificates'}</button>
+          <div className="space-y-1 text-xs leading-5 text-[#57534E]">
+            {!released && event.status!=='published' && <Link className="block font-bold underline" href="/organizer/leaderboard">Publish results in 04 Ranking before release →</Link>}
+            {!rows.length && manifest && <Link href="/organizer/setup" className="block underline">Add participant names to the roster →</Link>}
+            {dirty && <p>Save your layout to apply these changes. {draft.status==='saved'?'Draft backed up.':''}</p>}
+            {!!check?.missing.length && <p>Upload the missing custom font or select another typeface.</p>}
+            {!!check?.overflow.length && <p>{check.overflow.length} names need smaller text to fit. Review the preview before release.</p>}
+            {!!check?.glyphReview?.length && <p>Review special characters in {check.glyphReview.length} names.</p>}
           </div>
         </section>
-  );
-  return (
-    <div className="hm-studio space-y-4 bg-[#FAF9F5] text-[#111111]" data-expanded={expanded && !!template && tab === 'Editor'}>
-      {template && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="hm-segment">
-            {['Editor', 'Participants', 'Generation & release'].map((t) => (
-              <button
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => {
-                  setCheck(undefined);
-                  setExpanded(false);
-                  setTab(t);
-                  setQuery('');
-                  preview(undefined);
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          <span className="text-xs text-secondary">
-            {manifest
-              ? 'Eligible · ' + teams.length +
-                ' teams · ' +
-                named.length +
-                ' member certificates' +
-                (rows.length > named.length ? ' · ' + (rows.length - named.length) + ' team fallbacks' : '')
-              : 'Checking eligibility…'}
-          </span>
-          {tab === 'Editor' && (
-            <button type="button" className="btn expand-editor" aria-expanded={expanded}
-              onClick={() => setExpanded(value => !value)}>
-              {expanded ? 'Exit full view' : 'Expand editor'}
-            </button>
-          )}
-        </div>
-      )}
-      {(!template || (tab==='Editor' && !image)) && (
-        artwork
-      )}
+        <section className={card+' space-y-3 p-4'}>
+          <h2 className="font-extrabold">Fields &amp; Text Formatting</h2>
+          {!template && <p className="text-sm text-[#57534E]">Upload artwork to place names and awards.</p>}
+          <fieldset disabled={busy} className="min-w-0 space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {fields.map(f=><div key={f.key} className={'inline-flex items-center gap-1.5 rounded-full border-2 border-[#111111] px-2.5 py-1 text-xs font-bold '+(selected===f.key?'bg-[#F15A14]':'bg-white')}>
+                <input type="checkbox" aria-label={labels[f.key]} className="accent-[#111111]" checked={f.enabled}
+                  disabled={f.key==='participantName' && f.enabled} onChange={e=>{setSelected(f.key);edit(f.key,{enabled:e.target.checked});}}/>
+                <button aria-pressed={selected===f.key} onClick={()=>{setSelected(f.key);if(!f.enabled)edit(f.key,{enabled:true});}}>{labels[f.key]}</button>
+              </div>)}
+            </div>
+            {field && template && <Properties key={field.key} path={path} height={template.height} field={field} edit={patch=>edit(field.key,patch)}
+              font={manifest?.font} upload={file=>void run(async()=>{await send(file,true); bump(n=>n+1); await refresh(); edit(field.key,{fontFamily:'Custom'});})}/>}
+          </fieldset>
+        </section>
+      </aside>
       {reissueLayout && <ConfirmationDialog title="Save and reissue" exact={event.name}
         description="This layout replaces issued certificates. Existing verification links will stop working and participants will receive new IDs."
         close={()=>setReissueLayout(false)} confirm={({confirmation})=>saveLayout(confirmation)}/>}
@@ -495,319 +399,6 @@ function Studio({ event }: { event: Hackathon }) {
             await refresh();
           }}
         />
-      )}
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="notice">
-          {notice}
-        </p>
-      )}
-      {!template ? (
-        <button
-          className="panel flex w-full flex-col items-center gap-3 border-dashed py-20"
-          disabled={busy}
-          onClick={() => input.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            choose(e.dataTransfer.files[0]);
-          }}
-        >
-          <UploadCloud size={38} />
-          {busy ? 'Importing artwork…' : 'Drop your blank certificate here or browse'}
-        </button>
-      ) : (
-        <>
-          {tab === 'Editor' ? (
-            <fieldset
-              disabled={busy}
-              className="hm-editor grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_300px]"
-            >
-              <div className="min-w-0 space-y-3">
-                <section className="hm-desk panel p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div role="status" className="mr-auto text-xs text-secondary">
-                      {busy ? 'Saving…' : dirty ? 'Unsaved layout · draft ' : manifest?.layoutSaved ? 'Layout saved' : 'Template uploaded · Default layout'}
-                      {dirty &&
-                        (draft.status === 'failed' ? (
-                          <button onClick={draft.retry}>Not saved — retry</button>
-                        ) : draft.status === 'conflict' ? (
-                          'Draft changed on another device'
-                        ) : draft.status === 'saved' ? (
-                          'saved'
-                        ) : (
-                          'saving…'
-                        ))}
-                      {dirty && <p>Save the layout to apply edits to downloads.</p>}
-                    </div>
-                    <button className="btn text-xs" disabled={!undo.length || !!suggestion} onClick={() => moveHistory(true)}>Undo</button>
-                    <button className="btn text-xs" disabled={!redo.length || !!suggestion} onClick={() => moveHistory(false)}>Redo</button>
-                    <button
-                      className="btn-primary"
-                      disabled={!!suggestion || busy || draft.status === 'conflict'}
-                      onClick={() => manifest?.issued ? setReissueLayout(true) : void run(()=>saveLayout())}
-                    >
-                      <Check size={16} /> Save Certificate Layout
-                    </button>
-                  </div>
-
-                  {suggestion && (
-                    <p className="mt-2 text-xs">
-                      Style preview only · Apply or cancel in Suggested Text Style.
-                    </p>
-                  )}
-                  {field && (
-                    <Canvas
-                      path={path}
-                      token={session.token}
-                      id={recipient}
-                      name={current?.name ?? ''}
-                      fields={
-                        suggestion
-                          ? fields.map((f) => (f.key === selected ? { ...f, ...suggestion } : f))
-                          : fields
-                      }
-                      template={template}
-                      image={image}
-                      selected={field}
-                      select={(key) => {
-                        preview(undefined);
-                        setSelected(key);
-                      }}
-                      edit={edit}
-                    dragState={(moving) => { dragging.current = moving; }}
-                    />
-                  )}
-
-                  <p className="mb-3 text-xs text-muted">
-                    Drag to move · Resize from the corner · Arrow keys for precise changes
-                  </p>
-                </section>
-              </div>
-              <aside className="hm-inspector neo-card-flat min-w-0 space-y-3" aria-label="Certificate settings" tabIndex={0}>
-                {image && artwork}
-                <button type="button" className="btn-primary w-full" onClick={()=>{setCheck(undefined);preview(undefined);setQuery('');setTab('Generation & release')}}>Generation &amp; release →</button>
-                <div className="panel p-3">{source}</div>
-                {field && (
-                  <Properties
-                    key={field.key + version}
-                    path={path}
-                    suggestion={suggestion}
-                    preview={preview}
-                    image={image}
-                    height={template.height}
-                    field={field}
-                    edit={(patch) => edit(field.key, patch)}
-                    font={manifest?.font}
-                    upload={(file) =>
-                      void run(async () => {
-                        await send(file, true);
-                        await refresh();
-                        edit(field.key, { fontFamily: 'Custom', fontWeight: '400', italic:false });
-                      })
-                    }
-                  />
-                )}
-                <details className="panel p-4 text-xs">
-                  <summary className="cursor-pointer text-sm font-semibold">
-                    Advanced Fields (Optional)
-                  </summary>
-                  {fields.map((f) => (
-                    <div className="mt-2 flex items-center gap-2" key={f.key}>
-                      <input
-                        aria-label={labels[f.key]}
-                        type="checkbox"
-                        checked={f.enabled}
-                        onChange={(e) => {
-                          edit(f.key, { enabled: e.target.checked });
-                          setSelected(f.key);
-                        }}
-                      />
-                      <button
-                        className={
-                          'flex-1 py-1 text-left ' +
-                          (selected === f.key ? 'font-bold text-[#111111]' : 'text-[#57534E]')
-                        }
-                        onClick={() => {
-                          preview(undefined);
-                          setSelected(f.key);
-                        }}
-                      >
-                        {labels[f.key]}
-                      </button>
-                    </div>
-                  ))}
-                </details>
-              </aside>
-            </fieldset>
-          ) : tab === 'Participants' ? (
-            <section className="panel space-y-4 p-4 text-sm">
-              <h2 className="font-semibold">Eligibility &amp; roster</h2>
-              <fieldset disabled={busy} className="flex flex-wrap gap-4">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={event.requireNamedMember}
-                    onChange={(e) => void run(() => policy({ requireNamedMember: e.target.checked }))}
-                  />{' '}
-                  Named participants only
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={event.requireEvaluation}
-                    onChange={(e) => void run(() => policy({ requireEvaluation: e.target.checked }))}
-                  />{' '}
-                  Require an evaluated team
-                </label>
-              </fieldset>
-              <p className="text-secondary">
-                Absent, withdrawn and ineligible members are excluded. Changes apply immediately, including to
-                released certificates.
-              </p>
-              <Link className="btn" href="/organizer/setup">
-                Review missing names and edit roster
-              </Link>
-              <input
-                type="search"
-                aria-label="Search participants"
-                placeholder="Find a participant or team"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <p>
-                {shown.length} eligible records · {flags.length} roster issues in Generation &amp; release
-              </p>
-              {shown.map((row) => (
-                <div key={row.id} className="flex flex-wrap items-center gap-3 border-t border-outline pt-2">
-                  <span className="min-w-0 flex-1 break-words">
-                    {row.name || 'Team fallback'} · {row.team}
-                  </span>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      window.scrollTo({top:0});
-                      setRecipient(row.id);
-                      setTab('Editor');
-                    }}
-                  >
-                    Preview
-                  </button>
-                  {manifest?.released && row.name && (
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        window.scrollTo({top:0});
-                      setRecipient(row.id);
-                        setQuery('');
-                        setTab('Generation & release');
-                      }}
-                    >
-                      Correct &amp; reissue
-                    </button>
-                  )}
-                </div>
-              ))}
-            </section>
-          ) : (
-            <div className="space-y-3">
-              <section className="panel space-y-3 p-4 text-sm">
-                <h2 className="font-semibold">
-                  {manifest?.layoutSaved?'Layout configured':'Template uploaded · default layout'} · {manifest?.released ? 'Released' : 'Not released'}
-                </h2>
-                {dirty ? (
-                  <button className="btn" onClick={() => setTab('Editor')}>
-                    Return to editor and save your layout
-                  </button>
-                ) : failure ? (
-                  <button className="btn" onClick={() => recheck((n) => n + 1)}>
-                    {failure} · Retry
-                  </button>
-                ) : !check ? (
-                  <p role="status">Measuring names…</p>
-                ) : (
-                  <p>
-                    {rows.length} eligible · {check.overflow.length} below minimum · {check.missing.length}{' '}
-                    missing fonts
-                  </p>
-                )}
-                {!rows.length && (
-                  <button className="btn" onClick={() => setTab('Participants')}>
-                    Review participant eligibility
-                  </button>
-                )}
-                {flags.length > 0 || glyphReview.size || check?.overflow.length || check?.missing.length ? (
-                  <input
-                    type="search"
-                    aria-label="Filter issues"
-                    placeholder="Filter affected teams or names"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                ) : null}
-                {groups
-                  .filter((g) => g.items.length)
-                  .map((g) => (
-                    <details key={g.label} className="border-t border-outline pt-2">
-                      <summary>
-                        {g.label} · {g.items.length} ·{' '}
-                        {g.label === 'Missing typeface' ? 'Blocking' : g.route ? 'Roster' : 'Warning'}
-                      </summary>
-                      <p className="my-2 text-secondary">{g.hint}</p>
-                      {g.route ? (
-                        <Link className="underline" href={'/organizer/' + g.route}>
-                          Review {g.route}
-                        </Link>
-                      ) : (
-                        <button className="btn" onClick={() => setTab('Editor')}>
-                          Edit layout
-                        </button>
-                      )}
-                      <ul>
-                        {g.items
-                          .filter((x) => x.toLowerCase().includes(query.toLowerCase()))
-                          .map((item, i) => (
-                            <li className="mt-2 break-words" key={i}>
-                              {item}
-                            </li>
-                          ))}
-                      </ul>
-                    </details>
-                  ))}
-                {event.status === 'published' ? (
-                  <button
-                    className="btn-primary"
-                    disabled={busy || (!manifest?.released && blocked)}
-                    onClick={() => void run(() => policy({ certificatesReleased: !manifest?.released }))}
-                  >
-                    {manifest?.released ? 'Pause certificate access' : 'Release certificates'}
-                  </button>
-                ) : (
-                  <Link className="underline" href="/organizer/leaderboard#publication">
-                    Publish results to enable release
-                  </Link>
-                )}
-                <p className="text-secondary">
-                  {manifest?.released ? 'Teams can download their issued certificates. Pausing also suspends public verification.' : 'Review a PDF ZIP before release. Releasing enables team downloads and public verification.'}
-                </p>
-              </section>
-              {manifest?.released && <section className="panel p-4">{source}</section>}
-              {event.status==='published' && manifest && (
-                <Delivery
-                  path={path}
-                  manifest={manifest}
-                  current={current}
-                  dirty={dirty || !!check?.missing.length}
-                  refresh={refresh}
-                />
-              )}
-            </div>
-          )}
-        </>
       )}
     </div>
   );

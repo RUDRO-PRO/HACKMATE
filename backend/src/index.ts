@@ -34,7 +34,7 @@ origins.add('https://hackmate-tech.vercel.app');
 origins.add('http://localhost:3000');
 app.use(cors({
   credentials: true,
-  exposedHeaders: ['X-Session-Invalid'],
+  exposedHeaders: ['X-Session-Invalid', 'X-Font-Variant', 'X-Fit-Warning'],
   origin(origin, done) {
     const local = process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin ?? '');
     done(null, !!origin && (local || origins.has(origin)));

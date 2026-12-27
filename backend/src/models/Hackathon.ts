@@ -26,6 +26,7 @@ const certificateFieldSchema = new Schema({
   verticalAlign: { type: String, enum: ['top','middle','bottom'] },
   align: { type: String, enum: ['left', 'center', 'right'], default: 'center', required: true },
   awardText: String, fontFamily: String, widthPercent: Number, heightPercent: Number, maxFontSize: Number, minFontSize: Number,
+  uppercase: Boolean, fontSizePct: Number, label: String, id: String,
   letterSpacing: Number, italic: Boolean, lineHeight: Number,
   fontWeight: { type: String, enum: ['normal', 'bold', '400','500','600','700'], default: 'bold', required: true },
 }, { _id: false });
@@ -33,7 +34,7 @@ const certificateFieldSchema = new Schema({
 const certificateTemplateSchema = new Schema({
   edition: String, layoutSavedAt: Date,
   fileId: { type: Schema.Types.ObjectId, required: true },
-  contentType: { type: String, enum: ['image/png', 'image/jpeg'], required: true },
+  contentType: { type: String, enum: ['image/png', 'image/jpeg', 'image/webp'], required: true },
   originalName: { type: String, required: true, maxlength: 255 },
   width: { type: Number, required: true, min: 1, max: 20000 },
   height: { type: Number, required: true, min: 1, max: 20000 },
@@ -65,6 +66,7 @@ const hackathonSchema = new Schema({
   requireNamedMember: { type: Boolean, default: false },
   normalizationEnabled: { type: Boolean, default: false, required: true },
   autoEmailAt: { type: Date, default: null },
+  releasedAt: Date,
   certificatesReleased: { type: Boolean, default: false },
   certificateTemplate: { type: certificateTemplateSchema, default: null },
   teamSequence: { type: Number, default: 0, select: false },

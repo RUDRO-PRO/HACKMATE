@@ -10,8 +10,9 @@ export const MAX_TEMPLATE_BYTES = 32 * 1024 * 1024;
 export const certificateFieldKeySchema = z.enum(CERTIFICATE_FIELD_KEYS);
 
 export const certificateFieldSchema = z.object({
-  key: certificateFieldKeySchema,
+  key: certificateFieldKeySchema, id: certificateFieldKeySchema.optional(),
   enabled: z.boolean(),
+  uppercase: z.boolean().optional(), fontSizePct: z.number().positive().max(100).optional(), label: z.string().trim().max(80).optional(),
   awardText: z.string().trim().max(120).optional(),
   xPercent: z.number().min(0).max(100),
   yPercent: z.number().min(0).max(100),
@@ -73,7 +74,7 @@ function parseJpegDimensions(buf: Buffer): { width: number; height: number } | n
   return null;
 }
 
-export function inspectTemplateImage(buffer: Buffer): { contentType: 'image/png' | 'image/jpeg'; width: number; height: number } {
+export function inspectTemplateImage(buffer: Buffer): { contentType: 'image/png' | 'image/jpeg' | 'image/webp'; width: number; height: number } {
   if (!buffer.length || buffer.length > MAX_TEMPLATE_BYTES) {
     throw new ApiError(400, 'Certificate template image must be between 1 byte and 32 MB');
   }
@@ -81,13 +82,22 @@ export function inspectTemplateImage(buffer: Buffer): { contentType: 'image/png'
   if (png) return { contentType: 'image/png', ...png };
   const jpeg = parseJpegDimensions(buffer);
   if (jpeg) return { contentType: 'image/jpeg', ...jpeg };
-  throw new ApiError(400, 'Certificate template must be a valid PNG or JPEG image');
+  if (buffer.length >= 30 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP') {
+    const type = buffer.toString('ascii',12,16);
+    if (type === 'VP8X') return { contentType:'image/webp', width:buffer.readUIntLE(24,3)+1, height:buffer.readUIntLE(27,3)+1 };
+    if (type === 'VP8L') {
+      const bits = buffer.readUInt32LE(21);
+      return {contentType:'image/webp',width:(bits & 16383)+1,height:((bits >>> 14) & 16383)+1};
+    }
+    if (type === 'VP8 ') return {contentType:'image/webp',width:buffer.readUInt16LE(26)&16383,height:buffer.readUInt16LE(28)&16383};
+  }
+  throw new ApiError(400, 'Upload a valid PNG, JPEG or WebP image.');
 }
 
 export function serializeTemplateMetadata(template: {
   fileId?: unknown;
   layoutSavedAt?: Date | null | undefined;
-  contentType: 'image/png' | 'image/jpeg';
+  contentType: 'image/png' | 'image/jpeg' | 'image/webp';
   originalName: string;
   width: number;
   height: number;
@@ -107,7 +117,7 @@ export function serializeTemplateMetadata(template: {
 export function certificateRecipients(team: { _id: { toString(): string }; name: string; participants?: { fullName: string; status: string; isEligible: boolean }[] | null | undefined; members?: string[] | null | undefined; leaderName?: string | null | undefined }, fileId: string) {
   const names = team.participants?.length
     ? team.participants.filter(p => p.isEligible && p.status === 'active').map(p => p.fullName)
-    : teamMembers(team.members, team.leaderName ?? undefined) ?? [''];
+    : teamMembers(team.members, team.leaderName ?? undefined) ?? [];
   return names.map(name => {
     const tag = createHmac('sha256', process.env.TEAM_CREDENTIALS_KEY ?? jwtSecret())
       .update(JSON.stringify(['certificate-v1', team._id.toString(), fileId, team.name, name])).digest('hex').slice(0, 32);

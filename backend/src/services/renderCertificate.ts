@@ -73,6 +73,7 @@ export async function family(f: CertificateField, custom?: Buffer) {
 }
 
 export function fit(ctx: SKRSContext2D, f: CertificateField, text: string, w: number, h: number, face: string) {
+  if (f.uppercase) text = text.toUpperCase();
   const max = f.maxFontSize ?? f.fontSize;
   const min = Math.min(max, f.minFontSize ?? 6);
   ctx.textBaseline = 'alphabetic';

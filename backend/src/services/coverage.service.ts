@@ -8,32 +8,35 @@ import { ApiError } from '../middleware/auth.js';
 import { getRounds } from './rounds.service.js';
 import { evaluationTotal } from './scoring.service.js';
 
-// Project only coverage data. Never load scores, comments or credentials for the grid.
-export async function liveFloor(hackathonId: string, event: EventContext['event']) {
-  const round = event.activeRound ?? 1;
+// The organizer inspector needs score totals, never private comments or audio.
+export async function liveFloor(hackathonId: string, event: EventContext['event'], round = event.activeRound ?? 1) {
+  const rounds = getRounds(event);
+  const rubric = rounds.find(r => r.roundNumber === round);
+  if (!rubric) throw new ApiError(400, 'Choose a round in this event.');
   const target = Number.isInteger(event.targetJudgeCount) && event.targetJudgeCount > 0 ? event.targetJudgeCount : 1;
   const [teams, people, scores, notes] = await Promise.all([
     Team.find({ hackathonId, archivedAt: null }).select('name tableNumber teamCode members participants leaderName').lean(),
-    Judge.find({ hackathonId }).select('name email role verified revokedAt').sort({ name: 1 }).lean(),
-    Evaluation.find({ hackathonId }).select('teamId judgeId roundNumber updatedAt').lean(),
-    MentorNote.find({ hackathonId, roundNumber: round }).select('teamId mentorId').lean(),
+    Judge.find({ hackathonId }).select('name email role verified revokedAt checkedInAt').sort({ name: 1 }).lean(),
+    Evaluation.find({ hackathonId }).select('teamId judgeId roundNumber scores updatedAt').lean(),
+    MentorNote.find({ hackathonId, roundNumber: round }).select('teamId mentorId updatedAt').lean(),
   ]);
   const names = new Map(people.map(p => [String(p._id), p.name]));
   const active = new Set(teams.map(t => String(t._id)));
   const work = new Map<string, Set<string>>();
-  function record(id: string, team: string) {
+  const last = new Map<string, number>();
+  function record(id: string, team: string, at: Date) {
     const seen = work.get(id) ?? new Set<string>();
     seen.add(team);
     work.set(id, seen);
+    last.set(id, Math.max(last.get(id) ?? 0, at?.getTime() || 0));
   }
-  for (const note of notes) if (active.has(String(note.teamId))) record(String(note.mentorId), String(note.teamId));
+  for (const note of notes) if (active.has(String(note.teamId))) record(String(note.mentorId), String(note.teamId), note.updatedAt);
   const byTeam = groupBy(scores, s => String(s.teamId));
-  const rounds = getRounds(event);
   const incomplete = new Set<number>();
   const tables = teams.map(team => {
     const teamId = String(team._id);
     const submitted = new Map<number, Set<string>>();
-    const judges = new Map<string, { name: string; at: string | null }>();
+    const judges = new Map<string, { name: string; at: string | null; score: number | null }>();
     for (const score of byTeam.get(teamId) ?? []) {
       const number = score.roundNumber ?? 1;
       const id = String(score.judgeId);
@@ -41,22 +44,33 @@ export async function liveFloor(hackathonId: string, event: EventContext['event'
       ids.add(id);
       submitted.set(number, ids);
       if (number !== round) continue;
-      record(id, teamId);
-      judges.set(id, { name: names.get(id) ?? 'Former judge', at: score.updatedAt?.toJSON() ?? null });
+      record(id, teamId, score.updatedAt);
+      judges.set(id, { name: names.get(id) ?? 'Former judge', at: score.updatedAt?.toJSON() ?? null, score: evaluationTotal(score.scores, rubric) });
     }
     for (const r of rounds) if ((submitted.get(r.roundNumber)?.size ?? 0) < target) incomplete.add(r.roundNumber);
-    return { teamId, teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
-      members: activeNames(team), judges: [...judges.values()], judgeCount: judges.size };
+    const visits = [...judges.values()].sort((a,b) => (a.at ?? '').localeCompare(b.at ?? ''));
+    const evaluations = visits.map(j => ({ judgeName: j.name, timestamp: j.at, score: j.score }));
+    return { teamId, teamCode: team.teamCode, name: team.name, teamName: team.name, tableNumber: team.tableNumber,
+      members: activeNames(team), judges: visits, judgeCount: judges.size, judgedCount: judges.size, evaluations,
+      status: judges.size >= target ? 'done' : judges.size ? 'in_progress' : 'waiting', lastUpdatedAt: visits.at(-1)?.at ?? null };
   });
-  const staff = people.filter(p => p.verified && !p.revokedAt).map(p => ({
-    id: String(p._id), name: p.name, email: p.email, role: p.role ?? 'judge', count: work.get(String(p._id))?.size ?? 0,
-  }));
+  const recentActivity = tables.flatMap(t => t.evaluations.map((e,i) => ({
+    timestamp: e.timestamp, judgeName: e.judgeName, teamId: t.teamId, teamName: t.name, tableNumber: t.tableNumber, judgedCount: i + 1,
+  }))).filter(e => e.timestamp).sort((a,b) => b.timestamp!.localeCompare(a.timestamp!)).slice(0,4);
+  const staff = people.filter(p => p.verified && !p.revokedAt).map(p => {
+    const id = String(p._id);
+    const count = work.get(id)?.size ?? 0;
+    const time = Math.max(last.get(id) ?? 0, p.checkedInAt?.getTime() || 0);
+    return { id, name: p.name, email: p.email ?? '', role: p.role ?? 'judge', count, tablesScoredCount: count,
+      lastActiveAt: time ? new Date(time).toISOString() : null };
+  });
   const needsJudge = tables.filter(t => !t.judgeCount).length;
   const completed = tables.filter(t => t.judgeCount >= target).length;
   const incompleteRounds = rounds.map(r => r.roundNumber).filter(n => incomplete.has(n));
   const ready = teams.length > 0 && rounds.length > 0 && !incompleteRounds.length;
-  return { tables, staff, ready, incompleteRounds, totalTables: tables.length, needsJudge, completed,
-    inProgress: tables.length - needsJudge - completed, targetJudgesPerTeam: target };
+  const summary = { totalTables: tables.length, waiting: needsJudge, completed, inProgress: tables.length - needsJudge - completed };
+  return { tables, staff, staffPulse: staff, recentActivity, activeRound: event.activeRound ?? 1, roundNumber: round, rounds,
+    ready, incompleteRounds, summary, ...summary, needsJudge, targetJudgesPerTeam: target };
 }
 
 export async function floorCoverage(hackathonId: string, roundNumber: number | 'all', preloaded?: EventContext) {
@@ -76,8 +90,8 @@ export async function floorCoverage(hackathonId: string, roundNumber: number | '
     const judges = [...new Set(rows.map((e) => e.judgeId.toString()))];
     const checks = rounds.filter(r => roundNumber === 'all' || r.roundNumber === roundNumber).map(r => {
       const assigned = staff.filter(s => s.verified && !s.revokedAt && s.role !== 'mentor'
-        && (!s.assignedTeams.length || s.assignedTeams.includes(team._id.toString()))
-        && (!s.assignedRounds.length || s.assignedRounds.includes(r.roundNumber)));
+        && (!s.assignedTeams?.length || s.assignedTeams.includes(team._id.toString()))
+        && (!s.assignedRounds?.length || s.assignedRounds.includes(r.roundNumber)));
       const submitted = new Set(rows.filter(e => (e.roundNumber ?? 1) === r.roundNumber).map(e => String(e.judgeId)));
       return { round: r.roundNumber, submitted: submitted.size, assigned: assigned.length,
         pending: assigned.filter(s => !submitted.has(s.id)).map(s => s.name) };

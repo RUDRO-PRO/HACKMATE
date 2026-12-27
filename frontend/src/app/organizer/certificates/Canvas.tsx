@@ -1,17 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { API_BASE, type CertificateField as Field, type CertificateTemplate } from '@/lib/api';
+import { messageOf, type CertificateField as Field, type CertificateTemplate } from '@/lib/api';
 import { CERTIFICATE_FIELD_LABELS as labels } from '@/lib/certificate';
 
-export const box = (f: Field) => {
-  const w = f.widthPercent ?? 74,
-    h = f.heightPercent ?? 12;
-  return {
-    w,
-    h,
-    x: Math.max(0, Math.min(100 - w, f.xPercent - w / 2)),
-    y: Math.max(0, Math.min(100 - h, f.yPercent - h / 2)),
-  };
-};
+import { box, renderCertificate, certificateFile, filename, saveFile } from '@/lib/certificateRenderer';
+import type { Recipient } from './Delivery';
+export { box };
 
 export function Canvas({
   path,
@@ -24,8 +17,9 @@ export function Canvas({
   selected,
   select,
   edit,
-  dragState,
+  dragState, recipient, reset, revision,
 }: {
+  recipient: Recipient | undefined; reset: () => void; revision: string;
   path: string;
   token: string;
   id: string;
@@ -41,138 +35,57 @@ export function Canvas({
   const [clean, setClean] = useState(false);
   const [zoom, setZoom] = useState(0);
   const [guides, setGuides] = useState(true);
-  const [preview, setPreview] = useState('');
   const [hint, setHint] = useState('');
   const [retry, refresh] = useState(0);
-  const [pdfBusy, setPdfBusy] = useState(false);
-  const [pdfError, setPdfError] = useState('');
-  async function previewPdf() {
-    if (!id || pdfBusy) return;
-    setPdfBusy(true);
-    setPdfError('');
-    try {
-      const response = await fetch(API_BASE + path + '/preview', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fields, id, format: 'pdf' }),
-        signal: AbortSignal.timeout(60000),
-      });
-      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/pdf')) throw new Error();
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'certificate-preview.pdf';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch {
-      setPdfError('PDF preview failed. Check the connection and try again.');
-    } finally { setPdfBusy(false); }
-  }
+  const [ready, setReady] = useState(false);
+  const [source, setSource] = useState<HTMLImageElement>();
+  const output = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<{ f: Field; resize: boolean; x: number; y: number } | null>(null);
   useEffect(() => {
-    const c = new AbortController();
-    setPreview('');
-    if (!id) {
-      setHint('Choose an eligible participant to preview personalization.');
-      return;
-    }
-    setHint('Rendering…');
-    let url = '';
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(API_BASE + path + '/preview', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fields, id }),
-          signal: AbortSignal.any([c.signal, AbortSignal.timeout(60000)]),
-        });
-        if (!res.ok) throw new Error();
-        const blob = await res.blob();
-        if (c.signal.aborted) return;
-        url = URL.createObjectURL(blob);
-        setPreview(url);
-        setHint(res.headers.get('X-Fit-Warning') ?? '');
-      } catch {
-        if (!c.signal.aborted) setHint('Preview unavailable. Check the font and field values.');
-      }
-    }, 220);
-    return () => {
-      c.abort();
-      clearTimeout(timer);
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [fields, id, path, token, image, retry]);
-  return (
-    <>
-      <div className="hm-zoom my-3 flex flex-wrap items-center gap-x-2 gap-y-3 text-xs">
-        {[0, 50, 75, 100, 150, 200].map((z) => (
-          <button
-            key={z}
-            title={z ? 'Zoom to ' + z + '%' : 'Fit artwork to workspace'}
-            aria-pressed={z === zoom}
-            onClick={() => setZoom(z)}
-            className={
-              'min-h-10 min-w-10 rounded px-2 py-1.5 ' + (zoom === z ? 'border border-[#111111] bg-signal font-semibold text-[#111111]' : 'text-[#57534E] hover:bg-raised')
-            }
-          >
-            {z ? z + '%' : 'Fit'}
-          </button>
-        ))}
-        <button className="btn ml-auto px-2 text-xs" aria-pressed={clean} onClick={() => setClean(!clean)}>
-          {clean ? 'Edit fields' : 'Preview'}
-        </button>
-        <button type="button" className="btn text-xs" disabled={!preview || !id || pdfBusy} onClick={() => void previewPdf()}>
-          {pdfBusy ? 'Preparing…' : 'Preview PDF'}
-        </button>
-        {preview && !hint && (
-          <a className="mr-auto underline" href={preview} download="preview.png">
-            Save preview PNG
-          </a>
-        )}
-        <label>
-          <input
-            type="checkbox"
-            disabled={clean}
-            checked={!clean && guides}
-            onChange={(e) => setGuides(e.target.checked)}
-          />{' '}
-          Guides
-        </label>
-      </div>
-      {pdfError && <p role="alert" className="error">{pdfError}</p>}
-      <div role="region" aria-label="Certificate canvas" tabIndex={0} className={`hm-stage rounded-control border border-outline bg-raised ${zoom ? 'overflow-auto' : 'w-full aspect-[1.414/1] overflow-hidden lg:aspect-auto lg:overflow-auto'}`}>
-        <div
-          ref={stage}
-          className="relative mx-auto select-none bg-white"
-          style={{
-            aspectRatio: template.width + '/' + template.height,
-            width: zoom ? (template.width * zoom) / 100 : '100%',
-            maxWidth: zoom ? 'none' : 'calc(var(--art-height, 63vh) * ' + template.width / template.height + ')',
-          }}
-        >
-          {image && (
-            <img
-              alt="Certificate preview"
-              draggable={false}
-              src={preview || image}
-              className="absolute inset-0 h-full w-full object-contain"
-            />
-          )}
-          {guides && !clean && (
-            <>
-              <div className="pointer-events-none absolute inset-[5%] border border-dashed border-neutral-500/50" />
-              {[false, true].map((v) => (
-                <div
-                  key={String(v)}
-                  className={
-                    'pointer-events-none absolute border-dashed border-neutral-500/60 ' +
-                    (v ? 'left-1/2 h-full border-l' : 'top-1/2 w-full border-t')
-                  }
-                />
-              ))}
-            </>
-          )}
+    setSource(undefined);
+    if (!image) return;
+    const img = new Image();
+    img.onload = () => setSource(img);
+    img.onerror = () => setHint('The uploaded image could not be decoded.');
+    img.src = image;
+    return () => { img.onload = img.onerror = null; };
+  },[image,retry]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setReady(false);
+    if (!source || source.src !== image) return;
+    const frame = requestAnimationFrame(() => {
+      if (!output.current) return;
+      const values = recipient ? { ...recipient.values, participantName: name, teamName: recipient.team,
+        verificationId:id, qr:window.location.origin + '/verify/' + id } : {};
+      void renderCertificate(output.current,source,fields,values,path,token,revision,controller.signal)
+        .then(() => { if (!controller.signal.aborted) { setHint(''); setReady(true); } })
+        .catch(e => { if (!controller.signal.aborted) setHint(messageOf(e)); });
+    });
+    return () => { cancelAnimationFrame(frame); controller.abort(); };
+  },[source,image,recipient,fields,path,token,revision,id,name,retry]);
+  async function download(format:'png'|'pdf') {
+    if (!output.current || !recipient || !ready) return;
+    try { saveFile(await certificateFile(output.current,format),filename(recipient.team,name)+'.'+format); }
+    catch(e) { setHint(messageOf(e)); }
+  }
+  return <>
+    <div className="flex flex-wrap items-center gap-2 border-b-2 border-[#111111] px-4 py-2 text-xs font-bold">
+      {[0,75,100,150].map(z => <button key={z} className="rounded-md px-2 py-1 aria-pressed:bg-[#111111] aria-pressed:text-white"
+        onClick={()=>setZoom(z)} aria-pressed={zoom===z}>{z ? z+'%' : 'Fit'}</button>)}
+      <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={guides} onChange={()=>setGuides(!guides)}/> Guides</label>
+      <button className="rounded-md border-2 border-[#111111] px-2 py-1" onClick={()=>setClean(!clean)}>{clean?'Edit fields':'Preview'}</button>
+    </div>
+    <div role="region" aria-label="Certificate canvas" tabIndex={0}
+      className="max-h-[70vh] overflow-auto bg-[#FAF9F5] p-4 sm:p-7"
+      style={{backgroundImage:'url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%221%22 fill=%22%23D6D3D1%22/%3E%3C/svg%3E")'}}>
+      <div ref={stage} className="relative mx-auto select-none bg-white shadow-[0_0_0_1px_#111111,4px_4px_0_#111111]"
+        style={{ aspectRatio:template.width+'/'+template.height,width:zoom ? template.width*zoom/100 : '100%',
+          maxWidth:zoom?'none':(62*template.width/template.height)+'vh' }}>
+        <canvas ref={output} aria-label="Certificate preview" className="absolute inset-0 size-full"/>
+        {guides && !clean && Math.abs(selected.xPercent-50)<0.1 &&
+          <div className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-dashed border-[#F15A14]"/>}
           {!clean &&
             fields
               .filter((f) => f.enabled)
@@ -187,7 +100,7 @@ export function Canvas({
                     style={{ left: x + '%', top: y + '%', width: w + '%', height: h + '%' }}
                     className={
                       'absolute touch-none cursor-move hover:ring-1 hover:ring-neutral-500 ' +
-                      (chosen ? 'ring-2 ring-signal outline outline-1 outline-black' : '')
+                      (chosen ? 'z-10 ring-2 ring-[#F15A14] outline outline-1 outline-black' : '')
                     }
                     onKeyDown={(e) => {
                       if (!e.key.startsWith('Arrow')) return;
@@ -251,16 +164,13 @@ export function Canvas({
                   </button>
                 );
               })}
-        </div>
       </div>
-      <div className="mt-2 text-xs text-secondary" role="status">
-        {hint}{' '}
-        {hint.startsWith('Preview') && (
-          <button className="underline" onClick={() => refresh((v) => v + 1)}>
-            Retry
-          </button>
-        )}
-      </div>
-    </>
-  );
+    </div>
+    <div className="flex flex-wrap items-center gap-2 border-t-2 border-[#111111] p-3">
+      {(['png','pdf'] as const).map(format => <button key={format} className="btn text-xs" disabled={!ready || !name}
+        onClick={()=>void download(format)}>Download Test {format.toUpperCase()}</button>)}
+      <button className="ml-auto text-xs font-bold underline underline-offset-4" onClick={reset}>Reset Positions</button>
+    </div>
+    {hint && <p role="alert" className="error m-3">{hint} <button className="underline" onClick={()=>refresh(v=>v+1)}>Retry</button></p>}
+  </>;
 }

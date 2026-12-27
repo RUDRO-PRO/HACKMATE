@@ -37,6 +37,7 @@ export type CertificateFieldKey = typeof CERTIFICATE_FIELD_KEYS[number];
 
 export interface CertificateField {
   key: CertificateFieldKey;
+  id?: string;
   enabled: boolean;
   xPercent: number;
   yPercent: number;
@@ -48,12 +49,13 @@ export interface CertificateField {
   fontWeight: 'normal' | 'bold' | '400' | '500' | '600' | '700';
   awardText?: string;
   widthPercent?: number; heightPercent?: number; maxFontSize?: number; minFontSize?: number;
+  uppercase?: boolean; fontSizePct?: number; label?: string;
   italic?: boolean; lineHeight?: number; letterSpacing?: number;
 }
 
 export interface CertificateTemplate {
   layoutVersion?: string;
-  contentType: 'image/png' | 'image/jpeg';
+  contentType: 'image/png' | 'image/jpeg' | 'image/webp';
   originalName: string;
   width: number;
   height: number;
@@ -134,6 +136,8 @@ export interface StaffRoundStats {
 }
 
 export interface StaffMember {
+  status?: string;
+  lastActiveAt?: string | null;
   lifecycle: string;
   organization?: string;
   pin?: string | null;
@@ -166,6 +170,7 @@ export interface CreatedStaff {
   expertise: string[];
   verified: boolean;
   pin: string;
+  message?: string;
   emailStatus: 'sent' | 'failed' | 'disabled';
 }
 
@@ -351,7 +356,7 @@ export interface MyEvaluation {
   updatedAt: string;
 }
 
-export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000').replace(/\/$/, '');
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000').trim().replace(/\/+$/, '').replace(/\/api$/i, '');
 const sessionKey = `hackmate.organizer:${API_BASE}`;
 const staffSessionKey = `hackmate.staff:${API_BASE}`;
 export const activeKey = (id: string): string => `hackmate.active:${API_BASE}:${id}`;

@@ -3,7 +3,7 @@ import { Schema, model } from 'mongoose';
 const judgeSchema = new Schema({
   hackathonId: { type: Schema.Types.ObjectId, ref: 'Hackathon', required: true },
   name: { type: String, required: true, trim: true },
-  email: { type: String, required: true, lowercase: true, trim: true },
+  email: { type: String, default: '', lowercase: true, trim: true },
   organization: String,
   pinEncrypted: { type: String, select: false },
   checkedInAt: Date,
@@ -19,7 +19,7 @@ const judgeSchema = new Schema({
   revokedAt: { type: Date, default: null },
   verified: { type: Boolean, default: false, required: true },
 }, { timestamps: true, autoIndex: false });
-judgeSchema.index({ hackathonId: 1, email: 1, role: 1 }, { unique: true });
+judgeSchema.index({ hackathonId: 1, email: 1, role: 1 }, { name: 'unique_staff_email_role', unique: true, partialFilterExpression: { email: { $gt: '' } } });
 judgeSchema.index({ email: 1, verified: 1, revokedAt: 1 });
 judgeSchema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'pinHash'); Reflect.deleteProperty(ret, 'pinEncrypted'); return ret; } });
 

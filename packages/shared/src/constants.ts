@@ -5,6 +5,17 @@ export const CERTIFICATE_FIELD_KEYS = [
   'participantName', 'teamName', 'eventName', 'rank', 'projectTitle', 'problemStatement', 'track', 'date', 'award', 'verificationId', 'qr',
 ] as const;
 
+export const CERTIFICATE_FIELD_LABELS: Record<typeof CERTIFICATE_FIELD_KEYS[number], string> = {
+  participantName: 'Participant Name',
+  teamName: 'Team Name',
+  eventName: 'Event Name',
+  rank: 'Rank / Percentile',
+  projectTitle: 'Project Title',
+  problemStatement: 'Problem Statement',
+  track: 'Track',
+  date: 'Event Date', award: 'Award / Category', verificationId: 'Verification ID', qr: 'Verification QR Code',
+};
+
 export function defaultCertificateFields(baseWidth = 1600) {
   const scale = Math.max(0.6, Math.min(2.5, baseWidth / 1600));
   const px = (v: number) => Math.round(v * scale);
@@ -29,7 +40,7 @@ export function defaultCertificateFields(baseWidth = 1600) {
 
 export const certificateFonts = {
   Elegant: ['Playfair Display', 'Cormorant Garamond'], Traditional: ['Libre Baskerville', 'Cinzel'],
-  Modern: ['Inter', 'Montserrat'], Handwritten: ['Great Vibes', 'Allura'], Professional: ['Roboto', 'Lora'],
+  Modern: ['Space Grotesk', 'Plus Jakarta Sans', 'Inter', 'Montserrat', 'IBM Plex Mono'], Handwritten: ['Great Vibes', 'Allura'], Professional: ['Roboto', 'Lora'],
 };
 export function printWarning(width: number, height: number) {
   return Math.max(width,height) < 1500 || Math.min(width,height) < 1050;

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, fetchAuthBlob, messageOf, useConsole } from '@/lib/api';
 import ConfirmationDialog from '@/components/ConfirmationDialog';
 
-export type Recipient = { id: string; name: string; team: string; teamId: string; code: string };
-export type Manifest = { rows: Recipient[]; flags: string[]; layoutSaved?: boolean; issued: boolean; released: boolean; font?: string };
+export type Recipient = { values?: import('@/lib/certificateRenderer').Values; id: string; name: string; team: string; teamId: string; code: string };
+export type Manifest = { teams?: {id:string; name:string; members:string[]}[]; missingMembers?:number; releasedAt?:string; rows: Recipient[]; flags: string[]; layoutSaved?: boolean; issued: boolean; released: boolean; font?: string };
 type Batch = { completed: number; total: number; state: 'running' | 'failed' | 'ready' };
 
 export function Delivery({
@@ -15,7 +15,7 @@ export function Delivery({
 }: {
   path: string;
   manifest: Manifest;
-  current?: Recipient;
+  current?: Recipient | undefined;
   dirty: boolean;
   refresh: (id?: string) => Promise<void>;
 }) {

@@ -9,11 +9,11 @@ import { TeamReport } from '../models/TeamReport.js';
 import { fallbackFeedback, readReportEnvelope } from '../services/normalization.service.js';
 import { auditSchema } from '../services/githubAudit.service.js';
 import { judgeRedactor } from '../services/aiFeedback.service.js';
-import { CERTIFICATE_BUCKET } from '../services/certificate.service.js';
+import { CERTIFICATE_BUCKET, serializeTemplateMetadata } from '../services/certificate.service.js';
 
 declare global { namespace Express { interface Request { user?: { teamId: string } } } }
 import { released, roster } from '../services/issuance.service.js';
-import { sendFile } from './certificates.routes.js';
+import { sendFile, sendTypeface } from './certificates.routes.js';
 const router = Router();
 // Only a complete verification ID can resolve a single published recipient.
 router.get('/verify/:id', async (req, res) => {
@@ -40,6 +40,32 @@ router.use(async (req, _res, next) => {
   if(!scope) throw new ApiError(401,'Sign in with your current team credentials.');
   req.user = { teamId: req.auth.teamId };
   next();
+});
+
+router.get('/certificates', async (req,res) => {
+  const team = await Team.findById(req.user!.teamId).select('name hackathonId');
+  if (!team) throw new ApiError(401,'Sign in again with your current team.');
+  const event = await Hackathon.findById(team.hackathonId);
+  if (!event) throw new ApiError(409,'This event is unavailable.');
+  const live = released(event);
+  const config = live ? serializeTemplateMetadata(event.certificateTemplate) : null;
+  const delivery = live && event.certificateTemplate?.fields.some(f => f.key === 'participantName' && f.enabled)
+    ? await roster(event,null,team.id) : null;
+  const members = (delivery?.rows ?? []).filter(r => r.name && delivery?.byId.get(r.id)?.teamId === team.id)
+    .map(r => ({ name:r.name, certificateId:r.id, values:r.values }));
+  const award = event.certificateTemplate?.fields.find(f => f.enabled && f.key==='award')?.awardText || 'Participation';
+  res.json({ success:true, data:{ released:live, releasedAt:live ? event.releasedAt ?? null : null,
+    eventName:event.name, teamName:team.name, teamId:team.id, rank:members[0]?.values.rank ?? '',
+    award:live ? award : '', config: members.length ? config : null, members } });
+});
+
+router.get('/certificates/typeface/:name', async (req,res) => {
+  const team = await Team.findById(req.user!.teamId).select('hackathonId');
+  const event = team && await Hackathon.findById(team.hackathonId);
+  if (!event || !released(event)) throw new ApiError(403,'Certificates are not released.');
+  const delivery = await roster(event,null,req.user!.teamId);
+  if (!delivery.rows.some(r => delivery.byId.get(r.id)?.teamId === req.user!.teamId)) throw new ApiError(403,'No eligible participants.');
+  await sendTypeface(req,res,event);
 });
 
 router.get('/certificates/:id/:format',async(req,res)=>{
@@ -89,7 +115,7 @@ router.get('/scorecard', async (req, res) => {
       },
       hackathon: {
         name: event.name,
-        date: event.date.toISOString(),
+        date: event.date?.toJSON() ?? '',
       },
       certificateStatus,
       certificateTemplate: event.certificateTemplate && released(event) && recipients.length

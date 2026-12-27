@@ -31,7 +31,7 @@ export const limitAuth: RequestHandler = (req, _res, next) => {
   }
   const ip = req.ip ?? 'unknown';
   const body: unknown = req.body;
-  const candidate = body && typeof body === 'object' ? ('email' in body ? body.email : 'teamCode' in body ? body.teamCode : undefined) : undefined;
+  const candidate = body && typeof body === 'object' ? ('email' in body ? body.email : 'passId' in body ? body.passId : 'teamCode' in body ? body.teamCode : undefined) : undefined;
   const identifier = typeof candidate === 'string' ? candidate.trim().toLowerCase().slice(0, 254) : '';
   const limits: [string, number][] = [[`ip:${ip}`, 300]];
   if (identifier) limits.push([`acct:${ip}:${identifier}`, 30], [`identity:${identifier}`,60]);

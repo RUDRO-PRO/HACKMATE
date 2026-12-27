@@ -3,17 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpDown, Copy, Eye, EyeOff, Printer, Search } from 'lucide-react';
-import { api, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
+import { api, ApiError, type Overview, type StaffMember, type LeaderboardResponse, type OrganizerEvaluation, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
 import { Modal } from '@/components/ConfirmationDialog';
 import styles from './floor.module.css';
 
 type Table = {
+  teamName?: string; evaluations?: { judgeName: string; timestamp: string | null; score?: number | null }[];
   changedAt?: number; teamId: string; teamCode: string; name: string; tableNumber: string;
-  members: string[]; judges: { name: string; at: string | null }[];
+  members: string[]; judges: { name: string; at: string | null; score?: number | null | undefined }[];
 };
-type Person = { id: string; name: string; email: string; role: 'judge' | 'mentor'; count: number };
+type Person = { tablesScoredCount?: number; id: string; name: string; email: string; role: 'judge' | 'mentor'; count: number };
 type Snapshot = {
   event: Hackathon; tables: Table[]; staff: Person[]; pin: string | null;
+  staffPulse?: Person[]; deskCheckIn?: { pin: string | null };
+  recentActivity?: {timestamp: string; teamName: string; tableNumber: string; judgedCount: number}[];
   incompleteRounds?: number[]; ready: boolean; targetJudgesPerTeam: number;
 };
 const list = <T,>(rows: T[] | null | undefined): T[] => Array.isArray(rows) ? rows.filter(Boolean) : [];
@@ -77,7 +80,12 @@ type FloorData = Snapshot & { time: string; person: string; now: number; activit
 
 function trackScores(previous: FloorData | undefined, next: Omit<FloorData, 'activity'>): FloorData {
   const round = next.event.activeRound;
-  if (!previous || previous.event.activeRound !== round) return { ...next, activity: [] };
+  if (!previous || previous.event.activeRound !== round) {
+    const activity = list(next.recentActivity).filter(e => Number.isFinite(Date.parse(text(e.timestamp))) && Number.isInteger(e.judgedCount))
+      .slice(0,4).map(e => new Date(e.timestamp).toTimeString().slice(0,8) + ' · ' + tableLabel(text(e.tableNumber)).code +
+        ' ' + text(e.teamName) + (e.judgedCount === next.targetJudgesPerTeam ? ' · Round ' + round + ' Done' : ' (' + e.judgedCount + '/' + next.targetJudgesPerTeam + ')'));
+    return { ...next, activity };
+  }
   const prior = new Map(previous.tables.map(t => [t.teamId, t]));
   const changes: Table[] = [];
   const tables = next.tables.map(t => {
@@ -100,12 +108,50 @@ function trackScores(previous: FloorData | undefined, next: Omit<FloorData, 'act
   return { ...next, tables, activity: [...entries, ...previous.activity].slice(0,4) };
 }
 
+// Keep older Render deployments usable during a rolling update.
+async function readFloor(active: Hackathon, person: string, signal: AbortSignal, legacyUntil: { current: number }): Promise<Snapshot> {
+  const path = eventPath(active.id);
+  if (Date.now() >= legacyUntil.current) {
+    try {
+      return await api<Snapshot>(path + '/floor' + (person ? '?staffId=' + encodeURIComponent(person) : ''), { signal });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404 && /route not found/i.test(error.message))) throw error;
+      legacyUntil.current = Date.now() + 60000;
+    }
+  }
+  const [stats, passes, coverage] = await Promise.all([
+    api<Overview>(path + '/overview', { signal }),
+    api<StaffMember[]>(path + '/staff', { signal }),
+    api<LeaderboardResponse>(path + '/coverage?roundNumber=all', { signal }),
+  ]);
+  const event = stats?.hackathon;
+  if (event?.id !== active.id || !Array.isArray(coverage?.teamCoverage)) throw new Error('Floor data unavailable. Check the backend deployment.');
+  const scores = await api<OrganizerEvaluation[]>(path + '/evaluations?roundNumber=' + event.activeRound, { signal });
+  const visits = new Map<string, Map<string, Table['judges'][number]>>();
+  for (const score of list(scores)) {
+    if (score.roundNumber !== event.activeRound) continue;
+    const team = visits.get(score.teamId) ?? new Map<string, Table['judges'][number]>();
+    team.set(score.judgeId, { name: score.judgeName, at: score.updatedAt ?? null });
+    visits.set(score.teamId, team);
+  }
+  const tables = list(coverage.teamCoverage).map(t => ({
+    teamId: t.teamId, teamCode: t.teamCode, name: t.name, tableNumber: t.tableNumber,
+    members: list(t.members), judges: Array.from(visits.get(t.teamId)?.values() ?? []),
+  }));
+  const enabled = list(passes).filter(s => s.verified && !s.revokedAt);
+  const staff = enabled.map(s => ({ id: s.id, name: s.name, role: s.role, email: s.email, count: list(s.rounds).find(r => r.roundNumber === event.activeRound)?.teamCount ?? 0 }));
+  return { event, tables, staff, pin: enabled.find(s => s.id === person)?.pin ?? null,
+    ready: tables.length > 0 && coverage.teamCoverage.every(t => t?.isUnderJudged === false),
+    targetJudgesPerTeam: coverage.targetJudgeCount ?? event.targetJudgeCount };
+}
+
 function useFloor(active: Hackathon, person: string) {
   const { commitEvent } = useConsole();
   const [data, setData] = useState<FloorData>();
   const [error, fail] = useState('');
   const [roundError, setRoundError] = useState('');
   const [switching, setSwitching] = useState(false);
+  const legacyUntil = useRef(0);
   const loading = useRef<AbortController | null>(null);
   const current = useRef({ active, commitEvent });
   current.current = { active, commitEvent };
@@ -115,22 +161,28 @@ function useFloor(active: Hackathon, person: string) {
     const controller = new AbortController();
     loading.current = controller;
     try {
-      const result = await api<Snapshot>(eventPath(id) + '/floor' + (person ? '?staffId=' + encodeURIComponent(person) : ''), { signal: controller.signal });
+      const result = await readFloor(current.current.active, person, controller.signal, legacyUntil);
       if (controller.signal.aborted) return;
       if (result?.event?.id !== id) throw new Error('Floor data unavailable.');
-      const { event } = result;
       const previous = current.current.active;
+      const event = { ...previous, ...result.event, name: text(result.event.name) || previous.name,
+        rounds: list(result.event.rounds ?? previous.rounds).filter(r => Number.isInteger(r.roundNumber)).map(r => ({
+          ...r, name: text(r.name), criteria: list(r.criteria).filter(c => text(c.id) && text(c.name)),
+        })),
+        activeRound: Number.isInteger(result.event.activeRound) ? result.event.activeRound : previous.activeRound,
+        closedRounds: list(result.event.closedRounds).filter(Number.isInteger) };
       if (previous.activeRound !== event.activeRound || previous.status !== event.status ||
           previous.finalizedAt !== event.finalizedAt || previous.targetJudgeCount !== event.targetJudgeCount ||
           JSON.stringify(previous.rounds) !== JSON.stringify(event.rounds) ||
           JSON.stringify(previous.closedRounds) !== JSON.stringify(event.closedRounds)) current.current.commitEvent(event);
       const tables = list(result.tables).filter(t => text(t.teamId)).map(t => ({
-        ...t, teamCode: text(t.teamCode), name: text(t.name), tableNumber: text(t.tableNumber),
-        judges: list(t.judges), members: list(t.members).map(text).filter(Boolean),
+        ...t, teamCode: text(t.teamCode), name: text(t.name ?? t.teamName), tableNumber: text(t.tableNumber),
+        judges: (Array.isArray(t.judges) ? list(t.judges) : list(t.evaluations).map(e => ({ name: e.judgeName, at: e.timestamp, score: e.score })))
+          .map(j => ({ name: text(j.name), at: text(j.at) || null, score: j.score })), members: list(t.members).map(text).filter(Boolean),
       }));
-      const staff = list(result.staff).filter(s => text(s.id) && text(s.name) && ['judge','mentor'].includes(s.role));
+      const staff = list(result.staff ?? result.staffPulse).map(s => ({ ...s, count: s.count ?? s.tablesScoredCount ?? 0, role: text(s.role).toLowerCase() as Person['role'] })).filter(s => text(s.id) && text(s.name) && ['judge','mentor'].includes(s.role));
       const now = Date.now();
-      const next = { ...result, tables, staff, person, now, time: new Date(now).toTimeString().slice(0,8) };
+      const next = { ...result, event, tables, staff, pin: result.pin ?? result.deskCheckIn?.pin ?? null, person, now, time: new Date(now).toTimeString().slice(0,8) };
       setData(old => trackScores(old, next));
       fail('');
     } catch (e) {
@@ -178,6 +230,7 @@ function useFloor(active: Hackathon, person: string) {
     setSwitching(true);
     try {
       const update = await api<Pick<Hackathon, 'activeRound' | 'rounds'>>(eventPath(id) + '/active-round', { method: 'PATCH', body: { activeRound } });
+      if (update?.activeRound !== activeRound || !Array.isArray(update.rounds)) throw new Error('Round change not confirmed. Refresh the floor.');
       commitEvent({ ...current.current.active, ...update });
       setData(undefined);
     } catch (e) { setRoundError(messageOf(e)); }
@@ -205,6 +258,7 @@ function PrintableQR({ url, title, subtitle, desk = false, pin }: {
   const [error, fail] = useState('');
   useEffect(() => {
     let ignore = false;
+    setSrc(''); fail('');
     import('qrcode').then(q => q.toDataURL(url, { margin: 4, width: 640, errorCorrectionLevel: 'M' }))
       .then(image => { if (!ignore) setSrc(image); }).catch(() => { if (!ignore) fail('QR unavailable.'); });
     return () => { ignore = true; };
@@ -274,7 +328,8 @@ function LiveFloor({ active }: { active: Hackathon }) {
   const groups = [tables, tables.filter(t => !t.judges.length), tables.filter(t => t.judges.length && t.judges.length < target), tables.filter(t => t.judges.length >= target)];
   const completed = groups[3]!.length;
   const complete = tables.length > 0 && completed === tables.length;
-  const nextRound = active.rounds.find(r => r.roundNumber === active.activeRound + 1)?.roundNumber ?? data?.incompleteRounds?.[0];
+  const rounds = list(active.rounds);
+  const nextRound = rounds.find(r => r.roundNumber === active.activeRound + 1)?.roundNumber ?? list(data?.incompleteRounds).find(Number.isInteger);
   const percent = tables.length ? Math.floor(100 * completed / tables.length) : 0;
   const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
   const visible = groups[filter]!.filter(t => [t.tableNumber, tableLabel(t.tableNumber).code, t.name, t.teamCode].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
@@ -319,9 +374,9 @@ function LiveFloor({ active }: { active: Hackathon }) {
       <section className={`min-w-0 ${mobilePane === 'pulse' ? 'hidden md:block' : ''}`}>
         <div className={panel + ' p-3 sm:p-4'}>
           <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-            {active.rounds.length > 1 ? <select className={styles.input} aria-label="Active Round" value={active.activeRound}
+            {rounds.length > 1 ? <select className={styles.input} aria-label="Active Round" value={active.activeRound}
               disabled={switching || !!active.finalizedAt || active.status === 'published'} onChange={e => void changeRound(Number(e.target.value))}>
-              {active.rounds.map(r => <option key={r.roundNumber} value={r.roundNumber}>Round {r.roundNumber} · {r.name}</option>)}
+              {rounds.map(r => <option key={r.roundNumber} value={r.roundNumber}>Round {r.roundNumber} · {r.name}</option>)}
             </select> : <strong className={numbers + ' text-sm'}>Round {active.activeRound}</strong>}
             <div className="flex flex-1 flex-wrap items-center gap-3">
               <strong className={numbers + ' whitespace-nowrap text-xs'}>{completed} / {tables.length} tables done ({percent}%)</strong>
@@ -391,7 +446,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
           <label className={numbers + ' mt-2 block text-[11px] font-bold uppercase'} htmlFor="staff-pass">Private Staff PIN</label>
           <select id="staff-pass" className={styles.input + ' mt-1 w-full'} value={selected?.id ?? ''} onChange={e => { choose(e.target.value); reveal(''); }}>
             <option value="">Select a staff pass</option>
-            {staff.map(s => <option key={s.id} value={s.id}>{s.name} · {s.role} · {text(s.email)}</option>)}
+            {staff.map(s => <option key={s.id} value={s.id}>{s.name} · {s.role} · {text(s.email) || s.id}</option>)}
           </select>
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className={numbers + ' flex-1 text-sm font-bold tracking-widest'}>{pin && revealed ? pin : '••••••'}</span>
@@ -401,7 +456,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
             <CopyButton key={person} label="Copy PIN" value={pin}/>
           </div>
           {selected && data.person === person && !pin && !error && <p className="text-xs">PIN unavailable. Reset the pass in Judges &amp; Mentors.</p>}
-          <PrintableQR desk url={portal} title={active.name} subtitle={selected ? selected.name + ' · ' + selected.role : 'Staff check-in'} pin={pin}/>
+          <PrintableQR desk url={portal} title={active.name} subtitle={selected ? selected.name + ' · ' + selected.role + ' · ' + (text(selected.email) || selected.id) : 'Staff check-in'} pin={pin}/>
         </section>
       </aside>
     </div>}
@@ -412,7 +467,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
         <p><b>Members</b> · {inspected.members.join(', ') || 'No names recorded'}</p>
         <h3 className={styles.heading}>Round {active.activeRound} · {inspected.judges.length}/{target} judged</h3>
         {inspected.judges.length ? inspected.judges.map((j,i) => <p className="flex flex-wrap justify-between gap-2" key={i}>
-          <strong>{text(j.name)}</strong><span className={numbers + ' text-xs'}>{j.at && Number.isFinite(Date.parse(j.at)) ? new Date(j.at).toLocaleString() : 'Time unavailable'}</span>
+          <strong>{text(j.name)}{Number.isFinite(j.score) && " · " + j.score!.toFixed(1) + "%"}</strong><span className={numbers + ' text-xs'}>{j.at && Number.isFinite(Date.parse(j.at)) ? new Date(j.at).toLocaleString() : 'Time unavailable'}</span>
         </p>) : <p>No submissions this round.</p>}
         <PrintableQR url={origin + '/judge?e=' + encodeURIComponent(active.id) + '&t=' + encodeURIComponent(inspected.teamCode)}
           title={inspected.name} subtitle={inspected.tableNumber + ' · ' + inspected.teamCode}/>

@@ -80,7 +80,7 @@ export async function strictJson<T>(schema: z.ZodType<T>, purpose: string, evide
 
 export async function judgeRedactor(hackathonId: string): Promise<(value: string) => string> {
   const judges = await Judge.find({ hackathonId }).select('name email').lean();
-  const identities = [...new Set(judges.flatMap((judge) => [judge._id.toString(), judge.name, judge.email, ...judge.name.split(/\s+/).filter((part) => part.length >= 2)]))].sort((a, b) => b.length - a.length);
+  const identities = [...new Set(judges.flatMap((judge) => [judge._id.toString(), judge.name, ...(judge.email ? [judge.email] : []), ...judge.name.split(/\s+/).filter((part) => part.length >= 2)]))].sort((a, b) => b.length - a.length);
   const pattern = identities.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${identities.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
   return (value) => (pattern ? value.replace(pattern, '[reviewer]') : value)
     .replace(/\b[a-f\d]{24}\b/gi, '[identifier]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');

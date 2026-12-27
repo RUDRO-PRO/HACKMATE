@@ -304,9 +304,10 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
   const searchParams = useSearchParams();
   const targetEventId = useUrlParams ? searchParams.get('e')?.trim() || '' : '';
   const targetTeamCode = useUrlParams ? searchParams.get('t')?.trim() || '' : '';
-  const initialEmail = useUrlParams ? searchParams.get('email')?.trim().toLowerCase() || '' : '';
+  const initialEmail = useUrlParams ? (searchParams.get('pass') || searchParams.get('email') || '').trim().toLowerCase() : '';
   const hasReauth = useUrlParams && searchParams.has('reauth');
 
+  const identity = (value: string) => /^[a-f0-9]{24}$/.test(value) ? { passId: value } : { email: value };
   const [step, setStep] = useState<'email' | 'pin'>('email');
   const [email, setEmail] = useState(initialEmail);
   const [events, setEvents] = useState<DiscoveredEvent[]>([]);
@@ -342,12 +343,12 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
           retries: 1,
           timeout: 90_000,
           onColdStart: () => setColdStart(true),
-          body: { email: normalized },
+          body: identity(normalized),
         });
         setEvents(list);
         if (list.length === 0) {
           setError(
-            'No live hackathons found for this email. Draft events remain hidden until the organizer goes live.',
+            'No live hackathons found for this email or pass ID. Draft events remain hidden until the organizer goes live.',
           );
           return;
         }
@@ -358,7 +359,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
             pickEvent(firstMatch);
           } else if (matching.length === 0) {
             setError(
-              'Your email is not assigned to the requested hackathon, or that hackathon is not live yet.',
+              'This pass is not assigned to the requested hackathon, or that hackathon is not live yet.',
             );
           }
         }
@@ -375,7 +376,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
   useEffect(() => {
     const existing = readStaffSession();
     if (existing) {
-      const emailMatches = !initialEmail || existing.staff.email.toLowerCase() === initialEmail;
+      const emailMatches = !initialEmail || (existing.staff.email || existing.staff.id).toLowerCase() === initialEmail;
       const eventMatches = !targetEventId || existing.staff.hackathonId === targetEventId;
       if (emailMatches && eventMatches) {
         router.replace(
@@ -412,7 +413,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
           timeout: 90_000,
           onColdStart: () => setColdStart(true),
           body: {
-            email: email.trim().toLowerCase(),
+            ...identity(email.trim().toLowerCase()),
             hackathonId: selected.hackathonId,
             pin: pin.trim().toUpperCase(),
             role: selected.role,
@@ -451,13 +452,13 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
             <span className="font-mono text-[11px] uppercase tracking-wider text-[#111111]">
               STEP 1 OF 2
             </span>
-            <span className="text-xs text-[#57534E]">Email Discovery</span>
+            <span className="text-xs text-[#57534E]">Staff check-in</span>
           </div>
           <h2 className="mt-2 text-xl font-semibold tracking-tight text-[#111111]">
             Find your hackathon
           </h2>
           <p className="mt-2 text-sm leading-6 text-[#57534E]">
-            Enter your invited email to see every live hackathon assigned to you.
+            Enter your invited email or pass ID to find your live hackathon.
           </p>
 
           <form
@@ -467,12 +468,12 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
             className="mt-5 space-y-4"
           >
             <label className="block">
-              <span className="label">Invited email address</span>
+              <span className="label">Invited email or pass ID</span>
               <div className="relative">
                 <Mail size={16} className="pointer-events-none absolute left-3.5 top-4 text-muted" />
                 <input
                   name="email"
-                  type="email"
+                  type="text"
                   required
                   autoComplete="username"
                   autoFocus
@@ -483,7 +484,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
                     setEvents([]);
                     setError('');
                   }}
-                  placeholder="Email address"
+                  placeholder="Email address or pass ID"
                   className="pl-10"
                 />
               </div>
@@ -502,7 +503,7 @@ function StaffForm({ useUrlParams }: { useUrlParams: boolean }) {
 
             <button type="submit" disabled={busy} className="btn-primary w-full">
               {busy ? <LoaderCircle size={17} className="animate-spin" /> : <ArrowRight size={17} />}
-              {busy ? 'Discovering Events…' : 'Continue with Email'}
+              {busy ? 'Discovering Events…' : 'Continue'}
             </button>
           </form>
 

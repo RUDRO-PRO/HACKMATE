@@ -1,3 +1,4 @@
+import { CERTIFICATE_FIELD_LABELS } from '../../../packages/shared/src/constants.js';
 import { loadImage } from '@napi-rs/canvas';
 import history from './history.routes.js';
 import { rankTeams } from '../services/scoring.service.js';
@@ -408,10 +409,13 @@ router.patch('/hackathons/:id/email-schedule', async (req, res) => {
 });
 
 router.get('/hackathons/:id/floor', async (req, res) => {
-  const { params, query } = validateRequest(req, empty, idParams, z.object({ staffId: objectId.optional() }).strict());
+  const round = z.coerce.number().int().min(1).max(5).optional();
+  const { params, query } = validateRequest(req, empty, idParams, z.object({ staffId: objectId.optional(), round, roundId: round, roundNumber: round }).strict());
+  const selected = [query.round, query.roundId, query.roundNumber].filter(n => n !== undefined);
+  if (new Set(selected).size > 1) throw new ApiError(400, 'Choose a single round.');
   const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null });
   if (!event) throw new ApiError(404, 'Hackathon not found');
-  const floor = await liveFloor(params.id, event);
+  const floor = await liveFloor(params.id, event, selected[0]);
   let pin: string | null = null;
   if (query.staffId) {
     const person = await Judge.findOne({ _id: query.staffId, hackathonId: params.id, verified: true, revokedAt: null })
@@ -422,7 +426,8 @@ router.get('/hackathons/:id/floor', async (req, res) => {
       catch { pin = null; }
     }
   }
-  res.set('Cache-Control', 'private, no-store').json({ success: true, data: { ...floor, event: eventData(event), pin } });
+  res.set('Cache-Control', 'private, no-store').json({ success: true, data: { ...floor, event: eventData(event), pin,
+    deskCheckIn: { staffId: query.staffId ?? null, pin, path: '/judge/login?e=' + params.id } } });
 });
 
 router.get(['/hackathons/:id/leaderboard', '/hackathons/:id/coverage'], async (req, res) => {
@@ -502,7 +507,6 @@ router.patch('/hackathons/:id/finalize', async (req, res) => {
     const coverage = await floorCoverage(params.id, 'all', context);
     const missing = coverage.teamCoverage.filter(t => t.isUnderJudged);
     if (!context.teams.length) throw new ApiError(409, 'Import teams before finalizing.');
-    if (!coverage.teamCoverage.some(team => team.judgeCount > 0)) throw new ApiError(409, 'Submit at least one evaluation before finalizing rankings.');
     if (missing.length && !body.acceptMissing) throw new ApiError(409, missing.length + ' teams have missing evaluations. Review and acknowledge them before finalizing.');
     await mongoose.connection.collection('rosterAudit').insertOne({ eventId: params.id, actor: req.auth!.sub, action: 'finalize', at: new Date(), missing: missing.map(t => t.teamId) }, { session });
     return eventData(event);
@@ -515,7 +519,7 @@ router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], asy
   if (!body.confirmation) throw new ApiError(409, 'Confirm the event name to publish.');
   const event = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, status: 'live', archivedAt: null, finalizedAt: { $ne: null }, name: body.confirmation },
-      { $set: { status: 'published', certificatesReleased: body.releaseCertificates }, $inc: { revision: 1 } }, { new: true, session });
+      { $set: { status: 'published', certificatesReleased: body.releaseCertificates, releasedAt: body.releaseCertificates ? new Date() : null }, $inc: { revision: 1 } }, { new: true, session });
     if (!hackathon) {
       const owned = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null }).session(session);
       if (!owned) throw new ApiError(404, 'Hackathon not found.');
@@ -523,10 +527,8 @@ router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], asy
       if (owned.name !== body.confirmation) throw new ApiError(409, 'Enter the exact event name to publish results.');
       throw new ApiError(409, 'Finalize the live rankings before publishing results.');
     }
-    if (body.releaseCertificates && !hackathon.certificateTemplate)
-      throw new ApiError(409, 'Set up a certificate template or publish without releasing certificates.');
     const snapshot = await normalizeHackathon(params.id, session);
-    if (!snapshot.reports.some(team => team.evaluationCount > 0)) throw new ApiError(409, 'Results require at least one scored team.');
+    if (!snapshot.reports.length) throw new ApiError(409, 'Import teams before publishing results.');
     const previous = await TeamReport.find({ hackathonId: params.id }).session(session);
     if (snapshot.reports.length) await TeamReport.bulkWrite(snapshot.reports.map((team) => {
       const old = previous.find((report) => report.teamId.toString() === team.teamId);
@@ -551,9 +553,9 @@ router.patch('/hackathons/:id/certificate-release', async (req, res) => {
     const previous=await Hackathon.findOne({_id:params.id,organizerId:req.auth!.sub}).select('+revision').session(session);
     const updated = await Hackathon.findOneAndUpdate(
       { _id: params.id, organizerId: req.auth!.sub, certificateTemplate: { $ne: null } },
-      { $set: { certificatesReleased: body.released, requireEvaluation: body.requireEvaluation, requireNamedMember: body.requireNamedMember }, $inc: { revision: 1 } }, { new: true, session },
+      { $set: { certificatesReleased: body.released, releasedAt: body.released ? previous?.releasedAt ?? new Date() : null, requireEvaluation: body.requireEvaluation, requireNamedMember: body.requireNamedMember }, $inc: { revision: 1 } }, { new: true, session },
     );
-    if (!updated) throw new ApiError(404, 'Certificate template not found');
+    if (!updated) throw new ApiError(409, 'Upload a certificate template first.');
     if(body.released && updated.status!=='published') throw new ApiError(409,'Publish results before releasing certificates.');
     await issue(updated,session);
     // Access changes alone do not affect generated pixels or verification IDs.
@@ -561,11 +563,18 @@ router.patch('/hackathons/:id/certificate-release', async (req, res) => {
       await batches().updateOne({_id:params.id,revision:previous.revision},{$inc:{revision:1}},{session});
     return updated;
   });
-  res.json({ success: true, data: { released: event.certificatesReleased } });
+  res.json({ success: true, data: { released: event.certificatesReleased, releasedAt: event.releasedAt ?? null } });
 });
 
-const templateJson = express.json({ limit: '8mb' });
-const templateRaw = raw({ type: ['image/png', 'image/jpeg'], limit: '32mb' });
+function sizedFields(fields: CertificateField[], height: number) {
+  return fields.map(field => {
+    const px = field.fontSizePct ? Math.min(400, Math.max(6, height * field.fontSizePct / 100)) : field.maxFontSize ?? field.fontSize;
+    return { ...field, id: field.key, label: field.label || CERTIFICATE_FIELD_LABELS[field.key], uppercase: field.uppercase ?? false,
+      fontSize: Math.min(400, px), maxFontSize: px, fontSizePct: Math.min(100, px / height * 100) };
+  });
+}
+const templateJson = express.json({ limit: '10mb' });
+const templateRaw = raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '32mb' });
 const templateJsonBody = z.object({
   imageBase64: z.string().min(1),
   originalName: z.string().trim().min(1).max(255).default('template.png'),
@@ -575,8 +584,8 @@ const templateJsonBody = z.object({
 }).strict();
 
 router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, async (req, res) => {
-  if (!req.is(['application/json', 'image/png', 'image/jpeg'])) {
-    throw new ApiError(415, 'Upload a PNG/JPEG binary image or JSON with imageBase64');
+  if (!req.is(['application/json', 'image/png', 'image/jpeg', 'image/webp'])) {
+    throw new ApiError(415, 'Upload a PNG, JPEG or WebP image or JSON with imageBase64');
   }
   const { params } = validateRequest(req, z.unknown(), idParams);
   const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub });
@@ -595,7 +604,7 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
     originalName = rawHeader.slice(0, 255) || 'certificate-template';
   } else {
     const parsed = templateJsonBody.parse(req.body ?? {});
-    const cleaned = parsed.imageBase64.replace(/^data:image\/(?:png|jpeg|jpg);base64,/i, '');
+    const cleaned = parsed.imageBase64.replace(/^data:image\/(?:png|jpeg|jpg|webp);base64,/i, '');
     buffer = Buffer.from(cleaned, 'base64');
     originalName = parsed.originalName;
     fieldsInput = parsed.fields;
@@ -607,12 +616,13 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
   if (info.width*info.height>40000000) throw new ApiError(400,'Use artwork up to 40 megapixels.');
   try {
     const decoded = await loadImage(buffer);
+    if (!decoded.width || !decoded.height || decoded.width * decoded.height > 40000000) throw new Error('Invalid dimensions');
     info.width = decoded.width;
     info.height = decoded.height;
   } catch { throw new ApiError(400,'Cannot decode the uploaded artwork.'); }
   const bucket = new mongoose.mongo.GridFSBucket(db, { bucketName: CERTIFICATE_BUCKET });
   const upload = bucket.openUploadStream(
-    `${event.id}-${Date.now()}.${info.contentType === 'image/png' ? 'png' : 'jpg'}`,
+    `${event.id}-${Date.now()}.${info.contentType.split('/')[1]}`,
     { metadata: { hackathonId: event._id, contentType: info.contentType, originalName } },
   );
 
@@ -623,7 +633,7 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
     throw error;
   }
 
-  const fields = fieldsInput ?? defaultCertificateFields(info.width);
+  const fields = sizedFields(fieldsInput ?? defaultCertificateFields(info.width), info.height);
   const template = {
     fileId: upload.id,
     contentType: info.contentType,
@@ -657,7 +667,7 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
   res.status(201).json({ success: true, data: serializeTemplateMetadata(template) });
 });
 
-router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => {
+const saveCertificateLayout: express.RequestHandler = async (req, res) => {
   const { params, body } = validateRequest(req, z.object({ fields: certificateFieldsSchema, layoutVersion:z.string().length(64).optional(), confirmation:z.string().optional() }).strict(), idParams);
   const updated=await withTransaction(async session=>{
     const event=await Hackathon.findOneAndUpdate({_id:params.id,organizerId:req.auth!.sub},
@@ -668,7 +678,7 @@ router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => 
     }
     const issued=await issues().findOne({eventId:params.id},{session});
     if(issued && body.confirmation!==event.name) throw new ApiError(409,'Confirm layout reissue with the event name.');
-    event.set('certificateTemplate.fields',body.fields);
+    event.set('certificateTemplate.fields',sizedFields(body.fields,event.certificateTemplate.height));
     event.certificateTemplate.layoutSavedAt=new Date();
     if(issued){
       event.certificateTemplate.edition=crypto.randomUUID();
@@ -679,7 +689,9 @@ router.patch('/hackathons/:id/certificate-template/layout', async (req, res) => 
     return event;
   });
   res.json({ success: true, data: serializeTemplateMetadata(updated.certificateTemplate) });
-});
+};
+router.patch('/hackathons/:id/certificate-template/layout', saveCertificateLayout);
+router.post('/hackathons/:id/certificate-template/layout', saveCertificateLayout);
 
 router.get('/hackathons/:id/certificate-template/image', async (req, res, next) => {
   const { params } = validateRequest(req, empty, idParams);
@@ -705,7 +717,7 @@ router.get('/hackathons/:id/certificate-template/image', async (req, res, next) 
 router.delete('/hackathons/:id/certificate-template', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub },
-    { $set: { certificateTemplate: null }, $inc: { revision: 1 } }).select('certificateTemplate.fileId');
+    { $set: { certificateTemplate: null, certificatesReleased: false, releasedAt: null }, $inc: { revision: 1 } }).select('certificateTemplate.fileId');
   if (!event) throw new ApiError(404, 'Hackathon not found');
 
   const oldFileId = event.certificateTemplate?.fileId;

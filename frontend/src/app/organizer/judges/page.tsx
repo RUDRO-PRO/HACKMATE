@@ -37,6 +37,33 @@ import {
   type StaffRole,
 } from '@/lib/api';
 
+const array = <T,>(value: T[] | undefined | null): T[] => Array.isArray(value) ? value.filter(Boolean) : [];
+const str = (v: unknown) => typeof v === 'string' ? v : '';
+const strings = (v: string[]) => array(v).map(str).filter(Boolean);
+const date = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null;
+const count = (v: number) => Number.isFinite(v) ? v : 0;
+
+function normalizeStaff(member: StaffMember): StaffMember {
+  const revokedAt = date(member.revokedAt);
+  return {
+    ...member, name: str(member.name), email: str(member.email), lifecycle: str(member.lifecycle ?? member.status),
+    role: str(member.role).toLowerCase() === 'mentor' ? 'mentor' : 'judge',
+    revokedAt, pin: member.revokedAt || !member.verified ? null : str(member.pin),
+    organization: str(member.organization), track: str(member.track), expertise: strings(member.expertise),
+    assignedRounds: array(member.assignedRounds).filter(Number.isInteger), assignedCriteria: strings(member.assignedCriteria),
+    coverage: array(member.coverage).filter(t => str(t.id)).map(t => ({ id: t.id, table: str(t.table), name: str(t.name), synced: !!t.synced })),
+    rounds: array(member.rounds).filter(r => Number.isInteger(r.roundNumber)).map(r => ({ roundNumber: r.roundNumber, count: count(r.count), teamCount: count(r.teamCount) })),
+    evaluationCount: count(member.evaluationCount), lastActivityAt: date(member.lastActiveAt ?? member.lastActivityAt),
+  };
+}
+
+function loginUrl(origin: string, event: string, email: string, id: string) {
+  const url = new URL('/judge/login', origin);
+  url.searchParams.set('e', event);
+  url.searchParams.set(email ? 'email' : 'pass', email || id);
+  return url.href;
+}
+
 export default function JudgesPage() {
   const { active } = useConsole();
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -54,9 +81,16 @@ export default function JudgesPage() {
   const [inviteRole, setInviteRole] = useState<StaffRole>('judge');
   const blank = { organization: '', assignedRounds: [] as number[], assignedTeams: [] as string[], assignedCriteria: [] as string[], name: '', email: '', track: '', expertise: '' };
   const [invitation, setInvitation] = useState(blank);
+  const invitationEdited = useRef(false);
   const inviteDraft = useDraft(active?.id ?? '', { invitation, inviteRole }, saved => {
-    setInvitation({...blank, ...saved.invitation}); setInviteRole(saved.inviteRole);
+    const v = saved?.invitation;
+    if (!v || invitationEdited.current) return;
+    setInvitation({ name: str(v.name), email: str(v.email), organization: str(v.organization), track: str(v.track),
+      expertise: str(v.expertise), assignedTeams: strings(v.assignedTeams), assignedCriteria: strings(v.assignedCriteria),
+      assignedRounds: array(v.assignedRounds).filter(Number.isInteger) });
+    setInviteRole(saved.inviteRole === 'mentor' ? 'mentor' : 'judge');
   }, 'staff');
+  const draftUnavailable = !inviteDraft.ready && inviteDraft.status !== 'failed';
   const [created, setCreated] = useState<CreatedStaff | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
@@ -121,17 +155,22 @@ export default function JudgesPage() {
     const load = async (): Promise<void> => {
       try {
         if (document.visibilityState === 'visible') {
-          const [list, stats, cov] = await Promise.all([
+          const [list, stats, cov] = await Promise.allSettled([
             api<StaffMember[]>(`${eventPath(active.id)}/staff`, { signal: controller.signal }),
             api<Overview>(`${eventPath(active.id)}/overview`, { signal: controller.signal }),
             api<LeaderboardResponse>(`${eventPath(active.id)}/coverage?roundNumber=all`, { signal: controller.signal }),
           ]);
           if (!controller.signal.aborted) {
-            setStaff(list);
-            setOverview(stats);
-            window.dispatchEvent(new CustomEvent('hackmate:roster',{detail:stats}));
-            setCoverage(cov);
-            setError('');
+            if (list.status === 'fulfilled') {
+              setStaff(array(list.value).filter(m => str(m.id)).map(normalizeStaff));
+            }
+            if (stats.status === 'fulfilled' && stats.value?.hackathon) {
+              setOverview(stats.value);
+              window.dispatchEvent(new CustomEvent('hackmate:roster',{detail:stats.value}));
+            }
+            if (cov.status === 'fulfilled') setCoverage(cov.value ?? null);
+            const failure = [list, stats, cov].find(item => item.status === 'rejected');
+            setError(failure?.status === 'rejected' ? messageOf(failure.reason) : '');
           }
         }
       } catch (reason) {
@@ -143,8 +182,11 @@ export default function JudgesPage() {
         }
       }
     };
+    const refreshStaff = () => setRefresh(n => n+1);
+    window.addEventListener("hm-refresh", refreshStaff);
     void load();
     return () => {
+      window.removeEventListener("hm-refresh", refreshStaff);
       controller.abort();
       clearTimeout(timer);
     };
@@ -175,6 +217,7 @@ export default function JudgesPage() {
       ? expertiseRaw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30)
       : [];
     locked.current = true;
+    invitationEdited.current = true;
     setBusy(true);
     setModalError('');
     try {
@@ -182,16 +225,21 @@ export default function JudgesPage() {
         method: 'POST',
         body: {
           name: String(values.get('name')).trim(),
-          email: String(values.get('email')).trim().toLowerCase(),
+          email: invitation.email.trim().toLowerCase(),
           role: inviteRole, organization: invitation.organization, assignedTeams: invitation.assignedTeams,
           assignedRounds: invitation.assignedRounds, assignedCriteria: inviteRole === 'mentor' ? [] : invitation.assignedCriteria,
           track: String(values.get('track') ?? '').trim(),
           expertise,
         },
       });
-      setCreated(result);
+      if (!str(result?.id) || !str(result.pin)) throw new Error('Pass confirmation unavailable. Refresh the staff list.');
+      const member = normalizeStaff({ ...result, lifecycle: 'Invited', organization: invitation.organization,
+        assignedRounds: invitation.assignedRounds, assignedCriteria: invitation.assignedCriteria, coverage: [], rounds: [],
+        revokedAt: null, totalTeams: 0, evaluationCount: 0, lastActivityAt: null, lastSyncedAt: null });
+      setStaff(old => [...old.filter(m => m.id !== member.id), member]);
+      setCreated({ ...result, email: member.email, role: member.role });
       setInvitation(blank);
-      setTab(result.role);
+      setTab(member.role);
       setRefresh((value) => value + 1);
     } catch (reason) {
       setModalError(messageOf(reason));
@@ -208,9 +256,9 @@ export default function JudgesPage() {
       const qr = await import('qrcode');
       const doc = new jsPDF({ format: 'a6' });
       doc.setFontSize(11);
-      doc.text(['PRIVATE · ' + member.role.toUpperCase(), active.name, member.name, member.email, 'PIN  ' + member.pin],
+      doc.text(['PRIVATE · ' + member.role.toUpperCase(), active.name, member.name, member.email || member.id, 'PIN  ' + member.pin],
         52, 14, { align: 'center', maxWidth: 94 });
-      const url = location.origin + '/judge/login?e=' + active.id + '&email=' + encodeURIComponent(member.email);
+      const url = loginUrl(window.location.origin, active.id, member.email, member.id);
       doc.addImage(await qr.toDataURL(url), 'PNG', 28, 80, 49, 49);
       doc.save('private-' + member.role + '.pdf');
     } catch (err) { setError(messageOf(err)); }
@@ -219,7 +267,7 @@ export default function JudgesPage() {
   const copyLoginLink = (email: string, id: string, label?: string): void => {
     if (!active) return;
     const base = origin || window.location.origin;
-    const link = `${base}/judge/login?email=${encodeURIComponent(email)}&e=${encodeURIComponent(active.id)}`;
+    const link = loginUrl(base, active.id, email, id);
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches) {
       void navigator.share({ title: `${active.name} staff invite`, text: label ? `Join ${active.name} as ${label}` : `Join ${active.name}`, url: link })
         .catch(() => {
@@ -257,8 +305,8 @@ export default function JudgesPage() {
 
   const judgeAvgMap = useMemo(() => {
     const map = new Map<string, number | null>();
-    for (const jc of coverage?.judgeCoverage ?? []) {
-      map.set(jc.judgeId, jc.averageRawScore);
+    for (const jc of array(coverage?.judgeCoverage)) {
+      map.set(jc.judgeId, Number.isFinite(jc.averageRawScore) ? jc.averageRawScore : null);
     }
     return map;
   }, [coverage]);
@@ -275,7 +323,7 @@ export default function JudgesPage() {
     );
   }
 
-  const isPublished = (overview?.hackathon.status ?? active.status) === 'published';
+  const isPublished = (overview?.hackathon?.status ?? active.status) === 'published' || !!active.finalizedAt;
 
   return (
     <div className="space-y-4">
@@ -315,7 +363,7 @@ export default function JudgesPage() {
             </div>
           </div>
           <p className="text-xs text-muted">
-            Email and 6-character PIN at{' '}
+            Email or pass ID and 6-character PIN at{' '}
             <Link href="/judge/login" className="font-mono text-[#111111] underline underline-offset-4 hover:text-secondary">
               /judge/login
             </Link>{' '}
@@ -398,7 +446,7 @@ export default function JudgesPage() {
         </section>
       )}
 
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border-2 border-[#111111] bg-[#FFF3EC] p-3 text-sm"><span>{error}</span><button className="btn" onClick={() => setRefresh(n => n+1)}>Retry</button></div>}
       {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
 
       {!!roleStaff.length && <div className="flex flex-wrap items-center gap-3">
@@ -413,7 +461,7 @@ export default function JudgesPage() {
         <div className="panel grid min-h-56 place-items-center p-6">
           <HackMateLoader variant="inline" statusText="LOADING STAFF..." />
         </div>
-      ) : error && !overview ? null : roleStaff.length === 0 ? (
+      ) : error && !staff.length ? null : roleStaff.length === 0 ? (
         <div className="border-t border-outline py-6">
           <h2 className="text-xl font-semibold text-[#111111]">
             No {tab === 'mentor' ? 'mentors' : 'judges'} invited yet
@@ -460,7 +508,7 @@ export default function JudgesPage() {
                           </span>
                         </div>
                         <p className="mt-1 truncate text-xs text-muted" title={member.email}>
-                          {member.email}
+                          {member.email || 'Pass ID · ' + member.id}
                         </p>
                       </div>
                     </div>
@@ -580,7 +628,7 @@ export default function JudgesPage() {
                     {member.pin && <>
                       <button className="btn" onClick={() => setVisible(visible === member.id ? '' : member.id)}>{visible === member.id ? 'Hide ' + member.pin : 'Reveal PIN'}</button>
                       <button className="btn" onClick={() => void copyText(member.pin!).then(() => setNotice(`PIN copied for ${member.name}.`)).catch(e => setError(messageOf(e)))}><Copy size={14}/> Copy PIN</button>
-                      <button className="btn" onClick={() => void copyText([active.name,member.role,member.email,member.pin].join(' · ')).then(() => setNotice('Credentials copied.')).catch(e => setError(messageOf(e)))}>Copy credentials</button>
+                      <button className="btn" onClick={() => void copyText([active.name,member.role,member.email || member.id,member.pin].join(' · ')).then(() => setNotice('Credentials copied.')).catch(e => setError(messageOf(e)))}>Copy credentials</button>
                       <button className="btn" onClick={() => void slip(member)}>Private slip</button>
                     </>}
                     <button className="btn" onClick={() => setAction({member,reset:true})}>Reset PIN</button>
@@ -620,7 +668,9 @@ export default function JudgesPage() {
       {action && <ConfirmationDialog title={action.reset ? 'Reset PIN' : 'Revoke access'} exact={action.member.name}
         close={() => setAction(null)} description="Current sessions and the previous PIN will stop working. Saved scores and notes will be kept."
         confirm={async body => {
-          await api(eventPath(active.id) + '/staff/' + action.member.id + (action.reset ? '/reset-pin' : ''), {method: action.reset ? 'POST' : 'DELETE', body});
+          const result = await api<{pin?: string}>(eventPath(active.id) + '/staff/' + action.member.id + (action.reset ? '/reset-pin' : ''), {method: action.reset ? 'POST' : 'DELETE', body});
+          setStaff(old => old.map(m => m.id !== action.member.id ? m : action.reset
+            ? { ...m, pin: str(result?.pin) || null } : { ...m, verified: false, revokedAt: new Date().toISOString(), lifecycle: 'Revoked', pin: null }));
           setVisible(''); setRefresh(v => v+1);
           setNotice(action.reset?'PIN reset. Previous PIN and sessions are invalid. Reveal the new PIN to share it privately.':'Access revoked. Saved work is preserved.');
         }} />}
@@ -668,7 +718,7 @@ export default function JudgesPage() {
 
             <div>
               <p className="font-semibold text-[#111111]">{created.name}</p>
-              <p className="mt-1 text-sm text-muted">{created.email}</p>
+              <p className="mt-1 text-sm text-muted">{created.email || 'Pass ID · ' + created.id}</p>
             </div>
 
             <div className="flex items-center justify-between gap-4 rounded-control border border-outline-strong bg-raised p-4">
@@ -692,9 +742,9 @@ export default function JudgesPage() {
 
             <div className="notice text-xs leading-6">
               <strong className="text-[#111111]">Zero-friction login:</strong> Staff log in using only their{' '}
-              <strong className="text-[#111111]">email + PIN</strong> at{' '}
+              <strong className="text-[#111111]">{created.email ? 'email' : 'pass ID'} + PIN</strong> at{' '}
               <span className="font-mono text-[#111111]">/judge/login</span> — no Event ID is required.
-              {created.emailStatus !== 'sent' && ' SMTP email delivery is inactive or failed; share this PIN directly.'}
+              {created.message && <span className="mt-1 block">{created.message}</span>}
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -713,9 +763,9 @@ export default function JudgesPage() {
           </div>
         ) : (
           <>
-          {inviteDraft.status === 'failed' ? <button className="btn" onClick={inviteDraft.retry}>Not saved — retry</button>
+          {inviteDraft.status === 'failed' ? <button className="btn" onClick={inviteDraft.retry}>Draft unavailable — retry</button>
             : <p role="status" className="mb-3 text-xs text-muted">Invitation draft · {inviteDraft.status === 'saved' ? 'All changes saved' : inviteDraft.status === 'conflict' ? 'Another version was saved' : 'Saving changes...'}</p>}
-          <form onSubmit={(event) => { void invite(event); }} className="space-y-4">
+          <form onChange={() => { invitationEdited.current = true; }} onSubmit={(event) => { void invite(event); }} className="space-y-4">
             <div>
               <span className="label">Staff Role</span>
               <div className="grid grid-cols-2 gap-1 rounded-full border border-outline bg-surface p-1">
@@ -740,42 +790,42 @@ export default function JudgesPage() {
             <label className="block">Organization / designation<input maxLength={180} value={invitation.organization} onChange={e => setInvitation({...invitation,organization:e.target.value})} /></label>
             <details className="panel p-3 text-sm"><summary className="cursor-pointer">Assignments · {invitation.assignedTeams.length || 'All'} teams</summary>
               <p className="my-2 text-xs text-secondary">Leave each group empty to assign all. Search by team or room.</p>
-              {active.rounds?.map(r => <label className="block py-1" key={r.roundNumber}><input type="checkbox" checked={invitation.assignedRounds.includes(r.roundNumber)}
+              {array(active.rounds).map(r => <label className="block py-1" key={r.roundNumber}><input type="checkbox" checked={invitation.assignedRounds.includes(r.roundNumber)}
                 onChange={e => setInvitation({...invitation,assignedCriteria:[],assignedRounds:e.target.checked ? [...invitation.assignedRounds,r.roundNumber] : invitation.assignedRounds.filter(n => n!==r.roundNumber)})} /> Round {r.roundNumber} · {r.name}</label>)}
               {inviteRole === 'judge' && <fieldset className="my-3"><legend>Criteria</legend>
-                {Array.from(new Map(active.rounds?.filter(r => !invitation.assignedRounds.length || invitation.assignedRounds.includes(r.roundNumber)).flatMap(r => r.criteria.map(c => [c.id,c.name] as const)))).map(([id,name]) =>
+                {Array.from(new Map(array(active.rounds).filter(r => !invitation.assignedRounds.length || invitation.assignedRounds.includes(r.roundNumber)).flatMap(r => array(r.criteria).map(c => [c.id,c.name] as const)))).map(([id,name]) =>
                   <label key={id} className="block py-1"><input type="checkbox" checked={invitation.assignedCriteria.includes(id)} onChange={e => setInvitation({...invitation,assignedCriteria:e.target.checked ? [...invitation.assignedCriteria,id] : invitation.assignedCriteria.filter(v => v!==id)})} /> {name}</label>)}
               </fieldset>}
               <input placeholder="Find team or room" aria-label="Find team or room" value={filter} onChange={e => setFilter(e.target.value)} />
-              <div className="max-h-48 overflow-auto">{coverage?.teamCoverage.filter(t => (t.name+' '+t.tableNumber).toLowerCase().includes(filter.toLowerCase())).map(t =>
+              <div className="max-h-48 overflow-auto">{array(coverage?.teamCoverage).filter(t => (t.name+' '+t.tableNumber).toLowerCase().includes(filter.toLowerCase())).map(t =>
                 <label key={t.teamId} className="block py-2"><input type="checkbox" checked={invitation.assignedTeams.includes(t.teamId)} onChange={e => setInvitation({...invitation,assignedTeams:e.target.checked ? [...invitation.assignedTeams,t.teamId] : invitation.assignedTeams.filter(v => v!==t.teamId)})} /> {t.tableNumber} · {t.name}</label>)}</div>
             </details>
             <label className="block">
               <span className="label">Full name</span>
-              <input name="name" disabled={!inviteDraft.ready} value={invitation.name} onChange={e => setInvitation({...invitation, name:e.target.value})} required maxLength={120} autoComplete="name" autoFocus placeholder="Full name" />
+              <input name="name" disabled={draftUnavailable} value={invitation.name} onChange={e => setInvitation({...invitation, name:e.target.value})} required maxLength={120} autoComplete="name" autoFocus placeholder="Full name" />
             </label>
 
             <label className="block">
-              <span className="label">Email address</span>
-              <input name="email" disabled={!inviteDraft.ready} value={invitation.email} onChange={e => setInvitation({...invitation, email:e.target.value})} type="email" required maxLength={254} autoComplete="email" placeholder="Email address" />
+              <span className="label">Email address (optional)</span>
+              <input name="email" disabled={draftUnavailable} value={invitation.email} onChange={e => setInvitation({...invitation, email:e.target.value})} type="email" maxLength={254} autoComplete="email" placeholder="Email address" />
             </label>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="label">Track (optional)</span>
-                <input name="track" disabled={!inviteDraft.ready} value={invitation.track} onChange={e => setInvitation({...invitation, track:e.target.value})} maxLength={120} placeholder="Track" />
+                <input name="track" disabled={draftUnavailable} value={invitation.track} onChange={e => setInvitation({...invitation, track:e.target.value})} maxLength={120} placeholder="Track" />
               </label>
               <label className="block">
                 <span className="label">Expertise (optional, comma-separated)</span>
-                <input name="expertise" disabled={!inviteDraft.ready} value={invitation.expertise} onChange={e => setInvitation({...invitation, expertise:e.target.value})} maxLength={300} placeholder="Comma-separated expertise" />
+                <input name="expertise" disabled={draftUnavailable} value={invitation.expertise} onChange={e => setInvitation({...invitation, expertise:e.target.value})} maxLength={300} placeholder="Comma-separated expertise" />
               </label>
             </div>
 
             <p className="text-xs leading-5 text-muted">
-              Generates a 6-character PIN immediately. Staff sign in at <span className="font-mono text-[#111111]">/judge/login</span> using only their email and PIN.
+              Generates a 6-character PIN immediately. Staff sign in at <span className="font-mono text-[#111111]">/judge/login</span> using their email or pass ID and PIN.
             </p>
 
-            <button type="submit" className="btn-primary w-full" disabled={busy}>
+            <button type="submit" className="btn-primary w-full" disabled={busy || draftUnavailable}>
               {busy && <LoaderCircle className="animate-spin" size={17} />}
               Invite {inviteRole === 'mentor' ? 'Mentor' : 'Judge'} &amp; Generate PIN
             </button>

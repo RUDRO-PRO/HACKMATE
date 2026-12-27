@@ -30,7 +30,7 @@ export const validName = (s: string, confirmed: boolean|null = false) =>
   !/^(n\/?a|none|null|undefined)$/i.test(s.trim());
 export async function roster(event: EventDoc, session: ClientSession | null = null, teamId?: string) {
   const scope = { hackathonId: event._id };
-  const teams = await Team.find({ ...scope, ...(teamId ? { _id: teamId } : {}) }).session(session);
+  const teams = await Team.find({ ...scope, archivedAt: null, ...(teamId ? { _id: teamId } : {}) }).session(session);
   const evaluated = await Evaluation.distinct('teamId', { ...scope, ...(teamId ? { teamId } : {}) }).session(
     session,
   );
@@ -71,7 +71,7 @@ export async function roster(event: EventDoc, session: ClientSession | null = nu
           projectTitle: t.projectTitle ?? '',
           problemStatement: t.problemStatement ?? '',
           track: t.track ?? '',
-          date: event.date.toISOString().slice(0, 10),
+          date: event.date?.toJSON()?.slice(0,10) ?? '',
           eventName: event.name,
           verificationId: r.id,
           rank: judged.has(tid) && ranks.get(tid) ? 'Rank #' + ranks.get(tid) + ' of ' + reports.length : '',
@@ -86,7 +86,7 @@ export async function roster(event: EventDoc, session: ClientSession | null = nu
     const record=byId.get(row.id);
     if(record?.values && record.teamId===row.teamId) row.values=record.values;
   }
-  return { flags, rows, byId };
+  return { flags, rows, byId, teams };
 }
 export type Recipient = Awaited<ReturnType<typeof roster>>['rows'][number];
 

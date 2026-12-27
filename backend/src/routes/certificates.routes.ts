@@ -4,10 +4,10 @@ import { buffer } from 'node:stream/consumers';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Hackathon } from '../models/Hackathon.js';
-import { Team, legacyParticipants } from '../models/Team.js';
+import { Team, activeNames, legacyParticipants } from '../models/Team.js';
 import { withTransaction } from '../config/db.js';
 import { ApiError, objectId } from '../middleware/auth.js';
-import { CERTIFICATE_BUCKET, certificateFieldsSchema } from '../services/certificate.service.js';
+import { CERTIFICATE_BUCKET, certificateFieldsSchema, serializeTemplateMetadata } from '../services/certificate.service.js';
 import { createRequire } from 'node:module';
 import { certificateFonts } from '../../../packages/shared/src/constants.js';
 import { register, renderer, checkNames, outsideSubset } from '../services/renderCertificate.js';
@@ -40,13 +40,16 @@ router.use(async (req, res, next) => {
 router.get('/', async (_, res) => {
   const e: EventDoc = res.locals.event;
   const id = String(e._id);
-  const { flags, rows } = await roster(e);
+  const { flags, rows, teams } = await roster(e);
+  const rosterTeams = teams.map(t => ({ id:t.id, name:t.name, teamCode:t.teamCode, members:activeNames(t) }));
   const font = await customFonts().findOne({ _id: id }, { projection: { name: 1 } });
   res.json({
     success: true,
     data: {
       flags,
-      rows: rows.map(({ id, name, teamId, team, code }) => ({ id, name, teamId, team, code })),
+      rows: rows.map(({ id, name, teamId, team, code, values }) => ({ id, name, teamId, team, code, values })),
+      teams: rosterTeams, missingMembers: rosterTeams.filter(t => !t.members.length).length,
+      config: serializeTemplateMetadata(e.certificateTemplate), isReleased: released(e), releasedAt: e.releasedAt ?? null,
       font: font?.name,
       layoutSaved: !!e.certificateTemplate?.layoutSavedAt,
       issued: !!(await issues().findOne({ eventId: id })),
@@ -75,18 +78,28 @@ router.post('/font', raw({ type: 'application/octet-stream', limit: '5mb' }), as
   res.json({ success: true, data: { name } });
 });
 const resolveFont = createRequire(import.meta.url);
-router.get('/typeface/:name', async (req,res) => {
+router.get('/typeface/:name', async (req,res) => sendTypeface(req,res,res.locals.event));
+export async function sendTypeface(req: import('express').Request, res: import('express').Response, event: EventDoc) {
   const name = req.params.name;
   if (name === 'Custom') {
-    const font = await customFonts().findOne({_id:String(res.locals.event._id)}, {promoteBuffers:true});
+    const font = await customFonts().findOne({_id:String(event._id)}, {promoteBuffers:true});
     if (!font) throw new ApiError(404,'Upload a custom font first.');
     res.set('Cache-Control','private, no-store').type('application/octet-stream').send(font.data);
     return;
   }
   const face = Object.values(certificateFonts).flat().find(n=>n===name)?.toLowerCase().replaceAll(' ','-');
   if (!face) throw new ApiError(404, 'Unknown typeface.');
-  res.set('Cache-Control','private, max-age=86400').sendFile(resolveFont.resolve('@fontsource/'+face+'/files/'+face+'-latin-400-normal.woff2'));
-});
+  const weight = z.enum(['400','500','600','700']).default('400').parse(req.query.weight);
+  const style = req.query.italic === '1' ? 'italic' : 'normal';
+  for (const variant of new Set([weight+'-'+style,weight+'-normal','400-'+style,'400-normal'])) {
+    let file: string;
+    try { file = resolveFont.resolve('@fontsource/'+face+'/files/'+face+'-latin-'+variant+'.woff2'); }
+    catch { continue; }
+    res.set('Cache-Control','private, max-age=86400').set('X-Font-Variant',variant).sendFile(file);
+    return;
+  }
+  throw new ApiError(503,'This typeface is unavailable. Select another font.');
+}
 
 router.get('/preflight', async (_,res)=>{
   const event:EventDoc=res.locals.event;
