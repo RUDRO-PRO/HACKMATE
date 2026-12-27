@@ -55,7 +55,7 @@ export default function Readiness() {
         .catch(() => {});
     const roster = (event: Event) => {
       const overview = (event as CustomEvent<Overview>).detail;
-      if (overview.hackathon.id === active.id) setData(overview);
+      if (overview?.hackathon?.id === active.id) setData(overview);
     };
     if (open || !['/organizer/setup','/organizer/leaderboard','/organizer/judges'].includes(path)) refresh();
     window.addEventListener('hackmate:roster', roster);
@@ -83,7 +83,7 @@ export default function Readiness() {
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, [open]);
-  const stats = data?.hackathon.id === active?.id ? data : undefined;
+  const stats = data?.hackathon?.id === active?.id ? data : undefined;
   const checks = [
     !!active,
     !!stats?.totalTeams,

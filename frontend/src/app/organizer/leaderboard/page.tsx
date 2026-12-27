@@ -61,9 +61,16 @@ function boardRequest(key: string, path: string) {
 }
 
 
+const card = 'rounded-xl border-2 border-[#111111] bg-white shadow-[4px_4px_0px_#111111]';
+const pill = 'rounded-full border-2 border-[#111111] px-3 py-1.5 text-xs font-bold aria-pressed:bg-[#F15A14] disabled:opacity-40';
+function rankColor(rank: number) {
+  return rank === 1 ? 'bg-[#F15A14] text-[#111111]' : rank === 2 ? 'bg-[#111111] text-white' : 'bg-[#E7E5E4] text-[#111111]';
+}
+
 const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,target}:{
   team:DisplayRow; isExpanded:boolean; setExpandedId:(id:string|null)=>void; mode:'raw'|'zscore';target?:number
 }) {
+  const label = String(team.tableNumber ?? '').replace(/^(?:T-?)?(\d+)$/i, (_, n: string) => 'T-' + n.padStart(2, '0'));
   const judgeCount = team.coverage?.judgeCount ?? 0;
   const isUnderJudged = team.coverage?.isUnderJudged ?? judgeCount === 0;
   const coverageStatus=!team.evaluationCount ? 'Not evaluated' : isUnderJudged ? 'Partial' : 'Complete';
@@ -80,26 +87,19 @@ const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,
     >
       <td>
         {team.rank !== null && team.evaluationCount > 0 ? (
-          <span
-            className={`tabular-num flex items-center gap-1.5 font-mono text-base font-semibold ${team.rank <= 3 ? 'text-[#111111]' : 'text-muted'}`}
-          >
-            {team.rank === 1 && <Trophy size={15} className="text-[#111111]" />}#
-            {String(team.rank).padStart(2, '0')}
-          </span>
+          <span className={team.rank <= 3 ? 'inline-flex rounded-md border-2 border-[#111111] px-2 py-1 font-extrabold ' + rankColor(team.rank) : 'font-bold text-[#57534E]'}>#{team.rank}</span>
         ) : (
-          <span className="font-mono text-xs text-muted">—</span>
+          <span className="font-sans text-xs text-muted">—</span>
         )}
       </td>
 
       <td>
-        <strong>{team.name}</strong>
-        <p className="text-xs text-muted">{team.teamCode}</p>
-        <div className="hm-mobile-coverage text-xs text-secondary">
-          Table {team.tableNumber} · {coverageStatus}
-          <p>{team.coverage?.checks.map(check=>'R'+check.round+' '+check.submitted+'/'+target).join(' · ')}</p>
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 rounded-md border-2 border-[#111111] bg-[#F15A14] px-1.5 py-0.5 text-xs font-bold">{label}</span>
+          <strong className="max-w-48 truncate" title={team.name}>{team.name}</strong>
         </div>
+        <p className="mt-1 text-xs text-[#57534E]">{team.teamCode}</p>
       </td>
-      <td>{team.tableNumber}</td>
       <td>
         {team.coverage?.checks.map((check) => (
           <span
@@ -110,12 +110,13 @@ const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,
           </span>
         ))}
       </td>
-      <td className="text-right font-semibold font-mono">
+      <td className="text-right font-semibold font-sans">
         {team.evaluationCount ? finalScore.toFixed(2) : '—'}
         {mode==='zscore' && !!team.evaluationCount && <small className="block">{team.zScore>=0?'+':''}{team.zScore.toFixed(2)}σ</small>}
       </td>
       <td>
-        <span className="pill whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold">
+          <i className={'size-2 rounded-full ' + (!team.evaluationCount ? 'bg-[#A8A29E]' : isUnderJudged ? 'bg-[#F15A14]' : 'bg-[#15803D]')}/>
           {coverageStatus}
         </span>
       </td>
@@ -149,6 +150,7 @@ export default function LeaderboardPage() {
     'scores',
     active?.normalizationEnabled ? 'zscore' : 'raw',
   );
+  const [pageIndex, setPage] = useState(0);
   const [status, setStatus] = useState('all');
   const [filtersOpen,setFiltersOpen]=useState(false);
   const [order, setOrder] = useState('rank');
@@ -174,6 +176,7 @@ export default function LeaderboardPage() {
   const [review, setReview] = useState<LeaderboardResponse>();
   const [connectionError, setConnectionError] = useState(false);
   const mutation = useRef(false);
+  useEffect(() => { setPage(0); }, [active?.id, roundFilter, mode, search, status, order]);
 
   useEffect(() => {
     if (roundFilter !== 'all' && !active?.rounds?.some((r) => r.roundNumber === roundFilter))
@@ -456,6 +459,12 @@ export default function LeaderboardPage() {
   }
 
   const summary = board?.summary;
+  const pages = Math.max(1, Math.ceil(displayRows.length / 10));
+  const page = Math.min(pageIndex, pages - 1);
+  const start = page * 10;
+  const pageRows = displayRows.slice(start, start + 10);
+  const podium = board?.leaderboard.filter(t => t.evaluationCount && t.rank <= 3) ?? [];
+  const readiness = summary?.totalTeams ? Math.floor(100 * summary.fullyEvaluated / summary.totalTeams) : 0;
   const filtered = status !== 'all' || search.trim() !== '' || order !== 'rank' || roundFilter !== 'all';
   const resetFilters = () => {
     setSearch('');
@@ -475,7 +484,8 @@ export default function LeaderboardPage() {
     (row, i, rows) => row.evaluationCount && rows[i - 1]?.rank === row.rank,
   );
   return (
-    <div className="space-y-3">
+    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-4 py-5 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_340px] lg:px-6" style={{fontFeatureSettings: '"zero" 0'}}>
+      <div className="min-w-0 space-y-5">
       {connectionError && (
         <button className="btn" onClick={() => setRefresh((v) => v + 1)}>
           Connection lost — Retry
@@ -492,71 +502,36 @@ export default function LeaderboardPage() {
         </p>
       )}
 
-      {board?.leaderboard.some(t=>t.evaluationCount && t.rank<=3) && <section aria-label="Podium" className="grid gap-4 sm:grid-cols-3 pb-3">
-        {board.leaderboard.filter(t=>t.evaluationCount && t.rank<=3).map(t=>
-          <div className="neo-card flex items-center gap-4 p-4 min-w-0" key={t.teamId}>
-            <b className="burst w-14 shrink-0 font-mono text-lg">#{t.rank}</b>
-            <div className="min-w-0"><h3 className="text-lg">{t.name}</h3>
-              <p className="font-mono text-sm">{mode==='raw'?t.rawAvgScore.toFixed(2):t.normalizedScore.toFixed(2)+' · '+(t.zScore>=0?'+':'')+t.zScore.toFixed(2)+'σ'}</p>
-            </div>
-          </div>)}
-      </section>}
-      <dl className="hm-board-stats neo-card-flat hm-flush grid grid-cols-3 divide-x divide-y divide-[#bab5ab]/60 overflow-hidden bg-white lg:grid-cols-6 lg:divide-y-0">
-        {Object.entries({
-          Teams: summary?.totalTeams,
-          Complete: summary?.fullyEvaluated,
-          Pending: pending,
-          Evaluations: summary?.totalEvaluations,
-          'Judge access': summary?.totalJudges,
-          'Mentor access': summary?.totalMentors,
-        }).map(([label, value]) => (
-          <div key={label} className="bg-white px-3 py-3 text-[#111111] xl:px-5">
-            <dt className="text-xs font-medium text-[#57534E]">{label}</dt>
-            <dd className="mt-1 font-mono tabular-num text-xl font-semibold text-[#111111]">{value ?? '—'}</dd>
-          </div>
-        ))}
-      </dl>
-      <section className="hm-rankings panel hm-flush overflow-clip">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline px-4 py-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <strong>{viewLabel}</strong>
-            {summary && !summary.totalEvaluations && <span className="text-muted">No evaluations yet</span>}
-            {!!pending && (
-              <button
-                className="underline underline-offset-4"
-                onClick={() => {
-                  setSearch('');
-                  setStatus('pending');
-                }}
-              >
-                View pending teams ({pending})
-              </button>
-            )}
-          </div>
-          <a href="#publication" className="text-xs font-medium underline underline-offset-4">
-            {published ? 'Review & export ↓' : 'Review & publish ↓'}
-          </a>
-          {board && (
-            <div className="h-1.5 w-full overflow-hidden rounded border border-[#111111]/20 bg-[#FAF9F5]">
-              <div
-                className="h-full bg-signal"
-                style={{
-                  width: (100 * board.summary.fullyEvaluated) / Math.max(1, board.summary.totalTeams) + '%',
-                }}
-              />
-            </div>
-          )}
-        </div>
-        <div className="hm-filters flex flex-wrap items-center gap-2 p-3">
+      {podium.length ? (
+        <section aria-label="Podium" className="grid gap-3 sm:grid-cols-3">
+          {[1, 2, 3].map(rank => {
+            const winners = podium.filter(t => t.rank === rank);
+            return <article key={rank} className={'min-w-0 rounded-xl border-2 border-[#111111] p-4 shadow-[3px_3px_0_#111111] ' + rankColor(rank)}>
+              <div className="flex items-center justify-between text-sm font-extrabold">
+                <span>#{rank}</span>{rank === 1 && <Trophy size={18}/>}
+              </div>
+              {winners.length ? winners.map(t => <div key={t.teamId} className="mt-3">
+                <h3 className="truncate text-base font-bold" title={t.name}>{t.name}</h3>
+                <p className="text-2xl font-extrabold">{(mode === 'raw' ? t.rawAvgScore : t.normalizedScore).toFixed(2)}
+                  {mode === 'zscore' && <span className="ml-2 text-xs">{t.zScore >= 0 ? '+' : ''}{t.zScore.toFixed(2)}σ</span>}
+                </p>
+              </div>) : <p className="mt-3 text-xl">—</p>}
+            </article>;
+          })}
+        </section>
+      ) : board && <div className={card + ' flex flex-wrap items-center justify-between gap-2 p-4 text-sm'}>
+        <strong>Provisional Rankings — No evaluations yet</strong>
+        <Link className="font-bold underline underline-offset-4" href="/organizer/floor">Open Live Floor →</Link>
+      </div>}
+      <section className={card + ' hm-rankings overflow-hidden'}>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4">
           {/* Round Selector */}
-          <div className="hm-segment">
+          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
               onClick={() => setRoundFilter('all')}
               aria-pressed={roundFilter === 'all'}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                roundFilter === 'all' ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
-              }`}
+              className={pill}
             >
               Overall
             </button>
@@ -566,9 +541,7 @@ export default function LeaderboardPage() {
                 type="button"
                 onClick={() => setRoundFilter(r.roundNumber)}
                 aria-pressed={roundFilter === r.roundNumber}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                  roundFilter === r.roundNumber ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
-                }`}
+                className={pill}
               >
                 Round {r.roundNumber}
               </button>
@@ -576,43 +549,22 @@ export default function LeaderboardPage() {
           </div>
 
           {/* Raw vs Z-Score Toggle */}
-          <div className="hm-segment">
+          <div className="flex flex-wrap gap-1.5">
             {(['raw', 'zscore'] as const).map((value) => (
               <button
                 key={value}
                 type="button"
                 onClick={() => setMode(value)}
                 aria-pressed={mode === value}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                  mode === value ? 'bg-signal text-[#111111]' : 'text-muted hover:text-[#111111]'
-                }`}
+                className={pill}
               >
-                {value === 'raw' ? 'Raw scores' : <>Z-score · <span>Judge-adjusted scores</span></>}
+                {value === 'raw' ? 'Raw' : 'Z-Score'}
               </button>
             ))}
           </div>
 
-          <details className="hm-method text-xs leading-6 text-secondary">
-            <summary>
-              How scores are calculated · Official {active.normalizationEnabled ? 'judge-adjusted' : 'raw'}{' '}
-              policy
-            </summary>
-            <p>
-              Complete means at least {board?.targetJudgeCount ?? '—'} judges in each selected round. Partial
-              teams have submissions below target in one or more rounds. Active staff have verified, unrevoked
-              access.
-            </p>
-            <p>Round weights · {rounds.map((r) => 'R' + r.roundNumber + ' × ' + r.weight).join(' · ')}</p>
-            <p className="mt-3">
-              Raw scores average each scored criterion, divide the sum by its covered maximum and weight the
-              scored rounds. Judge adjustment compares each total to that judge’s round average in standard
-              deviations (Z-score). The round’s Z-score range maps to 0–100. Each scored criterion shifts
-              proportionally within its limits. Fewer than three scores, no variation or no usable range means
-              raw marks apply. Adjustment cannot correct different judging assignments. Switching views never changes official results.
-            </p>
-            <p>Ties: {active.tieBreakers.join(' → ')} → joint rank.</p>
-          </details>
-          <div aria-hidden="true" className="hidden basis-full lg:block" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 p-4">
           <label className="relative min-w-0 flex-1 basis-48">
             <Search size={15} className="pointer-events-none absolute left-3 top-2.5 text-muted" />
             <input
@@ -620,7 +572,7 @@ export default function LeaderboardPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Team, room or ID"
-              className="bg-surface py-2 pl-9 text-xs"
+              className="w-full rounded-lg border-2 border-[#111111] bg-white py-2 pl-9 text-xs"
             />
           </label>
 
@@ -629,7 +581,7 @@ export default function LeaderboardPage() {
           <div id="board-filters" className={(filtersOpen?'flex':'hidden')+' flex-wrap gap-2 sm:flex'}
             onKeyDown={e=>{if(e.key==='Escape'){setFiltersOpen(false);document.querySelector<HTMLButtonElement>('[aria-controls=board-filters]')?.focus()}}}>
           <select
-            className="w-auto bg-white py-2 text-xs text-[#111111]"
+            className="w-auto rounded-lg border-2 border-[#111111] bg-white px-2 py-2 text-xs text-[#111111]"
             aria-label="Evaluation status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -641,7 +593,7 @@ export default function LeaderboardPage() {
             <option value="complete">Complete</option>
           </select>
           <select
-            className="w-auto bg-white py-2 text-xs text-[#111111]"
+            className="w-auto rounded-lg border-2 border-[#111111] bg-white px-2 py-2 text-xs text-[#111111]"
             aria-label="Sort teams"
             value={order}
             onChange={(e) => setOrder(e.target.value)}
@@ -651,48 +603,27 @@ export default function LeaderboardPage() {
             <option value="table">Room / table</option>
           </select>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            {filtered && <button type="button" className="underline text-[#111111]" onClick={resetFilters}>Reset filters</button>}
-            {summary && <span role="status">{displayRows.length} of {summary.totalTeams} teams</span>}
-            <Clock3 size={13} />
-            <span>
-              {updatedAt
-                ? `Updated ${updatedAt.toLocaleTimeString()}`
-                : loading
-                  ? 'Loading rankings…'
-                  : 'Awaiting data'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setRefresh((value) => value + 1)}
-              title="Refresh leaderboard"
-              aria-label="Refresh leaderboard"
-              className="inline-grid size-10 place-items-center rounded-lg hover:bg-raised hover:text-[#111111]"
-            >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-            </button>
-          </div>
+          {filtered && <button type="button" className="text-xs underline" onClick={resetFilters}>Reset filters</button>}
         </div>
 
         {/* Ranked Table */}
         <div className="max-h-[65dvh] overflow-auto scroll-pt-12" tabIndex={0} role="region" aria-label="Team rankings and evaluation coverage">
-          <table className="hm-table w-full min-w-[680px] tabular-num">
+          <table className="w-full min-w-[680px] text-left font-sans text-sm tabular-nums [&_th]:px-3 [&_th]:py-3 [&_th]:text-xs [&_th]:uppercase [&_td]:border-t [&_td]:border-stone-200 [&_td]:px-3 [&_td]:py-3">
             <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
               <tr>
                 <th className="w-20">Rank</th>
 
-                <th>Team</th>
-                <th>Table</th>
+                <th>Team &amp; Table</th>
                 <th>Coverage</th>
-                <th className="text-right">{roundFilter === 'all' ? 'Final' : 'Round'} score</th>
+                <th className="text-right">Final Score</th>
                 <th>Status</th>
-                <th aria-label="Details" />
+                <th className="text-right">Details</th>
               </tr>
             </thead>
             <tbody>
               {loading && !board ? (
                 <tr>
-                  <td colSpan={7} className="h-48 text-center">
+                  <td colSpan={6} className="h-48 text-center">
                     <div role="status" aria-label="Loading leaderboard" className="space-y-3">
                       {[1, 2, 3].map((n) => (
                         <div key={n} className="h-8 animate-pulse rounded bg-raised" />
@@ -702,7 +633,7 @@ export default function LeaderboardPage() {
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="h-48 text-center text-muted">
+                  <td colSpan={6} className="h-48 text-center text-muted">
                     {!board ? (
                       'Rankings unavailable. Retry above.'
                     ) : board.summary.totalTeams ? (
@@ -720,7 +651,7 @@ export default function LeaderboardPage() {
                   </td>
                 </tr>
               ) : (
-                displayRows.map((team) => {
+                pageRows.map((team) => {
                   const isExpanded = expandedId === team.teamId;
                   const teamMentorNotes = notesByTeam.get(team.teamId) ?? [];
                   const teamEvals = isExpanded
@@ -734,7 +665,7 @@ export default function LeaderboardPage() {
                       {/* Expanded Row: Individual Judge Scores/Notes + Mentor Check-In Notes */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={7} className="bg-surface p-5">
+                          <td colSpan={6} className="bg-surface p-5">
                             <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
                               <strong>{team.name} · {team.teamCode}</strong>
                               <span>AI report · {team.feedbackStatus}</span>
@@ -757,10 +688,10 @@ export default function LeaderboardPage() {
                                         key={rs.roundNumber}
                                         className="rounded border border-outline bg-surface px-2 py-1 text-[11px]"
                                       >
-                                        <span className="font-mono text-muted">
+                                        <span className="font-sans text-muted">
                                           R{rs.roundNumber} (×{rs.weight}):{' '}
                                         </span>
-                                        <span className="tabular-num font-semibold text-[#111111]">
+                                        <span className="tabular-nums font-semibold text-[#111111]">
                                           {rs.evaluationCount
                                             ? `${(mode === 'raw' ? rs.rawAvgScore : rs.normalizedScore).toFixed(1)}%`
                                             : '—'}
@@ -800,7 +731,7 @@ export default function LeaderboardPage() {
                                                 }}
                                               />
                                             </div>
-                                            <span className="tabular-num mt-0.5 block font-mono text-[10px] text-muted">
+                                            <span className="tabular-nums mt-0.5 block font-sans text-[10px] text-muted">
                                               {val !== undefined ? `${val.toFixed(1)}/${c.maxScore}` : '—'}
                                             </span>
                                           </div>
@@ -826,7 +757,7 @@ export default function LeaderboardPage() {
                                 <div className="rounded-control border border-outline bg-card p-4">
                                   <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
                                     <span>Individual Judge Scores &amp; Notes</span>
-                                    <span className="font-mono text-xs text-muted">
+                                    <span className="font-sans text-xs text-muted">
                                       {team.coverage?.judgeNames.length
                                         ? `Judges: ${team.coverage.judgeNames.join(', ')}`
                                         : 'No judges yet'}
@@ -844,7 +775,7 @@ export default function LeaderboardPage() {
                                           >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                               <span className="font-semibold text-[#111111]">{ev.judgeName}</span>
-                                              <span className="rounded border border-outline bg-elevated px-2 py-0.5 font-mono text-[11px] text-secondary">
+                                              <span className="rounded border border-outline bg-elevated px-2 py-0.5 font-sans text-[11px] text-secondary">
                                                 Round {ev.roundNumber}
                                               </span>
                                             </div>
@@ -854,7 +785,7 @@ export default function LeaderboardPage() {
                                                 return (
                                                   <span
                                                     key={crit.id}
-                                                    className="tabular-num rounded border border-outline bg-surface px-2 py-1 font-mono text-[11px]"
+                                                    className="tabular-nums rounded border border-outline bg-surface px-2 py-1 font-sans text-[11px]"
                                                   >
                                                     {crit.name}:{' '}
                                                     <strong
@@ -922,7 +853,7 @@ export default function LeaderboardPage() {
                                           key={rs.roundNumber}
                                           className="rounded border border-outline bg-raised p-2.5"
                                         >
-                                          <span className="font-mono text-[#111111]">Round {rs.roundNumber}</span>
+                                          <span className="font-sans text-[#111111]">Round {rs.roundNumber}</span>
                                           : {rs.evaluationCount} evals • Raw {rs.rawAvgScore.toFixed(1)}%
                                         </div>
                                       ))}
@@ -938,7 +869,7 @@ export default function LeaderboardPage() {
                                 <div className="rounded-control border border-outline bg-card p-4">
                                   <h3 className="flex items-center justify-between text-sm font-semibold text-[#111111]">
                                     <span>Mentor Check-In Notes</span>
-                                    <span className="font-mono text-xs text-secondary">
+                                    <span className="font-sans text-xs text-secondary">
                                       {teamMentorNotes.length}{' '}
                                       {teamMentorNotes.length === 1 ? 'note' : 'notes'}
                                     </span>
@@ -958,7 +889,7 @@ export default function LeaderboardPage() {
                                                 <span className="font-semibold text-[#111111]">
                                                   {mn.mentorName}
                                                 </span>
-                                                <span className="font-mono text-[11px] text-muted">
+                                                <span className="font-sans text-[11px] text-muted">
                                                   R{mn.roundNumber}
                                                 </span>
                                               </div>
@@ -980,7 +911,7 @@ export default function LeaderboardPage() {
                                                 ))}
                                               </ul>
                                             )}
-                                            <p className="mt-2 font-mono text-[10px] text-muted">
+                                            <p className="mt-2 font-sans text-[10px] text-muted">
                                               {new Date(mn.createdAt).toLocaleString()}
                                             </p>
                                           </div>
@@ -1006,18 +937,51 @@ export default function LeaderboardPage() {
           </table>
         </div>
 
-        <footer className="flex flex-wrap justify-between gap-3 border-t border-outline px-4 py-4 text-xs text-muted">
-          <span>Showing {displayRows.length} {displayRows.length === 1 ? 'team' : 'teams'}</span>
-          <span>
-            Official ranking policy: {current?.normalizationEnabled ? 'Judge-adjusted scores' : 'Raw scores'}.
-            Click any row to inspect judge evaluations &amp; mentor check-ins.
-          </span>
+        <div className="flex flex-wrap justify-between gap-2 border-t border-stone-200 px-4 py-2 text-xs font-semibold"><span>{viewLabel}</span><a href="#publication" className="underline lg:hidden">{published ? 'Review & export ↓' : 'Review & publish ↓'}</a></div>
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#111111] px-4 py-3 text-xs">
+          <span>Showing {displayRows.length ? start + 1 : 0}–{start + pageRows.length} of {displayRows.length} teams</span>
+          <div className="flex items-center gap-2">
+            <button className={pill} disabled={!page} onClick={() => setPage(page - 1)}>Prev</button>
+            <strong>{page + 1} / {pages}</strong>
+            <button className={pill} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</button>
+          </div>
         </footer>
       </section>
-
-      <section id="publication" className="panel scroll-mt-36 space-y-3 p-4 text-sm">
-        <h2 className="text-lg font-semibold">Review &amp; publish</h2>
-        <div className="grid gap-3 text-sm md:grid-cols-2">
+      </div>
+      <aside className="min-w-0 space-y-5 lg:sticky lg:top-4">
+        <section className={card + ' p-4'}>
+          <h2 className="text-lg font-extrabold">Evaluation Snapshot</h2>
+          <dl className="mt-3 grid grid-cols-2 gap-2">
+            {Object.entries({Teams: summary?.totalTeams, Evaluated: summary?.fullyEvaluated, Pending: pending, Evaluations: summary?.totalEvaluations}).map(([label,value]) =>
+              <div key={label} className="rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-3 py-2 shadow-[2px_2px_0_#111111]">
+                <dt className="text-xs font-semibold text-[#57534E]">{label}</dt>
+                <dd className="text-xl font-extrabold">{value ?? '—'}</dd>
+              </div>)}
+          </dl>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
+            <Clock3 size={13}/>{updatedAt ? 'Updated ' + updatedAt.toLocaleTimeString() : loading ? 'Loading rankings…' : 'Awaiting data'}
+            <button type="button" onClick={() => setRefresh((value) => value + 1)} title="Refresh leaderboard" aria-label="Refresh leaderboard" className="ml-auto rounded-md border-2 border-[#111111] p-1.5">
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>
+            </button>
+          </div>
+        </section>
+      <section id="publication" className={card + ' scroll-mt-20 space-y-3 p-4 text-sm leading-relaxed'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-extrabold">Review &amp; Publish</h2>
+          <span className="rounded-full border border-[#111111] bg-[#FAF9F5] px-2 py-1 text-[10px] font-bold uppercase">
+            {published ? 'Published' : current?.finalizedAt ? 'Finalized' : current?.status}
+          </span>
+        </div>
+        <div className="space-y-1 text-xs">
+          <div className="flex justify-between font-bold">
+            <span>{roundFilter === 'all' ? 'Overall readiness' : 'Round ' + roundFilter + ' readiness'}</span>
+            <span>{summary?.fullyEvaluated ?? '—'} / {summary?.totalTeams ?? '—'}</span>
+          </div>
+          <div role="progressbar" aria-label="Evaluation readiness" aria-valuenow={readiness} className="h-2.5 overflow-hidden rounded-full border border-[#111111] bg-[#FAF9F5]">
+            <div className={readiness === 100 ? 'h-full bg-[#15803D]' : 'h-full bg-[#F15A14]'} style={{width: readiness + '%'}}/>
+          </div>
+        </div>
+        <div className="space-y-2 text-xs">
           <div>
             <strong>Official method · {method}</strong>
             <p className="text-secondary">Ties follow {active.tieBreakers.join(' → ')} → joint rank</p>
@@ -1027,6 +991,29 @@ export default function LeaderboardPage() {
             <p className="text-secondary">AI reports and certificates are optional for publication.</p>
           </div>
         </div>
+          <details className="rounded-lg bg-[#FAF9F5] p-2 text-xs leading-6 text-secondary">
+            <summary className="cursor-pointer font-bold">
+              How scores are calculated · Official {active.normalizationEnabled ? 'judge-adjusted' : 'raw'}{' '}
+              policy
+            </summary>
+            <p>
+              Complete means at least {board?.targetJudgeCount ?? '—'} judges in each selected round. Partial
+              teams have submissions below target in one or more rounds. Active staff have verified, unrevoked
+              access.
+            </p>
+            <p>Round weights · {rounds.map((r) => 'R' + r.roundNumber + ' × ' + r.weight).join(' · ')}</p>
+            <p className="mt-3">
+              Raw scores average each scored criterion, divide the sum by its covered maximum and weight the
+              scored rounds. Judge adjustment compares each total to that judge’s round average in standard
+              deviations (Z-score). The round’s Z-score range maps to 0–100. Each scored criterion shifts
+              proportionally within its limits. Fewer than three scores, no variation or no usable range means
+              raw marks apply. Adjustment cannot correct different judging assignments. Switching views never changes official results.
+            </p>
+            <p>Ties: {active.tieBreakers.join(' → ')} → joint rank.</p>
+          </details>
+        <div className="flex flex-col items-start gap-2 text-xs">
+          <strong>{viewLabel}</strong>
+          {!!pending && roundFilter !== 'all' && <button className="underline" onClick={() => { setSearch(''); setStatus('pending'); }}>View pending teams ({pending})</button>}
         {board && roundFilter === 'all' && !!pending && (
           <button className="underline" onClick={() => {
             setSearch(''); setStatus('pending');
@@ -1041,6 +1028,7 @@ export default function LeaderboardPage() {
         {current?.status === 'live' && !current.finalizedAt && (
           <p>Review coverage and finalize the overall rankings before publishing. AI reports are optional.</p>
         )}
+        </div>
         {!!joint?.length && (
           <p>Shared ranks in this view · {[...new Set(joint.map((t) => '#' + t.rank))].join(', ')}</p>
         )}
@@ -1089,10 +1077,10 @@ export default function LeaderboardPage() {
             )}
           </section>
         )}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="grid gap-3">
           <button
             type="button"
-            className="btn"
+            className="flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-white px-3 py-2 font-bold shadow-[2px_2px_0_#111111] disabled:opacity-50"
             disabled={Boolean(busy) || Boolean(reportJob?.running) || loading || !board?.summary.totalTeams}
             onClick={() => {
               void generateReports();
@@ -1109,7 +1097,7 @@ export default function LeaderboardPage() {
           </button>
           <button
             type="button"
-            className="btn-primary"
+            className="flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-2 py-3 text-[13px] font-extrabold shadow-[3px_3px_0_#111111] disabled:opacity-50"
             disabled={published || !current?.finalizedAt || Boolean(busy)}
             onClick={async () => {
               if(mutation.current)return;
@@ -1142,7 +1130,7 @@ export default function LeaderboardPage() {
             }}
           >
             {published ? <CheckCircle2 size={17} /> : <Send size={17} />}
-            {busy==='review'?'Checking results…':published ? 'Results Published' : 'Publish Results'}
+            {busy==='review'?'Checking results…':published ? 'Results Published' : 'End Hackathon & Publish Results'}
           </button>
         </div>
         <button
@@ -1172,9 +1160,10 @@ export default function LeaderboardPage() {
           <p className="text-xs text-muted">Scheduled delivery requires email configuration.</p>
         )}
         <Link href="/organizer/certificates" className="inline-block underline">
-          Review eligibility and release in Certificate Studio →
+          Continue to 05 Awards &amp; Certs →
         </Link>
       </section>
+      </aside>
       {publishOpen && review && (
         <ConfirmationDialog
           title="Publish results"
@@ -1183,7 +1172,7 @@ export default function LeaderboardPage() {
           description="Teams will be able to open their private scorecards. This publishes the overall results across all rounds."
           confirm={({ confirmation }) => publish(confirmation)}
         >
-          <section className="space-y-2 border-y border-outline py-3 text-sm tabular-num">
+          <section className="space-y-2 border-y border-outline py-3 text-sm tabular-nums">
             <strong>Official method · {method}</strong>
             <p className="text-xs text-secondary">Ties follow {active.tieBreakers.join(' → ')} → joint rank</p>
             <p>{review.summary.totalTeams} teams · {review.summary.totalEvaluations} submitted evaluations</p>

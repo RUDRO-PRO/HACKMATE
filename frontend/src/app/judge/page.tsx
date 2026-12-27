@@ -344,6 +344,12 @@ function JudgeWorkspaceContent() {
               });
               if (ack[0]?.status !== 'synced' || ack[0].teamId !== item.teamId || ack[0].clientUpdatedAt !== item.payload.clientUpdatedAt)
                 throw new Error('A newer score exists. Review the saved local revision.');
+              // A denied channel must never turn a confirmed score into an outbox failure.
+              try {
+                const channel = new BroadcastChannel('hackmate-floor-sync');
+                try { channel.postMessage({ hackathonId: item.hackathonId, roundNumber: item.roundNumber }); }
+                finally { channel.close(); }
+              } catch { /* The floor also polls for confirmed scores. */ }
             } else {
               await staffApi<MentorNote>('/api/judge/mentor-notes', {
                 method: 'POST',

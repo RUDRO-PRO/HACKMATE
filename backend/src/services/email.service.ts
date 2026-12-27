@@ -6,11 +6,26 @@ import { TeamReport } from '../models/TeamReport.js';
 import { readReportEnvelope } from './normalization.service.js';
 
 const configSchema = z.object({
-  SMTP_HOST: z.string().min(1), SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
-  SMTP_SECURE: z.enum(['true', 'false']).default('false'), SMTP_USER: z.string().min(1), SMTP_PASS: z.string().min(1),
-  EMAIL_FROM: z.email(), TEAM_PORTAL_URL: z.url().refine((value) => ['https:', 'obsidianjudge:'].includes(new URL(value).protocol)),
+  SMTP_HOST: z.string().trim().min(1), SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.enum(['true', 'false']).default('false'), SMTP_USER: z.string().trim().min(1), SMTP_PASS: z.string().refine(v => !!v.trim()),
+  EMAIL_FROM: z.email(), TEAM_PORTAL_URL: z.url({ protocol: /^(https|obsidianjudge)$/ }),
 });
-function config() { return configSchema.safeParse({ ...process.env, EMAIL_FROM: process.env.EMAIL_FROM || process.env.SMTP_USER, TEAM_PORTAL_URL: process.env.TEAM_PORTAL_URL || 'obsidianjudge://' }); }
+function config() {
+  const smtpUser = process.env.SMTP_USER?.trim() || undefined;
+  return configSchema.safeParse({
+    ...process.env,
+    SMTP_PORT: process.env.SMTP_PORT?.trim() || undefined,
+    SMTP_SECURE: process.env.SMTP_SECURE?.trim().toLowerCase() || undefined,
+    EMAIL_FROM: process.env.EMAIL_FROM?.trim() || smtpUser,
+    TEAM_PORTAL_URL: process.env.TEAM_PORTAL_URL?.trim() || 'obsidianjudge://',
+  });
+}
+export function emailConfigurationError() {
+  const parsed = config();
+  if (parsed.success) return null;
+  const fields = [...new Set(parsed.error.issues.map(issue => issue.path[0]))];
+  return 'Email delivery is unavailable. Check these server settings: ' + fields.join(', ') + '.';
+}
 export const emailEnabled = (): boolean => config().success;
 
 export async function emailScorecard(input: { email: string; teamCode: string; eventName: string; reportId: string }): Promise<void> {
@@ -36,9 +51,12 @@ export async function sendDueScorecards(shouldStop: () => boolean = () => false)
   if (!emailEnabled()) return;
   const events = await Hackathon.find({ status: 'published', archivedAt:null, autoEmailAt: { $ne: null, $lte: new Date() } }).select('_id name');
   for (const event of events) {
+    const recipients = await Team.find({ hackathonId: event._id, archivedAt: null }).select('leaderEmail').lean();
+    const eligible = recipients.filter(t => z.email().safeParse(t.leaderEmail).success).map(t => t._id);
+    if (!eligible.length) continue;
     for (let count = 0; count < 500 && !shouldStop(); count++) {
       const now = new Date();
-      const report = await TeamReport.findOneAndUpdate({ hackathonId: event._id, emailSentAt: null,
+      const report = await TeamReport.findOneAndUpdate({ hackathonId: event._id, teamId: { $in: eligible }, emailSentAt: null,
         $or: [{ emailClaimUntil: null }, { emailClaimUntil: { $lte: now } }],
       }, [{ $set: { emailClaimUntil: new Date(Date.now() + 5 * 60_000), emailFirstAttemptAt: { $ifNull: ['$emailFirstAttemptAt', now] } } }], { new: true });
       if (!report) break;
@@ -47,7 +65,7 @@ export async function sendDueScorecards(shouldStop: () => boolean = () => false)
           await TeamReport.updateOne({ _id: report._id }, { $set: { emailClaimUntil: null } }); break;
         }
         if (!readReportEnvelope(report.aiFeedback)) throw new Error('Report has not been generated');
-        const team = await Team.findOne({ _id: report.teamId, hackathonId: event._id }).select('leaderEmail teamCode');
+        const team = await Team.findOne({ _id: report.teamId, hackathonId: event._id, archivedAt: null }).select('leaderEmail teamCode');
         if (!team) throw new Error('Team is unavailable');
         await emailScorecard({ email: team.leaderEmail, teamCode: team.teamCode, eventName: event.name, reportId: report.id });
         await TeamReport.updateOne({ _id: report._id }, { $set: { emailSentAt: new Date(), emailClaimUntil: null, emailError: null } });

@@ -55,14 +55,14 @@ export function teamSourceHash(event: EventContext['event'], team: EventContext[
     rounds: getRounds(event).map(({ isActive: _active, ...round }) => round),
     normalizationEnabled: event.normalizationEnabled,
     team: [team._id, team.teamCode, team.githubUrl, team.liveUrl, team.projectTitle, team.problemStatement],
-    evaluations: [...evaluations].sort((a, b) => a._id.toString().localeCompare(b._id.toString())).map((e) => [e._id, e.judgeId, e.roundNumber ?? 1, Object.entries(e.scores).sort(([a], [b]) => a.localeCompare(b)), e.quickTags, e.rawComment, e.voiceAudioUrl, e.clientUpdatedAt]),
+    evaluations: [...evaluations].sort((a, b) => a._id.toString().localeCompare(b._id.toString())).map((e) => [e._id, e.judgeId, e.roundNumber ?? 1, Object.entries(e.scores ?? {}).sort(([a], [b]) => a.localeCompare(b)), e.quickTags, e.rawComment, e.voiceAudioUrl, e.clientUpdatedAt]),
   })).digest('hex');
 }
 
 export async function normalizeHackathon(id: string, session?: mongoose.ClientSession, roundNumber: number | 'all' = 'all', preloaded?: Pick<EventContext, 'event' | 'teams' | 'evaluations'>) {
   const event = preloaded?.event ?? await Hackathon.findById(id).select('+revision').session(session ?? null);
   if (!event) throw new ApiError(404, 'Hackathon not found');
-  const teams = preloaded?.teams ?? await Team.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
+  const teams = preloaded?.teams ?? await Team.find({ hackathonId: id, archivedAt: null }).sort({ _id: 1 }).session(session ?? null).lean();
   const evaluations = preloaded?.evaluations ?? await Evaluation.find({ hackathonId: id }).sort({ _id: 1 }).session(session ?? null).lean();
   const teamIds = new Set(teams.map((team) => team._id.toString()));
   const valid = evaluations.filter((evaluation) => teamIds.has(evaluation.teamId.toString()));

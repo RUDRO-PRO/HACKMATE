@@ -30,7 +30,11 @@ app.set('trust proxy', z.coerce.number().int().min(0).parse(process.env.TRUST_PR
 app.use(compression({threshold:1024}));
 const origins = new Set((process.env.CORS_ORIGINS || process.env.CERTIFICATE_PUBLIC_ORIGIN || 'https://hackmate-tech.vercel.app')
   .split(',').map(value => value.trim().replace(/\/$/, '')));
+origins.add('https://hackmate-tech.vercel.app');
+origins.add('http://localhost:3000');
 app.use(cors({
+  credentials: true,
+  exposedHeaders: ['X-Session-Invalid'],
   origin(origin, done) {
     const local = process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin ?? '');
     done(null, !!origin && (local || origins.has(origin)));

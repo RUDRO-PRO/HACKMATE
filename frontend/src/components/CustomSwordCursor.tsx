@@ -7,6 +7,7 @@ const INTERACTIVE_SELECTOR = 'a, button, [role="button"], select, summary';
 
 export default function CustomSwordCursor() {
   const [active, setActive] = useState(false);
+  const portalRef = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
 
@@ -111,13 +112,28 @@ export default function CustomSwordCursor() {
     };
   }, []);
 
+  useEffect(() => {
+    const root = portalRef.current;
+    if (!active || !root) return;
+    const body = document.body;
+    const keepLast = () => {
+      if (root.parentNode === body && body.lastChild !== root) body.appendChild(root);
+    };
+    keepLast();
+    const observer = new MutationObserver(keepLast);
+    observer.observe(body, { childList: true });
+    return () => observer.disconnect();
+  }, [active]);
+
   if (!active || typeof document === 'undefined') return null;
 
   return createPortal(
+    <div ref={portalRef} aria-hidden="true"
+      style={{ position: 'fixed', inset: 0, zIndex: 2147483647, pointerEvents: 'none' }}>
     <div
       ref={outerRef}
       aria-hidden="true"
-      className="fixed top-0 left-0 pointer-events-none select-none z-[2147483647]"
+      className="absolute top-0 left-0 pointer-events-none select-none"
       style={{
         opacity: 0,
         transform: 'translate3d(-100px, -100px, 0)',
@@ -172,6 +188,7 @@ export default function CustomSwordCursor() {
           />
         </svg>
       </div>
+    </div>
     </div>,
     document.body,
   );

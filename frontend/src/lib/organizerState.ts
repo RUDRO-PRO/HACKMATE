@@ -5,7 +5,7 @@ export function usePreference<T>(name: string, initial: T) {
   const { session, active } = useConsole();
   const key = 'hackmate.ui:' + session.organizer.id + ':' + active?.id + ':' + name;
   const [value, set] = useState<T>(() => {
-    try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? initial; } catch { return initial; }
+    try { const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null'); return typeof stored === typeof initial ? stored ?? initial : initial; } catch { return initial; }
   });
   useEffect(() => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {} }, [key, value]);
   return [value, set] as const;
@@ -23,7 +23,26 @@ export function rosterRequest(id: string, token: string, refresh = false) {
   const request = entry.pending ??= Promise.all([
     api<SavedTeam[]>(path + '/teams', { timeout: 120000 }),
     api<Overview>(path + '/overview', { timeout: 120000 }),
-  ]).then(data => entry.data = data).finally(() => { delete entry.pending; });
+  ]).then(([rows, overview]): Snapshot => {
+    if (!overview?.hackathon || overview.hackathon.id !== id || (rows != null && !Array.isArray(rows))) {
+      throw new Error('Could not read the roster. Please retry.');
+    }
+    const teams = (rows ?? []).map(team => {
+      if (!team?.id || team.hackathonId !== id || ![team.name, team.teamCode, team.tableNumber].every(v => typeof v === 'string')) {
+        throw new Error('Incomplete team record. Refresh the roster.');
+      }
+      for (const key of ['track', 'leaderName', 'leaderEmail', 'projectTitle', 'problemStatement', 'githubUrl', 'liveUrl'] as const) {
+        if (team[key] != null && typeof team[key] !== 'string') throw new Error('Invalid roster data. Please retry.');
+      }
+      return {
+        ...team,
+        members: Array.isArray(team.members) ? team.members.filter(name => typeof name === 'string') : [],
+        participants: Array.isArray(team.participants) ? team.participants.filter(p => typeof p?.fullName === 'string') : [],
+        pin: typeof team.pin === 'string' ? team.pin : null,
+      };
+    });
+    return entry.data = [teams, overview];
+  }).finally(() => { delete entry.pending; });
   return { cached: entry.data, request };
 }
 

@@ -2,10 +2,20 @@ import { groupBy } from './eventContext.service.js';
 import type { Round } from './rounds.service.js';
 
 export interface ScoreRow { teamId: { toString(): string }; judgeId: { toString(): string }; roundNumber?: number; scores: Record<string, number | null | undefined> }
+const positive = (n: number) => Number.isFinite(n) && n > 0;
+const weightOf = (n: number) => positive(n) ? n : 1;
+const finite = (n: number) => Number.isFinite(n) ? n : 0;
+function validMark(scores: ScoreRow['scores'], c: Round['criteria'][number]) {
+  const value = scores?.[c.id];
+  return positive(c.maxScore) && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= c.maxScore;
+}
+
 export function evaluationTotal(scores: ScoreRow['scores'], round: Round): number | null {
-  const scored = round.criteria.filter((c) => Number.isFinite(scores[c.id]));
+  const scored = round.criteria.filter((c) => validMark(scores, c));
   const max = scored.reduce((sum, c) => sum + c.maxScore, 0);
-  return max ? scored.reduce((sum, c) => sum + scores[c.id]!, 0) / max * 100 : null;
+  if (!positive(max)) return null;
+  const total = scored.reduce((sum, c) => sum + scores[c.id]!, 0) / max * 100;
+  return Number.isFinite(total) ? total : null;
 }
 
 export function aggregateScores(teamIds: string[], rounds: Round[], evaluations: ScoreRow[]) {
@@ -33,21 +43,21 @@ export function aggregateScores(teamIds: string[], rounds: Round[], evaluations:
       const criterionJudgeCounts: Record<string, number> = {};
       let coveredMaxScore = 0, normalizedSum = 0;
       for (const criterion of round.criteria) {
-        const scored = teamRows.filter((r) => Number.isFinite(r.evaluation.scores[criterion.id]));
+        const scored = teamRows.filter((r) => validMark(r.evaluation.scores, criterion));
         criterionJudgeCounts[criterion.id] = scored.length;
         if (!scored.length) continue;
         coveredMaxScore += criterion.maxScore;
         categoryScores[criterion.id] = scored.reduce((sum, r) => sum + r.evaluation.scores[criterion.id]!, 0) / scored.length;
         // Adjust only the criteria this judge actually scored, retaining criterion weighting.
         normalizedSum += scored.reduce((sum, r) => {
-          if (r.z === null || max === min) return sum + r.evaluation.scores[criterion.id]!;
+          if (r.z === null || max - min <= 1e-10) return sum + r.evaluation.scores[criterion.id]!;
           const adjustedTotal = (r.z - min) / (max - min) * 100;
           return sum + Math.min(criterion.maxScore, Math.max(0, r.evaluation.scores[criterion.id]! + (adjustedTotal - r.total) / 100 * criterion.maxScore));
         }, 0) / scored.length;
       }
       const roundScore = Object.values(categoryScores).reduce((a, b) => a + b, 0);
       const zValues = teamRows.flatMap((r) => r.z === null ? [] : [r.z]);
-      return [teamId, { teamId, roundNumber: round.roundNumber, weight: round.weight, totalMaxScore: round.totalMaxScore, coveredMaxScore,
+      return [teamId, { teamId, roundNumber: round.roundNumber, weight: weightOf(round.weight), totalMaxScore: finite(round.totalMaxScore), coveredMaxScore,
         roundScore, rawAvgScore: coveredMaxScore ? roundScore / coveredMaxScore * 100 : 0,
         normalizedScore: coveredMaxScore ? normalizedSum / coveredMaxScore * 100 : 0,
         zScore: zValues.reduce((a, b) => a + b, 0) / (zValues.length || 1),
@@ -60,7 +70,7 @@ export function aggregateScores(teamIds: string[], rounds: Round[], evaluations:
     const roundScores = byRound.map((rows) => rows.get(teamId)!);
     const scored = roundScores.filter((r) => r.evaluationCount > 0);
     const weight = scored.reduce((sum, r) => sum + r.weight, 0) || 1;
-    const average = (key: 'rawAvgScore' | 'normalizedScore' | 'zScore') => scored.reduce((sum, r) => sum + r[key] * r.weight, 0) / weight;
+    const average = (key: 'rawAvgScore' | 'normalizedScore' | 'zScore') => finite(scored.reduce((sum, r) => sum + r[key] * r.weight, 0) / weight);
     return { teamId, rawAvgScore: average('rawAvgScore'), normalizedScore: average('normalizedScore'), zScore: average('zScore'),
       evaluationCount: scored.reduce((sum, r) => sum + r.evaluationCount, 0), normalizationFallbackCount: scored.reduce((sum, r) => sum + r.normalizationFallbackCount, 0),
       categoryScores: Object.fromEntries(roundScores.flatMap((r) => Object.entries(r.categoryScores).map(([id, value]) => [rounds.length === 1 ? id : `r${r.roundNumber}_${id}`, value]))),
@@ -72,25 +82,26 @@ export function aggregateScores(teamIds: string[], rounds: Round[], evaluations:
 type RankRow = Pick<ReturnType<typeof aggregateScores>[number], 'evaluationCount' | 'rawAvgScore' | 'normalizedScore' | 'categoryScores'> & { teamCode: string };
 
 export function rankTeams<T extends RankRow>(rows: T[], rounds: Round[], adjusted: boolean, order: string[]) {
-  const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const keys = order.map(label => rounds.flatMap(r => r.criteria.filter(c => {
+  const clean = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const keys = (Array.isArray(order) ? order : []).filter(label => typeof label === 'string' && label.trim()).map(label => rounds.flatMap(r => r.criteria.filter(c => {
+    if (!positive(c.maxScore)) return false;
     const target = clean(label);
     const aliases = target === 'technicalimplementation' ? ['tech','technical','implementation'] : [];
     return [c.id, c.name].some(v => v === label || (target && (clean(v) === target || aliases.includes(clean(v)))));
-  }).map(c => ({ key: rounds.length === 1 ? c.id : 'r' + r.roundNumber + '_' + c.id, weight: r.weight, max: c.maxScore }))));
+  }).map(c => ({ key: rounds.length === 1 ? c.id : 'r' + r.roundNumber + '_' + c.id, weight: weightOf(r.weight), max: c.maxScore }))));
   const vectors = rows.map(row => ({ row, vector: [
     Number(row.evaluationCount > 0), adjusted ? row.normalizedScore : row.rawAvgScore,
     ...keys.map(criteria => {
-      const scored = criteria.filter(c => Number.isFinite(row.categoryScores[c.key]));
+      const scored = criteria.filter(c => Number.isFinite(row.categoryScores?.[c.key]));
       return scored.reduce((sum,c) => sum + row.categoryScores[c.key]! / c.max * c.weight, 0) /
         (scored.reduce((sum,c) => sum + c.weight, 0) || 1);
     }),
-  ].map(n => Number(n.toFixed(9))) }));
+  ].map(n => Number(finite(n).toFixed(9))) }));
   const compare = (a: number[], b: number[]) => {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i]! - a[i]!;
     return 0;
   };
-  vectors.sort((a,b) => compare(a.vector,b.vector) || a.row.teamCode.localeCompare(b.row.teamCode));
+  vectors.sort((a,b) => compare(a.vector,b.vector) || String(a.row.teamCode ?? '').localeCompare(String(b.row.teamCode ?? '')));
   let rank = 1;
   return vectors.map(({ row, vector }, i) => {
     if (i && compare(vector, vectors[i-1]!.vector)) rank = i+1;

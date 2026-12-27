@@ -8,11 +8,33 @@ import Sidebar from '@/components/Sidebar';
 import HackMateLoader from '@/components/HackMateLoader';
 import { activeKey, api, ConsoleContext, messageOf, readSession, type Hackathon, type Session } from '@/lib/api';
 
+function normalizeEvent(event: Hackathon): Hackathon {
+  if (typeof event?.id !== 'string' || !event.id || typeof event.name !== 'string' ||
+      !['draft', 'live', 'published'].includes(event.status)) throw new Error('Incomplete event data. Please retry.');
+  const rounds = Array.isArray(event.rounds) ? event.rounds.filter(Boolean).map((round, index) => ({
+    ...round,
+    roundNumber: index + 1,
+    name: typeof round.name === 'string' ? round.name : '',
+    criteria: Array.isArray(round.criteria) ? round.criteria.filter(c => typeof c?.name === 'string' && typeof c.id === 'string') : [],
+    weight: Number.isFinite(round.weight) ? round.weight : 1,
+    totalMaxScore: Number.isFinite(round.totalMaxScore) ? round.totalMaxScore : 0,
+  })) : [];
+  return {
+    ...event, rounds,
+    activeRound: rounds.some(r => r.roundNumber === event.activeRound) ? event.activeRound : 1,
+    targetJudgeCount: Number.isInteger(event.targetJudgeCount) ? event.targetJudgeCount : 1,
+    date: typeof event.date === 'string' ? event.date : '',
+    tieBreakers: Array.isArray(event.tieBreakers) ? event.tieBreakers.filter(s => typeof s === 'string') : [],
+    closedRounds: Array.isArray(event.closedRounds) ? event.closedRounds : [],
+  };
+}
+
 export default function OrganizerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [session, setSession] = useState<Session | null>(null);
   const [events, setEvents] = useState<Hackathon[]>([]);
+  const requestVersion = useRef(0);
   const selectionVersion = useRef(0);
   const [activeId, setActiveId] = useState('');
   const [emailEnabled, setEmailEnabled] = useState(false);
@@ -21,6 +43,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   const [error, setError] = useState('');
 
   const refreshEvents = useCallback(async (selectedId?: string): Promise<void> => {
+    const request = ++requestVersion.current;
     const selectionAtStart = selectionVersion.current;
     const saved = readSession();
     if (!saved) return;
@@ -29,18 +52,19 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
       timeout: 120_000,
       onColdStart: () => setColdStart(true),
     });
-    if (readSession()?.token !== saved.token) return;
+    if (request !== requestVersion.current || readSession()?.token !== saved.token) return;
     setColdStart(false);
-    setEvents(response.hackathons);
-    setEmailEnabled(response.emailEnabled);
+    const list = (response?.hackathons ?? []).filter(Boolean).map(normalizeEvent);
+    setEvents(list);
+    setEmailEnabled(Boolean(response?.emailEnabled));
     setActiveId((current) => {
       const preferred = selectionAtStart === selectionVersion.current ? selectedId ?? current : current;
       let stored = '';
       try { stored = localStorage.getItem(activeKey(saved.organizer.id)) ?? ''; } catch {}
       return (
-        response.hackathons.find((event) => event.id === preferred)?.id ??
-        response.hackathons.find((event) => event.id === stored)?.id ??
-        response.hackathons[0]?.id ??
+        list.find((event) => event.id === preferred)?.id ??
+        list.find((event) => event.id === stored)?.id ??
+        list[0]?.id ??
         ''
       );
     });
@@ -79,6 +103,16 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     }
   };
 
+  const commitEvent = (value: Hackathon, select = false) => {
+    const event = normalizeEvent(value);
+    requestVersion.current++;
+    setEvents(current => current.some(item => item.id === event.id)
+      ? current.map(item => item.id === event.id ? event : item)
+      : [event, ...current]);
+    if (select) selectEvent(event.id);
+    setError('');
+  };
+
   if (!session || loading) {
     return (
       <HackMateLoader
@@ -92,13 +126,13 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   const title = pathname.endsWith('/floor') ? 'Live Floor Command' : pathname.endsWith('/history') ? 'Events Archive / History' : pathname.endsWith('/judges')
     ? 'Judges & Mentors'
     : pathname.endsWith('/leaderboard')
-      ? 'Live Leaderboard'
+      ? 'Ranking'
       : pathname.endsWith('/certificates')
         ? 'Certificate Studio'
         : 'Setup & Teams';
 
   return (
-    <ConsoleContext.Provider value={{ session, events, active, selectEvent, refreshEvents, emailEnabled }}>
+    <ConsoleContext.Provider value={{ session, events, active, selectEvent, commitEvent, refreshEvents, emailEnabled }}>
       <div className="min-h-screen bg-[#FAF9F5] text-[#111111] hm-operations">
         <Sidebar onError={setError} />
         <div className="min-w-0 flex-1">
@@ -125,7 +159,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
                   }`}
                 >
                   {active?.status === 'live' ? <Radio size={13} strokeWidth={2.4} /> : <LockKeyhole size={13} strokeWidth={2.4} />}
-                  {active ? active.status : 'NO EVENT'}
+                  {active?.status === 'live' && pathname.endsWith('/setup') ? 'Published' : active?.status ?? 'NO EVENT'}
                 </span>
               </div>
             </div>

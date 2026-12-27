@@ -1,25 +1,25 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
-import { groupRoster, type Delimiter, memberCellNames, memberColumns, teamMembers, normalizeHeader, rosterAliases, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
+import { assignRosterTables, rosterDelimiter, detectRoster, groupImportRows, rosterContact, rosterMemberHeaders, ROSTER_WARNING, type RosterField, type Delimiter, memberCellNames, teamMembers, normalizeHeader, rosterAliases, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
 import { ApiError, email, httpUrl } from '../middleware/auth.js';
 
 const optionalUrl = z.string().trim().pipe(httpUrl.or(z.literal(''))).optional();
 export const teamInput = z.object({
   name: z.string().trim().min(1).max(120),
-  tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(z.string().trim().min(1).max(60)),
+  tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(z.string().trim().max(60)),
   githubUrl: optionalUrl,
   liveUrl: optionalUrl,
   leaderEmail: z.string().trim().pipe(email.or(z.literal(''))).default(''),
   leaderName: z.string().trim().max(120).optional(),
-  members: z.union([z.string(), z.array(z.string())]).optional(),
+  members: z.union([z.string(), z.array(z.string().trim().max(200))]).optional(),
   projectTitle: z.string().trim().max(500).optional(),
   problemStatement: z.string().optional(),
   track: z.string().trim().max(120).optional(),
 }).transform(({ name, tableNumber, leaderEmail, ...metadata }) => ({ name, tableNumber, leaderEmail, ...teamMetadata({ ...metadata, members: teamMembers(metadata.members, metadata.leaderName) }) }));
 const mappingSchema = z.record(z.string(), z.string().trim().min(1).nullable());
-const teamArray = z.array(teamInput).min(1).max(500).refine((teams) => new Set(teams.map((team) => team.tableNumber.toLowerCase())).size === teams.length, 'Room/table labels must be unique (case-insensitive)');
+const teamArray = z.array(teamInput).min(1).max(500).refine((teams) => new Set(teams.filter(t => t.tableNumber).map(t => t.tableNumber.toLowerCase())).size === teams.filter(t => t.tableNumber).length, 'Room/table labels must be unique (case-insensitive)');
 
-export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
+export function parseTeamImport(body: unknown, deferTables = false): z.infer<typeof teamInput>[] {
   let input = body;
   let delimiter: Delimiter = 'auto';
   let reviewed = false;
@@ -35,6 +35,7 @@ export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
     if (Buffer.byteLength(input, 'utf8') > 1_000_000) throw new ApiError(400, 'CSV must be smaller than 1 MB.');
     try {
       input = parse(input.trim(), {
+        delimiter: rosterDelimiter(input.trim()),
         columns: (headers: string[]) => {
           const columns = headers.map((header) => header.trim());
           if (new Set(columns.map(normalizeHeader)).size !== columns.length) throw new Error('Duplicate column headers');
@@ -44,35 +45,41 @@ export function parseTeamImport(body: unknown): z.infer<typeof teamInput>[] {
     } catch (error) { throw new ApiError(400, `Invalid CSV: ${error instanceof Error ? error.message : 'Check headers and quoted cells.'}`); }
   }
   if (Array.isArray(input)) input = input.map((row: unknown, index) => {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new ApiError(400, `Row ${index + 2}: expected an object`);
-    const entries = Object.entries(row);
-    const result = Object.fromEntries(Object.entries(rosterAliases).flatMap(([field, names]) => {
-      if (mapping[field] === null) return [];
-      if (field === 'members') {
-        const headers = memberColumns(Object.keys(row), mapping.members);
-        const members = headers.flatMap((header) => {
-          const value = (row as Record<string, unknown>)[header];
-          if (typeof value === 'string') return memberCellNames(header, value, delimiter);
-          if (Array.isArray(value) && value.every((name) => typeof name === 'string')) return value as string[];
-          throw new ApiError(400, `Row ${index + 2}: invalid or missing member column ${header}`);
-        });
-        return [[field, members]];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new ApiError(400, 'Row ' + (index + 2) + ': expected an object');
+    const headers = Object.keys(row);
+    const source = row as Record<string, unknown>;
+    const fields = detectRoster(headers);
+    for (const [key, header] of Object.entries(mapping)) {
+      if (!header) delete fields[key as RosterField];
+      else {
+        if (!headers.includes(header)) throw new ApiError(400, 'Row ' + (index + 2) + ': missing column ' + header);
+        fields[key as RosterField] = header;
       }
-      const matches = entries.filter(([header]) => mapping[field] ? header.trim() === mapping[field] : names.includes(normalizeHeader(header)));
-      if (matches.length > 1) throw new ApiError(400, `Row ${index + 2}: ambiguous ${field} columns; provide columnMapping`);
-      if (!matches.length && mapping[field]) throw new ApiError(400, `Row ${index + 2}: mapped column ${mapping[field]} is missing`);
-      return matches.length ? [[field, matches[0]![1]]] : [];
-    }));
-    if (result.members?.length && !('tableNumber' in result)) result.tableNumber = result.name;
-    if (result.members?.length && !('name' in result)) result.name = result.tableNumber;
-    if (reviewed && !teamMembers(result.members)?.some(n => n.toLowerCase() === String(result.leaderName ?? '').trim().toLowerCase())) delete result.leaderName;
-    return result;
+    }
+    if (!fields.name) throw new ApiError(400, ROSTER_WARNING);
+    const read = (header: string) => String(source[header] ?? '').trim();
+    const result: Record<string, unknown> = Object.fromEntries(Object.entries(fields).map(([key, header]) => [key, source[header]]));
+    const members = rosterMemberHeaders(headers, fields).flatMap(header => {
+      const value = source[header];
+      if (value == null) return [];
+      if (typeof value === 'string') return memberCellNames(header, value, delimiter);
+      if (Array.isArray(value) && value.every(name => typeof name === 'string')) return value as string[];
+      throw new ApiError(400, 'Row ' + (index + 2) + ': invalid member column ' + header);
+    });
+    const contact = rosterContact(headers, fields, read);
+    if (reviewed && !teamMembers(members)?.some(n => n.toLowerCase() === contact.leaderName.toLowerCase())) contact.leaderName = '';
+    return { ...result, ...contact, members, tableNumber: result.tableNumber ?? '' };
   });
-  const rows = z.array(teamInput).max(10000).safeParse(input);
-  const result = teamArray.safeParse(rows.success ? groupRoster(rows.data) : input);
+  const rows = z.array(teamInput).min(1).max(10000).safeParse(input);
+  let grouped: z.infer<typeof teamInput>[] = [];
+  if (rows.success) {
+    try { grouped = groupImportRows(rows.data); }
+    catch (error) { throw new ApiError(400, error instanceof Error ? error.message : ROSTER_WARNING); }
+  }
+  const result = rows.success ? teamArray.safeParse(grouped) : rows;
   if (!result.success) throw new ApiError(400, result.error.issues.map((issue) => {
     const [row, ...field] = issue.path;
     return `${typeof row === 'number' ? `Row ${row + 2}${field.length ? ` (${field.join('.')})` : ''}` : 'Roster'}: ${issue.message}`;
   }).join('; '));
-  return result.data;
+  return deferTables ? result.data : assignRosterTables(result.data).teams;
 }

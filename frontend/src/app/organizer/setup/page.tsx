@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Archive, MemberEditor, PinControls, RosterGuard, type Guard } from './RosterControls';
+import { Archive, MemberEditor, PinControls, TeamMenu, RosterGuard, type Guard } from './RosterControls';
 import { useDraft, usePreference, rosterRequest } from '@/lib/organizerState';
 import { teamMembers, type Delimiter } from '@hackmate/shared/teamMetadata';
-import TeamDetails from '@/components/TeamDetails';
+import Readiness from '@/components/Readiness';
+import { SetupDialog } from './SetupControls';
+import s from './setup.module.css';
 import HackMateLoader from '@/components/HackMateLoader';
 import Papa from 'papaparse';
 import {
@@ -16,9 +18,10 @@ import {
   Layers,
   LoaderCircle,
   LockKeyhole,
-  MapPin,
+  CalendarDays,
+  Users,
+  RefreshCw,
   Plus,
-  QrCode,
   Radio,
   Search,
   SlidersHorizontal,
@@ -40,17 +43,13 @@ import {
   type TeamInput,
 } from '@/lib/api';
 import {
-  CANONICAL_FIELDS,
+  CANONICAL_FIELDS, ROSTER_WARNING,
   populatedOptionalColumns,
   rosterCell,
   type CanonicalField,
   type ColumnMapping,
-  type InspectedCsv,
+  inspectCsv, prepareMappedRoster, type InspectedCsv,
 } from '@/lib/roster';
-
-function rosterSummary(teams: number, participants: number) {
-  return teams + (teams === 1 ? ' team' : ' teams') + ' · ' + participants + (participants === 1 ? ' participant' : ' participants');
-}
 
 function downloadSampleCsv() {
   const rows = [
@@ -66,8 +65,19 @@ function downloadSampleCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function eventDate(value: string) {
+  return value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Date unavailable';
+}
+
+function validDraftRounds(list: RoundInput[]) {
+  return Array.isArray(list) && list.length > 0 && list.length <= 5 && list.every(round =>
+    typeof round?.name === 'string' && Array.isArray(round.criteria) && round.criteria.length > 0 &&
+    round.criteria.every(item => typeof item?.id === 'string' && typeof item.name === 'string'));
+}
+
 function makeCriterionId(): string {
-  return `crit_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  return `crit_${Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function emptyRoundDraft(roundNumber = 1): RoundInput {
@@ -90,7 +100,7 @@ function toRoundInputs(event: Hackathon | null): RoundInput[] {
 }
 
 export default function SetupPage() {
-  const { active, refreshEvents, session } = useConsole();
+  const { active, commitEvent, session } = useConsole();
 
   // Command bar & readiness state
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -99,7 +109,6 @@ export default function SetupPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copiedEventId, setCopiedEventId] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoCsvInitRef = useRef('');
 
   // Create New Hackathon form state
   const [createRounds, setCreateRounds] = useState<RoundInput[]>(() => [emptyRoundDraft(1)]);
@@ -111,23 +120,16 @@ export default function SetupPage() {
 
   // Flexible CSV Importer state
   const [csv, setCsv] = useState('');
-  const [inspected, setInspected] = useState<InspectedCsv | null>(null);
   const [columnMapping, setColumnMapping] = useState<ColumnMapping>({});
-  const [parsed, setParsed] = useState<TeamInput[]>([]);
-  const [csvError, setCsvError] = useState('');
 
   // Saved Roster state
   const [roster, setRoster] = useState<SavedTeam[]>([]);
   const [rosterSearch, setRosterSearch] = usePreference('rosterSearch', '');
   const [rosterFilter, setRosterFilter] = useState<'active' | 'missing'>('active');
-  const [archiveOpen, setArchiveOpen] = useState(false);
   const [copiedTeamId, setCopiedTeamId] = useState<string | null>(null);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const exportMenuRef = useRef<HTMLDivElement>(null);
   const teamCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [rosterPage, setRosterPage] = useState(0);
-  const [showAllRoster, setShowAllRoster] = useState(false);
-  const [loadingRoster, setLoadingRoster] = useState(false);
+  const [loadingRoster, setLoadingRoster] = useState(Boolean(active));
   const [rosterError, setRosterError] = useState('');
   const [reload, setReload] = useState(0);
   const [revealedId, setRevealedId] = useState<string | null>(null);
@@ -141,12 +143,9 @@ export default function SetupPage() {
       document.removeEventListener('visibilitychange', hide);
     };
   }, [revealedId]);
-  const [policy, setPolicy] = usePreference('policy', { adjusted: active?.normalizationEnabled ?? false, order: active?.tieBreakers.join(', ') ?? '' });
+  const [policyEdit, setPolicy] = useState<{ adjusted: boolean; order: string } | null>(null);
+  const policy = policyEdit ?? { adjusted: active?.normalizationEnabled ?? false, order: active?.tieBreakers?.join(', ') ?? '' };
   const [guard, setGuard] = useState<Guard | null>(null);
-  const [repeatedNames, setRepeatedNames] = useState(0);
-  const [commaCells, setCommaCells] = useState(0);
-  const [confirmedSplit, setConfirmedSplit] = useState(false);
-  const needsReview = commaCells > 0 && !confirmedSplit;
   const [delimiter, setDelimiter] = useState<Delimiter>('auto');
   const [mapped, setMapped] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -161,20 +160,33 @@ export default function SetupPage() {
 
   const mounted = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const csvTouched = useRef(false);
+  const [progress, setProgress] = useState<{
+    teams: TeamInput[]; key: string; done: number; auto: boolean; activity: string;
+  } | null>(null);
   const importLock = useRef(false);
 
   const setRounds: typeof updateRounds = next => { setDirty(true); updateRounds(next); };
   const setTargetJudgeCount: typeof updateTarget = next => { setDirty(true); updateTarget(next); };
   const createDraft = useDraft('new', { creation, createRounds }, draft => {
-    setCreation(draft.creation); setCreateRounds(draft.createRounds);
+    const form = draft?.creation;
+    if (typeof form?.name === 'string' && typeof form.date === 'string' && typeof form.targetJudgeCount === 'string'
+        && ['draft', 'live'].includes(form.status) && typeof form.normalization === 'boolean') setCreation(form);
+    if (validDraftRounds(draft?.createRounds)) setCreateRounds(draft.createRounds.slice(0, 1));
   });
   const draft = useDraft(active?.id ?? '', {
     csv, columnMapping, mapped, delimiter, edits, importKey,
     config: dirty ? { rounds, targetJudgeCount } : null,
   }, saved => {
-    setCsv(saved.csv); setColumnMapping(saved.columnMapping); setMapped(saved.mapped);
-    setDelimiter(saved.delimiter); setEdits(saved.edits); setImportKey(saved.importKey);
-    if (saved.config) {
+    if (!csvTouched.current && typeof saved?.csv === 'string') {
+      setCsv(saved.csv);
+      setColumnMapping(saved.columnMapping ?? {});
+      setMapped(Boolean(saved.mapped));
+      setDelimiter(['auto','comma','keep','single'].includes(saved.delimiter) ? saved.delimiter : 'auto');
+      setEdits(saved.edits ?? {});
+      setImportKey(saved.importKey || (saved.csv ? crypto.randomUUID() : ''));
+    }
+    if (active?.status === 'draft' && saved?.config && validDraftRounds(saved.config.rounds) && Number.isFinite(saved.config.targetJudgeCount)) {
       setDirty(true); setRounds(saved.config.rounds); setTargetJudgeCount(saved.config.targetJudgeCount);
     }
   });
@@ -193,7 +205,9 @@ export default function SetupPage() {
 
   useEffect(() => {
     mounted.current = true;
+    window.addEventListener('hm-refresh', reloadRoster);
     return () => {
+      window.removeEventListener('hm-refresh', reloadRoster);
       mounted.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (teamCopyTimerRef.current) clearTimeout(teamCopyTimerRef.current);
@@ -201,41 +215,7 @@ export default function SetupPage() {
   }, []);
 
   useEffect(() => {
-    if (!exportMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!exportMenuRef.current?.contains(e.target as Node)) setExportMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExportMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [exportMenuOpen]);
-
-  // Auto-open CSV panel only on initial load of an event with zero teams (or a saved CSV draft)
-  useEffect(() => {
-    if (!active) {
-      autoCsvInitRef.current = '';
-      setCsvOpen(false);
-      setSettingsOpen(false);
-      return;
-    }
-    if (!loadingRoster && !rosterError && autoCsvInitRef.current !== active.id) {
-      autoCsvInitRef.current = active.id;
-      setCsvOpen(
-        Boolean(csv.trim()) ||
-          (roster.length === 0 && active.status !== 'published' && !active.finalizedAt),
-      );
-    }
-  }, [active, loadingRoster, rosterError, roster.length, csv]);
-
-  useEffect(() => {
     if (!createOpen) return;
-    setCreateError('');
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
@@ -261,6 +241,7 @@ export default function SetupPage() {
     const { cached, request } = rosterRequest(active.id, session.token, reload > 0);
     if (cached) { setRoster(cached[0]); setOverview(cached[1]); }
     setLoadingRoster(!cached);
+    if (!cached) { setRoster([]); setOverview(null); }
     void request.then(([teams, ov]) => {
       if (!ignore) { setRoster(teams); setOverview(ov); window.dispatchEvent(new CustomEvent('hackmate:roster',{detail:ov})); }
     }).catch(reason => { if (!ignore) setRosterError(messageOf(reason)); })
@@ -268,71 +249,72 @@ export default function SetupPage() {
     return () => { ignore = true; };
   }, [active?.id, reload, session.token]);
 
-  const manualMapping = mapped ? columnMapping : undefined;
-  useEffect(() => {
-    setConfirmedSplit(false); setCommaCells(0);
-    setParsed([]); setPage(0); setCsvError('');
-    if (!csv.trim()) { setInspected(null); return; }
-    const worker = new Worker(new URL('../../../lib/roster.worker.ts', import.meta.url));
-    worker.onmessage = ({ data }) => {
-      setInspected(data.info ?? null);
-      if (!mapped && data.info) setColumnMapping(data.info.autoMapping);
-      setRepeatedNames(data.repeatedNames ?? 0);
-      setCommaCells(data.ambiguous ?? 0);
-      setParsed(data.teams ?? []);
-      setCsvError(data.error ?? '');
-    };
-    worker.onerror = () => setCsvError('Could not read the CSV. Reload and try again.');
-    worker.postMessage({ csv, mapping: manualMapping, delimiter, tables: roster.map(t => t.tableNumber) });
-    return () => worker.terminate();
-  }, [csv, manualMapping, mapped, delimiter, roster]);
+  const { inspected, parsed, generatedTables, csvError } = useMemo(() => {
+    const empty = { parsed: [] as TeamInput[], generatedTables: [] as string[] };
+    let inspected: InspectedCsv | null = null;
+    if (!csv.trim()) return { ...empty, inspected, csvError: csv ? ROSTER_WARNING : '' };
+    try {
+      inspected = inspectCsv(csv);
+      const { teams, generated } = prepareMappedRoster(inspected.headers, inspected.rows,
+        mapped ? columnMapping : inspected.autoMapping, roster, delimiter);
+      return { inspected, parsed: teams, generatedTables: generated, csvError: teams.length ? '' : ROSTER_WARNING };
+    } catch (reason) {
+      const detail = messageOf(reason);
+      return { ...empty, inspected, csvError: detail === ROSTER_WARNING ? detail : ROSTER_WARNING + ' ' + detail };
+    }
+  }, [csv, mapped, columnMapping, roster, delimiter]);
+  const effectiveMapping = mapped ? columnMapping : inspected?.autoMapping ?? {};
 
   function handleCsvChange(value: string) {
-    setCsv(value); setMapped(false); setColumnMapping({}); setEdits({}); setParsed([]);
+    csvTouched.current = true;
+    setCsv(value); setPage(0); setMapped(false); setColumnMapping({}); setEdits({});
     setImportKey(value ? crypto.randomUUID() : '');
     setError(''); setNotice('');
   }
 
   function updateMapping(field: CanonicalField, header: string) {
-    const next = { ...columnMapping };
+    const next = { ...effectiveMapping };
     if (header) next[field] = header;
     else delete next[field];
-    setEdits({}); setMapped(true); setColumnMapping(next);
+    setPage(0); setEdits({}); setMapped(true); setColumnMapping(next);
   }
 
   const reviewed = useMemo(() => parsed.map(team => {
     const text = Object.hasOwn(edits,team.tableNumber) ? edits[team.tableNumber] : undefined;
-    if (text === undefined) return team;
+    if (typeof text !== 'string') return team;
     const members = teamMembers(text.split('\n')) ?? [];
     return { ...team, members };
   }), [parsed, edits]);
 
   async function readFile(file?: File): Promise<void> {
-    if (!file || !draft.ready || busy) return;
+    if (!file || busy || importLock.current) return;
     if (!file.name.toLowerCase().endsWith('.csv') || file.size > 1_000_000) {
-      setCsvError('Choose a CSV file smaller than 1 MB.');
+      handleCsvChange(''); setCsvOpen(true);
+      setError('Choose a CSV file smaller than 1 MB.');
       return;
     }
     try {
       const value = await file.text();
       setDelimiter('auto');
-      handleCsvChange(value);
+      handleCsvChange(value || ' ');
+      setCsvOpen(true);
     } catch (reason) {
-      setCsvError(messageOf(reason));
+      handleCsvChange(''); setCsvOpen(true); setError(messageOf(reason));
     }
   }
 
   function validateRoundsList(list: RoundInput[]): string | null {
     if (!list.length || list.length > 5) return 'Configure 1 to 5 rounds.';
     for (const round of list) {
-      if (!round.name.trim()) return `Round ${round.roundNumber} needs a name.`;
+      if (!round.name.trim() || round.name.trim().length > 120) return `Round ${round.roundNumber} needs a name of 1–120 characters.`;
       if (!Number.isFinite(round.weight) || round.weight <= 0 || round.weight > 1000) {
         return `Round ${round.roundNumber} weight must be greater than 0 (max 1000).`;
       }
+      if (round.criteria.length > 50) return 'Use at most 50 criteria per round.';
       if (!round.criteria.length) return `Round ${round.roundNumber} must have at least 1 criterion.`;
       const ids = new Set<string>();
       for (const criterion of round.criteria) {
-        if (!criterion.name.trim()) return `All criteria in Round ${round.roundNumber} must have a name.`;
+        if (!criterion.name.trim() || criterion.name.trim().length > 120) return `All criteria in Round ${round.roundNumber} need names of 1–120 characters.`;
         if (!Number.isFinite(criterion.maxScore) || criterion.maxScore <= 0 || criterion.maxScore > 100_000) {
           return `Enter max points (0.01–100000) for "${criterion.name.trim()}" in Round ${round.roundNumber}.`;
         }
@@ -365,7 +347,10 @@ export default function SetupPage() {
       return;
     }
     const form = new FormData(event.currentTarget);
-    const targetCount = Number(form.get('targetJudgeCount') || 1);
+    const targetCount = Number(form.get('targetJudgeCount'));
+    if (!creation.name.trim()) return setCreateError('Enter a hackathon name.');
+    if (!Number.isFinite(Date.parse(creation.date))) return setCreateError('Enter an event date.');
+    if (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > 100) return setCreateError('Enter 1–100 judges per team.');
     setBusy('create');
     setCreateError('');
     setError('');
@@ -377,16 +362,17 @@ export default function SetupPage() {
           name: String(form.get('name')).trim(),
           date: String(form.get('date')),
           rounds: cleanRoundsPayload(createRounds),
-          targetJudgeCount: Number.isInteger(targetCount) && targetCount >= 1 && targetCount <= 100 ? targetCount : 1,
+          targetJudgeCount: targetCount,
           status: String(form.get('status') || 'draft') as 'draft' | 'live',
           normalizationEnabled: form.get('normalization') === 'on',
           autoEmailAt: null,
         },
       });
+      if (!mounted.current) return;
+      commitEvent(created, true);
       setCreation({ name: '', date: new Date().toISOString().slice(0,10), status: 'draft', targetJudgeCount: '1', normalization: false });
       setCreateOpen(false);
       setCreateRounds([emptyRoundDraft(1)]);
-      await refreshEvents(created.id);
       setNotice(`Created "${created.name}" (${created.status.toUpperCase()}).`);
     } catch (reason) {
       setCreateError(messageOf(reason));
@@ -397,7 +383,8 @@ export default function SetupPage() {
 
   async function saveRounds(): Promise<void> {
     if (!active || busy) return;
-    const validationErr = validateRoundsList(rounds);
+    if (roundsLocked) return;
+    const validationErr = roundValidationError;
     if (validationErr) {
       setError(validationErr);
       return;
@@ -406,14 +393,14 @@ export default function SetupPage() {
     setError('');
     setNotice('');
     try {
-      await api(`${eventPath(active.id)}/rounds`, {
+      const updated = await api<Partial<Hackathon>>(`${eventPath(active.id)}/rounds`, {
         method: 'PATCH',
         body: {
           rounds: cleanRoundsPayload(rounds),
-          targetJudgeCount: Math.max(1, Math.min(100, Math.round(targetJudgeCount || 1))),
+          targetJudgeCount: targetJudgeCount,
         },
       });
-      await refreshEvents();
+      commitEvent({ ...active, ...updated });
       setReload((v) => v + 1);
       setDirty(false);
       setNotice('Rounds, weights, and rubric criteria saved.');
@@ -430,11 +417,11 @@ export default function SetupPage() {
     setError('');
     setNotice('');
     try {
-      await api(`${eventPath(active.id)}/active-round`, {
+      const updated = await api<Partial<Hackathon>>(`${eventPath(active.id)}/active-round`, {
         method: 'PATCH',
         body: { activeRound: nextRound },
       });
-      await refreshEvents();
+      commitEvent({ ...active, ...updated });
       setNotice(`Active round switched to Round ${nextRound}. Judges & mentors now score Round ${nextRound}.`);
     } catch (reason) {
       setError(messageOf(reason));
@@ -449,11 +436,11 @@ export default function SetupPage() {
     setError('');
     setNotice('');
     try {
-      await api<Hackathon>(`${eventPath(active.id)}/go-live`, {
+      const updated = await api<Hackathon>(`${eventPath(active.id)}/go-live`, {
         method: 'PATCH',
         body: {},
       });
-      await refreshEvents();
+      commitEvent({ ...active, ...updated });
       setReload((v) => v + 1);
       setNotice(`${active.name} is now LIVE! Judges and mentors can discover the event by email and begin scoring.`);
     } catch (reason) {
@@ -463,26 +450,51 @@ export default function SetupPage() {
     }
   }
 
+  function closeCsv() {
+    if (importLock.current) return;
+    setProgress(null);
+    setCsvOpen(false);
+  }
+
   async function importTeams(): Promise<void> {
-    if (!active || !parsed.length || needsReview || importLock.current || loadingRoster || rosterError) return;
+    if (!active || busy || importLock.current || (!progress && !reviewed.length)) return;
     importLock.current = true;
     setBusy('import');
     setError('');
     setNotice('');
     try {
-      const generated = await api<Credential[]>(`${eventPath(active.id)}/teams/bulk`, {
-        method: 'POST',
-        body: { teams: reviewed, reviewed: true, importKey },
-        timeout: 600_000,
-      });
-      if (!mounted.current) return;
+      // Freeze the reviewed payload across roster refreshes and retries.
+      let plan = progress ?? {
+        teams: reviewed, key: importKey || crypto.randomUUID(), done: 0,
+        auto: !effectiveMapping.tableNumber, activity: 'Generating Team IDs & PINs…',
+      };
+      setProgress(plan);
+      const size = plan.teams.length <= 20 ? 2 : 5;
+      while (plan.done < plan.teams.length) {
+        const batch = plan.teams.slice(plan.done, plan.done + size);
+        const saved = await api<Credential[]>(eventPath(active.id) + '/teams/bulk', {
+          method: 'POST',
+          body: {
+            teams: plan.auto ? batch.map(team => ({ ...team, tableNumber: undefined })) : batch,
+            reviewed: true, importKey: plan.key, batchIndex: plan.done / size,
+          },
+          retries: 2, timeout: 30000,
+        });
+        if (!mounted.current) return;
+        if (!Array.isArray(saved) || saved.length !== batch.length ||
+            saved.some(t => !t?.id || !t.teamCode || !t.tableNumber) || new Set(saved.map(t => t.id)).size !== batch.length)
+          throw new Error('The server did not confirm every team in this batch. Retry to verify the saved teams.');
+        plan = { ...plan, done: plan.done + saved.length,
+          activity: '✓ Saved ' + saved.map(t => t.tableNumber + ' ' + t.name).join(', ') };
+        setProgress(plan);
+      }
       handleCsvChange('');
+      resetFilters();
       reloadRoster();
-      setNotice(`${generated.length} teams saved to ${active.name}. Encrypted PINs and QR cards are ready below.`);
     } catch (reason) {
       if (mounted.current) {
         setError(messageOf(reason));
-        setReload((value) => value + 1);
+        reloadRoster();
       }
     } finally {
       importLock.current = false;
@@ -490,9 +502,13 @@ export default function SetupPage() {
     }
   }
 
+  const totalImport = progress?.teams.length ?? 0;
+  const importPercent = progress ? Math.floor(progress.done * 100 / totalImport) : 0;
+  const importComplete = progress?.done === totalImport;
+
   function downloadRoster() {
     const rows = roster.map(team => ({
-      team_name: team.name, table_number: team.tableNumber, leader_email: team.leaderEmail,
+      team_code: team.teamCode, team_name: team.name, table_number: team.tableNumber, leader_email: team.leaderEmail,
       team_lead_name: team.leaderName, members: team.members?.join('; '), project_title: team.projectTitle,
       track: team.track, problem_statement: team.problemStatement, github_url: team.githubUrl, live_url: team.liveUrl,
     }));
@@ -505,6 +521,7 @@ export default function SetupPage() {
   }
 
   function exportCredentials(): void {
+    if (withPins.length !== roster.length) return setError('Reset unavailable PINs before exporting credentials.');
     const optionalColumns = populatedOptionalColumns(withPins).filter(column => column.key !== 'leaderEmail');
 
     const fields = [
@@ -582,7 +599,7 @@ export default function SetupPage() {
 
         const qrPayload = privateSlip ? window.location.origin + "/team/login?t=" + encodeURIComponent(team.teamCode) : `${window.location.origin}/judge?e=${encodeURIComponent(active.id)}&t=${encodeURIComponent(team.teamCode)}`;
         const qr = document.createElement('canvas');
-        await QRCode.toCanvas(qr, qrPayload, { width: 480, margin: 1, errorCorrectionLevel: 'M' });
+        await QRCode.toCanvas(qr, qrPayload, { width: 480, margin: 4, errorCorrectionLevel: 'M' });
         const qrSize = 40 * scale;
         context.drawImage(qr, (width * scale - qrSize) / 2, 11 * scale, qrSize, qrSize);
 
@@ -659,175 +676,207 @@ export default function SetupPage() {
     });
   }, [roster, rosterSearch, rosterFilter]);
 
-  const PAGE_SIZE = 50;
+  const PAGE_SIZE = 10;
   const totalRosterPages = Math.max(1, Math.ceil(filteredRoster.length / PAGE_SIZE));
   const safeRosterPage = Math.min(rosterPage, totalRosterPages - 1);
-  const visibleRoster = showAllRoster || filteredRoster.length <= PAGE_SIZE
+  const visibleRoster = filteredRoster.length <= PAGE_SIZE
     ? filteredRoster
     : filteredRoster.slice(safeRosterPage * PAGE_SIZE, safeRosterPage * PAGE_SIZE + PAGE_SIZE);
 
-  const previewOptionalCols = useMemo(() => populatedOptionalColumns(parsed).filter(c => c.key !== 'members'), [parsed]);
+  const memberCount = reviewed.reduce((sum, team) => sum + (team.members?.length ?? 0), 0);
 
-  const roundValidationError = validateRoundsList(rounds);
+  const roundValidationError = !Number.isInteger(targetJudgeCount) || targetJudgeCount < 1 || targetJudgeCount > 100
+    ? 'Enter a whole number of judges from 1 to 100.' : validateRoundsList(rounds);
 
+  const locked = !!active?.finalizedAt || active?.status === 'published';
+  const first = safeRosterPage * PAGE_SIZE;
+  const pageStart = Math.max(0, Math.min(safeRosterPage - 2, totalRosterPages - 5));
+  const feedback = <>
+    {error && <p role="alert" className="error">{error}</p>}
+    {notice && <p role="status" className="notice">{notice}</p>}
+    {rosterError && <div role="alert" className="error flex items-center justify-between gap-2">
+      {rosterError}<button className={s.button} onClick={reloadRoster}>Retry</button>
+    </div>}
+  </>;
+  const resetFilters = () => { setRosterSearch(''); setRosterFilter('active'); setRosterPage(0); };
   return (
-    <div className="space-y-4">
-      {active && active.status!=='published' && statusBadge(draft)}
+    <div className={s.workspace + ' max-w-[1440px] mx-auto px-4 lg:px-6 py-5 grid grid-cols-1 lg:grid-cols-[330px_1fr] gap-6 items-start'}>
       {guard && active && <RosterGuard guard={guard} eventId={active.id} close={() => setGuard(null)} reload={reloadRoster} />}
-      {active && !draft.ready && draft.status === 'failed' && <p className="notice">Draft unavailable. Retry before editing.</p>}
-      {/* Unified Event Command Card */}
-      <section className="rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-5 shadow-[4px_4px_0px_#111111]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <span className="inline-block rounded border border-[#111111] bg-[#F15A14] px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-[0.08em] text-[#111111]">
-              Active Event
-            </span>
-            <h2 className="mt-1.5 text-2xl font-extrabold leading-tight tracking-tight text-[#111111]">
-              {active ? active.name : 'No Hackathon Selected'}
-            </h2>
-            {active ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-xs font-bold text-[#111111]">
-                <span className="rounded-md border border-[#111111] bg-[#FAF9F5] px-2.5 py-1 tabular-num">
-                  {activeRoundList.length} {activeRoundList.length === 1 ? 'Round' : 'Rounds'}
-                </span>
-                <span className="rounded-md border border-[#111111] bg-[#FAF9F5] px-2.5 py-1 tabular-num">
-                  {new Date(active.date).toLocaleDateString()}
-                </span>
-                <span className="rounded-md border border-[#111111] bg-[#FAF9F5] px-2.5 py-1 tabular-num">
-                  {roster.length} {roster.length === 1 ? 'Team' : 'Teams'}
-                </span>
-                <span className="rounded-md border border-[#111111] bg-[#FAF9F5] px-2.5 py-1 tabular-num">
-                  {participantCount} {participantCount === 1 ? 'Participant' : 'Participants'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyEventId(active.id)}
-                  title="Copy Event ID"
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
-                    copiedEventId
-                      ? 'border-[#111111] bg-[#15803D] text-[#FFFFFF]'
-                      : 'border-[#111111] bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
-                  }`}
-                >
-                  {copiedEventId ? (
-                    <span>Copied ✓</span>
-                  ) : (
-                    <>
-                      <span className="max-w-[160px] truncate sm:max-w-none">ID: {active.id}</span>
-                      <Copy size={12} />
-                    </>
-                  )}
-                </button>
-              </div>
-            ) : (
-              <p className="mt-2 text-sm text-[#57534E]">
-                Create a hackathon to configure rounds, import teams, and invite staff.
-              </p>
-            )}
+      <aside className="min-w-0 lg:sticky lg:top-4 space-y-5">
+        <section className={s.card + ' space-y-4 p-5'}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={s.mono + ' text-xs font-bold uppercase tracking-wider text-[#F15A14]'}>Event Passport</span>
+            <button className={s.button} onClick={() => { setCreateError(''); setCreateOpen(true); }}><Plus size={14}/> New Event</button>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-4 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111]"
-            >
-              <Plus size={16} strokeWidth={2.5} />
-              New Event
-            </button>
-            {!active && (
-              <Link href="/organizer/history" className="btn">
-                Restore an event
-              </Link>
-            )}
-            {active && (
-              <>
-                <button
-                  type="button"
-                  aria-expanded={csvOpen}
-                  aria-controls="setup-csv-drawer"
-                  onClick={() => setCsvOpen((curr) => !curr)}
-                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] px-4 py-2 text-sm font-extrabold shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] ${
-                    csvOpen
-                      ? 'bg-[#111111] text-[#FAF9F5] hover:bg-[#F15A14] hover:text-[#111111]'
-                      : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
-                  }`}
-                >
-                  <UploadCloud size={15} strokeWidth={2.3} />
-                  Import CSV
-                </button>
-                <button
-                  type="button"
-                  aria-expanded={settingsOpen}
-                  aria-controls="setup-settings-drawer"
-                  onClick={() => setSettingsOpen((curr) => !curr)}
-                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] px-4 py-2 text-sm font-extrabold shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] ${
-                    settingsOpen
-                      ? 'bg-[#111111] text-[#FAF9F5] hover:bg-[#F15A14] hover:text-[#111111]'
-                      : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
-                  }`}
-                >
-                  <SlidersHorizontal size={15} strokeWidth={2.3} />
-                  Settings &amp; Rounds
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom Slim Scoring Policy & Lifecycle Strip */}
-        {active && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#111111] pt-3">
-            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#57534E]">
-              <span className="inline-flex items-center gap-1 font-mono font-extrabold text-[#111111]">
-                {active.status === 'draft' ? (
-                  <SlidersHorizontal size={12} strokeWidth={2.4} />
-                ) : (
-                  <LockKeyhole size={12} strokeWidth={2.4} />
-                )}
-                {active.status === 'draft' ? 'Editable until live' : 'Locked'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-[#111111]">
-                {active.normalizationEnabled ? 'Judge-adjusted scores' : 'Raw scores'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Overall
-                {active.tieBreakers.length > 0 ? ` → ${active.tieBreakers.join(' → ')}` : ''} → Joint Rank
-              </span>
-            </p>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {active.status === 'draft' && (
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => { void goLive(); }}
-                  className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] bg-[#15803D] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-[#FFFFFF] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50"
-                >
-                  {busy === 'go-live' ? <LoaderCircle size={13} className="animate-spin" /> : <Radio size={13} />}
-                  Publish Event (Go Live)
-                </button>
-              )}
-              {active.status === 'live' && (
-                <Link
-                  href="/organizer/leaderboard"
-                  className="inline-flex items-center gap-1 rounded-md border-2 border-[#111111] bg-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
-                >
-                  Open Live Leaderboard →
-                </Link>
-              )}
+          {!active ? <>
+            <h2 className="text-2xl font-extrabold">No event selected</h2>
+            <p className="text-sm text-[#57534E]">Create a hackathon to configure rounds and import teams.</p>
+            <Link href="/organizer/history" className={s.button}>Restore an event</Link>
+          </> : <>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="min-w-0 text-2xl font-extrabold leading-tight [overflow-wrap:anywhere]">{active.name}</h2>
+              <span className={s.badge} data-draft={active.status === 'draft'}>{active.status === 'draft' ? 'Draft' : 'Published'}</span>
             </div>
-          </div>
-        )}
+            <div className={s.meta}>
+              <p><CalendarDays size={15}/> {eventDate(active.date)}</p>
+              <p><Users size={15}/> {loadingRoster ? 'Loading roster…' : rosterError ? 'Roster unavailable' :
+                <span><b className={s.mono}>{roster.length}</b> {roster.length === 1 ? 'Team' : 'Teams'} Registered · <b className={s.mono}>{participantCount}</b> Participants</span>}</p>
+              <p><Layers size={15}/> {activeRoundList.length} {activeRoundList.length === 1 ? 'Round' : 'Rounds'} · {active.normalizationEnabled ? 'Judge-adjusted' : 'Raw scores'}</p>
+              <p>
+                {draft.status === 'failed' ? <button className="underline" onClick={draft.retry}>Draft unavailable · Retry</button>
+                  : draft.status === 'conflict' ? 'Draft changed on another device'
+                  : dirty || policyEdit ? 'Settings pending · Review before publishing'
+                  : draft.status === 'saved' ? <span className="inline-flex items-center gap-1 font-bold text-[#15803D]"><Check size={14}/> Saved</span>
+                  : draft.status === 'loading' ? 'Loading draft…' : 'Saving draft…'}
+              </p>
+            </div>
+            <div className={s.idBox}>
+              <span className="truncate" title={active.id}>ID: {active.id}</span>
+              <button title="Copy Event ID" aria-label="Copy Event ID" onClick={() => copyEventId(active.id)}>
+                {copiedEventId ? <><Check size={12}/> Copied</> : <><Copy size={12}/> Copy</>}
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {active.status === 'draft' ? <button className={s.live} disabled={!!busy || dirty || !!policyEdit || !draft.ready}
+                onClick={() => void goLive()}><Radio size={15}/> Publish Event (Go Live)</button> :
+                <select className={s.round} aria-label="Active Round" value={active.activeRound} disabled={locked || !!busy}
+                  onChange={e => void switchActiveRound(Number(e.target.value))}>
+                  {activeRoundList.map(round => <option key={round.roundNumber} value={round.roundNumber}>Round {round.roundNumber} · {round.name}</option>)}
+                </select>}
+              <button className={s.button + ' w-full'} aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
+                <SlidersHorizontal size={14}/> Settings &amp; Rounds Configuration <ChevronDown size={14}/>
+              </button>
+            </div>
+          </>}
+        </section>
+        {active && <section className={s.upload} data-drag={dragging}
+          onDragOver={e => { e.preventDefault(); if (!locked) setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={e => { e.preventDefault(); setDragging(false); if (!locked) void readFile(e.dataTransfer.files[0]); }}>
+          <UploadCloud size={26} className="mx-auto"/>
+          <h2 className="mt-2 text-sm font-extrabold uppercase">Import Teams CSV</h2>
+          {locked ? <p className="mt-2 text-sm">Imports closed after finalization.</p> : <>
+            <p className="mx-auto my-3 max-w-[230px] text-sm text-[#57534E]">Drag &amp; drop team roster CSV here, or browse files</p>
+            <button className={s.button} disabled={!!busy} onClick={() => fileInput.current?.click()}>Browse File</button>
+            <input ref={fileInput} aria-label="Upload CSV roster" type="file" accept=".csv,text/csv" className="sr-only"
+              disabled={!!busy} onChange={e => { void readFile(e.target.files?.[0]); e.target.value = ''; }}/>
+            <button className="mx-auto mt-4 flex items-center gap-1 text-xs font-bold text-[#F15A14] hover:underline" onClick={downloadSampleCsv}>
+              <Download size={14}/> Download Sample CSV template
+            </button>
+            <button className="mt-3 text-xs font-semibold text-[#57534E] underline underline-offset-2" disabled={!!busy}
+              onClick={() => setCsvOpen(true)}>{csv ? 'Review saved CSV' : 'Paste CSV instead'}</button>
+            {csvError && !csvOpen && <p className="error mt-2 text-xs" role="alert">{csvError}</p>}
+          </>}
+        </section>}
+      </aside>
 
-        {/* Slide-down Settings & Rounds 2-Column Workspace */}
-        {active && settingsOpen && (
-          <div id="setup-settings-drawer" className="mt-4 border-t-2 border-[#111111] pt-5">
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              {/* Left Column (lg:col-span-4) — Compact Event & Live Controls */}
-              <aside className="space-y-4 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4 lg:col-span-4">
+      <div className="min-w-0">
+        <section className={s.card + ' min-w-0 overflow-hidden'}>
+          <div className="space-y-3 border-b-2 border-[#111111] p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-extrabold">Saved Team Roster <span className={s.mono}>({loadingRoster || rosterError ? '—' : roster.length})</span></h2>
+              {active && <button aria-label="Refresh roster" title="Refresh roster" className={s.button} disabled={loadingRoster} onClick={reloadRoster}>
+                <RefreshCw size={15} className={loadingRoster ? 'animate-spin' : ''}/>
+              </button>}
+              <div className="ml-auto"><Readiness/></div>
+            </div>
+            {active && <div className="flex flex-wrap items-center gap-2">
+              <label className="relative min-w-0 flex-[1_1_240px]">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={15}/>
+                <input className={s.search} aria-label="Filter saved teams" type="search" placeholder="Search team name, ID, table, or member..."
+                  value={rosterSearch} onChange={e => { setRosterSearch(e.target.value); setRosterPage(0); }}/>
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                <button className={s.filter} aria-pressed={rosterFilter === 'active'} onClick={() => { setRosterFilter('active'); setRosterPage(0); }}>Active ({roster.length})</button>
+                <button className={s.filter} aria-pressed={rosterFilter === 'missing'} onClick={() => { setRosterFilter('missing'); setRosterPage(0); }}>Missing Members ({missingMembersCount})</button>
+                <Archive eventId={active.id} locked={locked} revision={reload} restore={target => setGuard({ action: 'restore', target })}/>
+              </div>
+            </div>}
+            {!csvOpen && !settingsOpen && feedback}
+          </div>
+          {loadingRoster ? <div className="grid min-h-40 place-items-center"><HackMateLoader variant="inline" statusText="LOADING TEAM ROSTER..."/></div> :
+            !roster.length ? !rosterError && <p className="p-8 text-center text-sm text-[#57534E]">{!active ? 'Select or create an event to view its roster.' : locked ? 'No active teams.' : 'No teams yet. Import a CSV to get started.'}</p> :
+            <>
+              <div className="overflow-x-auto" role="region" aria-label="Saved teams" tabIndex={0}>
+                <table className={s.table}>
+                  <thead><tr>{['Team ID & Name','Members','Count','Team PIN','QR / Actions'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+                  <tbody>
+                    {!visibleRoster.length && <tr><td colSpan={5}>No teams match. <button className="underline" onClick={resetFilters}>Clear filter</button></td></tr>}
+                    {visibleRoster.map(team => {
+                      const members = team.members ?? [];
+                      const table = /^(?:T-?)?(\d+)$/i.exec(team.tableNumber);
+                      const printQR = () => void exportPdf([team]);
+                      return <tr key={team.id}>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <span className={s.tableTag} title={team.tableNumber}>{table ? 'T-' + table[1]!.padStart(2,'0') : team.tableNumber}</span>
+                            <strong className="truncate" title={team.name}>{team.name}</strong>
+                          </div>
+                          <button className={s.code} title={'Copy Team ID ' + team.teamCode} onClick={() => copyTeamCode(team.id, team.teamCode)}>
+                            {copiedTeamId === team.id ? <><Check size={12}/> Copied</> : <>{team.teamCode} <Copy size={11}/></>}
+                          </button>
+                        </td>
+                        <td>
+                          <span className="line-clamp-2" title={members.join(', ')}>{members.join(', ') || <span className="text-[#57534E]">No names recorded</span>}</span>
+                          {team.needsReview && <span className="text-xs text-amber-800">Review names</span>}
+                        </td>
+                        <td><span className={members.length
+                          ? "inline-flex items-center justify-center min-w-[30px] h-7 px-2 rounded-md font-mono font-extrabold text-xs bg-[#F15A14] text-[#111111] border-2 border-[#111111] shadow-[2px_2px_0px_#111111] tabular-nums"
+                          : "inline-flex items-center justify-center min-w-[30px] h-7 px-2 rounded-full bg-[#FAF9F5] text-[#57534E] border-2 border-[#111111]/40 font-mono font-bold text-xs tabular-nums"}>{members.length}</span></td>
+                        <td><PinControls team={team} visible={revealedId === team.id} toggle={() => setRevealedId(revealedId === team.id ? null : team.id)}/></td>
+                        <td><div className={s.actions}>
+                          <button className={s.button} title="Reprint QR card" disabled={!!busy} onClick={printQR}>QR</button>
+                          <MemberEditor team={team} locked={locked} reload={() => { reloadRoster(); setNotice('Team saved.'); }}/>
+                          <TeamMenu team={team} locked={locked} guard={setGuard} reprint={printQR}/>
+                        </div></td>
+                      </tr>;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className={s.footer}>
+                <span className={s.mono}>Showing {visibleRoster.length ? first + 1 : 0}–{first + visibleRoster.length} of {filteredRoster.length} teams</span>
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Roster pages">
+                  <button className={s.button} disabled={!safeRosterPage} onClick={() => setRosterPage(safeRosterPage - 1)}>Prev</button>
+                  {Array.from({ length: Math.min(5,totalRosterPages) }, (_,i) => pageStart + i).map(n =>
+                    <button className={s.button} key={n} aria-current={n === safeRosterPage ? 'page' : undefined} onClick={() => setRosterPage(n)}>{n+1}</button>)}
+                  <button className={s.button} disabled={safeRosterPage + 1 >= totalRosterPages} onClick={() => setRosterPage(safeRosterPage + 1)}>Next</button>
+                </div>
+              </div>
+            </>}
+        </section>
+        {active && !loadingRoster && !rosterError && (
+          <section aria-label="Downloads and A4 print pack" className="mt-5 rounded-xl border-2 border-[#111111] bg-white p-4 shadow-[4px_4px_0px_#111111]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-mono text-sm font-extrabold tracking-wide">DOWNLOADS &amp; A4 PRINT PACK</h3>
+              <span className="rounded-full border border-[#111111]/30 bg-[#FAF9F5] px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#57534E]">All {roster.length} Active Teams</span>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {[
+                { title: 'Public Table QR Cards (A4)', hint: 'All ' + roster.length + ' teams QR sheet', run: () => void exportPdf(),
+                  style: 'bg-[#F15A14] text-[#111111] shadow-[3px_3px_0px_#111111]' },
+                { title: 'Private PIN Slips (A4)', hint: 'Secret team login slips', run: () => void exportPdf(roster, true),
+                  style: 'bg-[#111111] text-white shadow-[3px_3px_0px_#F15A14]' },
+                { title: 'Credentials CSV', hint: 'Team IDs + Access PINs', run: exportCredentials },
+                { title: 'Roster CSV', hint: 'Teams + member names', run: downloadRoster },
+              ].map(({ title, hint, run, style }) => (
+                <button key={title} type="button" disabled={!!busy || !roster.length} onClick={run}
+                  className={'flex min-w-0 flex-col items-start gap-1 rounded-lg border-2 border-[#111111] p-3 text-left transition-transform enabled:hover:-translate-y-0.5 disabled:opacity-50 ' +
+                    (style ?? 'bg-white text-[#111111] shadow-[3px_3px_0px_#111111]')}>
+                  <span className="text-sm font-extrabold">{title}</span>
+                  <span className="mt-auto text-xs font-medium">{hint}</span>
+                </button>
+              ))}
+            </div>
+            {busy === 'pdf' && <p className="mt-3 text-xs font-bold" role="status">Preparing A4 print pack…</p>}
+          </section>
+        )}
+      </div>
+
+      {active && settingsOpen && <SetupDialog title="Settings & Rounds Configuration" busy={!!busy} close={() => setSettingsOpen(false)}>
+        {feedback}
+                    <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
+              <aside className="min-w-0 space-y-5 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
                 {/* 1. Active Round Switcher */}
                 <div>
                   <span className="mb-2 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#57534E]">
@@ -840,7 +889,7 @@ export default function SetupPage() {
                         <button
                           key={round.roundNumber}
                           type="button"
-                          disabled={Boolean(busy) || active.status === 'published'}
+                          disabled={Boolean(busy) || active.status === 'published' || Boolean(active.finalizedAt)}
                           onClick={() => { void switchActiveRound(round.roundNumber); }}
                           aria-pressed={isCurrent}
                           className={`rounded-lg border-2 border-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold transition-colors disabled:cursor-not-allowed ${
@@ -864,13 +913,13 @@ export default function SetupPage() {
                   <p className="mt-1 text-xs leading-5 text-[#57534E]">
                     Triggers under-judged alerts below this count.
                   </p>
-                  <div className="mt-2.5 inline-flex items-center gap-2">
+                  <div className="mt-2.5 flex w-full min-w-0 items-center gap-2">
                     <button
                       type="button"
                       aria-label="Decrease target judges"
                       disabled={roundsLocked || Boolean(busy) || targetJudgeCount <= 1}
                       onClick={() => setTargetJudgeCount((curr) => Math.max(1, (Number.isFinite(curr) ? curr : 1) - 1))}
-                      className="grid h-9 w-9 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
                     >
                       −
                     </button>
@@ -882,14 +931,14 @@ export default function SetupPage() {
                       disabled={roundsLocked || Boolean(busy)}
                       value={targetJudgeCount}
                       onChange={(e) => setTargetJudgeCount(Number(e.target.value))}
-                      className="h-9 !min-h-0 w-16 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2 text-center font-mono !text-sm font-extrabold tabular-num text-[#111111]"
+                      className="h-10 !min-h-0 min-w-0 flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2 text-center font-mono !text-sm font-extrabold tabular-num text-[#111111]"
                     />
                     <button
                       type="button"
                       aria-label="Increase target judges"
                       disabled={roundsLocked || Boolean(busy) || targetJudgeCount >= 100}
                       onClick={() => setTargetJudgeCount((curr) => Math.min(100, (Number.isFinite(curr) ? curr : 1) + 1))}
-                      className="grid h-9 w-9 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
                     >
                       +
                     </button>
@@ -919,7 +968,7 @@ export default function SetupPage() {
                     </span>
                     <p className="text-sm font-extrabold text-[#111111]">{active.name}</p>
                     <p className="font-mono text-xs text-[#57534E]">
-                      {new Date(active.date).toLocaleDateString()} · {active.normalizationEnabled ? 'Judge-adjusted' : 'Raw scores'}
+                      {eventDate(active.date)} · {active.normalizationEnabled ? 'Judge-adjusted' : 'Raw scores'}
                     </p>
                   </div>
 
@@ -932,7 +981,7 @@ export default function SetupPage() {
                         aria-label="Scoring method"
                         value={policy.adjusted ? 'adjusted' : 'raw'}
                         onChange={e => setPolicy({ ...policy, adjusted: e.target.value === 'adjusted' })}
-                        className="rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-2 text-xs font-semibold text-[#111111]"
+                        className="w-full truncate !pr-8 rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-2 text-xs font-semibold text-[#111111]"
                       >
                         <option value="raw">Raw scores (recommended)</option>
                         <option value="adjusted">Judge-adjusted scores</option>
@@ -942,7 +991,7 @@ export default function SetupPage() {
                         <input
                           value={policy.order}
                           onChange={e => setPolicy({ ...policy, order: e.target.value })}
-                          className="mt-1 rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1.5 text-xs font-medium text-[#111111]"
+                          className="mt-1 w-full rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1.5 text-xs font-medium text-[#111111]"
                         />
                       </label>
                       <button
@@ -951,14 +1000,15 @@ export default function SetupPage() {
                         onClick={async () => {
                           setBusy('policy');
                           try {
-                            await api(eventPath(active.id) + '/policy', {
+                            const updated = await api<Hackathon>(eventPath(active.id) + '/policy', {
                               method: 'PATCH',
                               body: {
                                 normalizationEnabled: policy.adjusted,
                                 tieBreakers: policy.order.split(',').map(s => s.trim()).filter(Boolean),
                               },
                             });
-                            await refreshEvents();
+                            commitEvent(updated);
+                            setPolicy(null);
                             setNotice('Official scoring policy saved.');
                           } catch (err) {
                             setError(messageOf(err));
@@ -966,29 +1016,21 @@ export default function SetupPage() {
                             setBusy('');
                           }
                         }}
-                        className="inline-flex min-h-[36px] w-full items-center justify-center rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-50"
+                        className="inline-flex whitespace-nowrap min-h-[36px] w-full items-center justify-center rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-50"
                       >
                         Save scoring policy
                       </button>
                     </div>
                   )}
                 </div>
-              </aside>
-
-              {/* Right Column (lg:col-span-8) — Compact Multi-Round Builder Cards */}
-              <div className="space-y-4 lg:col-span-8">
-                {/* Header Row */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Layers size={18} className="text-[#111111]" />
-                      <h3 className="text-lg font-extrabold text-[#111111]">Multi-Round Builder</h3>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[#57534E]">
-                      Configure 1–5 weighted rounds with custom criteria and point totals.
-                    </p>
+                  <div className="border-t-2 border-[#111111]/15 pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span>{active.normalizationEnabled ? 'Judge-adjusted' : 'Raw scores'} · {['Overall', ...active.tieBreakers, 'Joint Rank'].join(' → ')} · {withdrawnCount} withdrawn</span>
+                    {canClearRoster && !!roster.length && <button className={s.button} disabled={!!busy}
+                      onClick={() => { setSettingsOpen(false); setGuard({ action: 'clear', target: active }); }}>Clear Roster</button>}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+              </aside>
+              <div className="min-w-0 space-y-4">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <span className="rounded-md border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
                       {rounds.length} / 5 ROUNDS
                     </span>
@@ -1003,16 +1045,7 @@ export default function SetupPage() {
                         Add Round
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setSettingsOpen(false)}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1 text-xs font-extrabold text-[#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5]"
-                    >
-                      <X size={13} strokeWidth={2.5} />
-                      Close
-                    </button>
                   </div>
-                </div>
 
                 {/* Round Cards */}
                 <div className="space-y-4">
@@ -1021,8 +1054,7 @@ export default function SetupPage() {
                     return (
                       <div key={round.roundNumber} className="space-y-3 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
                         {/* Compact Round Header Row */}
-                        <div className="flex flex-wrap items-center justify-between gap-2.5">
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:flex-nowrap">
                             <span className="inline-flex shrink-0 items-center rounded-md border-2 border-[#111111] bg-[#F15A14] px-2.5 py-1 font-mono text-xs font-black text-[#111111]">
                               R{round.roundNumber}
                             </span>
@@ -1037,12 +1069,9 @@ export default function SetupPage() {
                                   curr.map((item, idx) => (idx === rIdx ? { ...item, name: e.target.value } : item)),
                                 )
                               }
-                              className="min-w-[160px] max-w-sm flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 text-sm font-bold text-[#111111]"
+                              className={s.roundName + ' min-w-[160px] flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 text-sm font-bold text-[#111111]'}
                             />
-                          </div>
-
-                          <div className="flex shrink-0 flex-wrap items-center gap-2">
-                            <label className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-[#57534E]">
+                            <label className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-bold text-[#57534E]">
                               <span>Wt</span>
                               <input
                                 aria-label={`Round ${round.roundNumber} weight`}
@@ -1057,10 +1086,10 @@ export default function SetupPage() {
                                     curr.map((item, idx) => (idx === rIdx ? { ...item, weight: Number(e.target.value) } : item)),
                                   )
                                 }
-                                className="h-8 !min-h-0 w-16 rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
+                                className="h-8 !min-h-0 !w-16 rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
                               />
                             </label>
-                            <span className="rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#FAF9F5]">
+                            <span className="shrink-0 whitespace-nowrap rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#FAF9F5]">
                               MAX: {Number(roundTotal.toFixed(2))} PTS
                             </span>
                             {!roundsLocked && (
@@ -1076,20 +1105,17 @@ export default function SetupPage() {
                                       .map((item, idx) => ({ ...item, roundNumber: idx + 1 })),
                                   )
                                 }
-                                className="grid h-8 w-8 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-40"
+                                className="grid shrink-0 h-8 w-8 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-40"
                               >
                                 <Trash2 size={14} />
                               </button>
                             )}
-                          </div>
                         </div>
-
-                        {/* 2-Column White Neo-Brutalist Criterion Cards */}
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-2.5">
                           {round.criteria.map((criterion, cIdx) => (
                             <div
                               key={criterion.id}
-                              className="flex items-center gap-2 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-2.5 shadow-[2px_2px_0px_#111111]"
+                              className={s.criterion + ' grid min-w-0 grid-cols-[minmax(0,1fr)_96px_38px] items-center gap-2.5 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-2'}
                             >
                               <input
                                 aria-label={`Round ${round.roundNumber} criterion ${cIdx + 1} name`}
@@ -1111,9 +1137,9 @@ export default function SetupPage() {
                                     ),
                                   )
                                 }
-                                className="min-w-0 flex-1 border-0 bg-transparent px-1 py-1 text-sm font-medium text-[#111111] outline-none focus:bg-[#FAF9F5]"
+                                className="w-full min-w-0 border-0 bg-transparent px-1 py-1 text-sm font-medium text-[#111111] outline-none focus:bg-[#FAF9F5]"
                               />
-                              <div className="flex shrink-0 items-center gap-1">
+                              <div className="flex min-w-0 items-center gap-1">
                                 <input
                                   aria-label={`Round ${round.roundNumber} criterion ${cIdx + 1} max points`}
                                   type="number"
@@ -1138,7 +1164,7 @@ export default function SetupPage() {
                                       ),
                                     );
                                   }}
-                                  className="h-8 !min-h-0 w-14 rounded border border-[#111111] bg-[#FAF9F5] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
+                                  className="h-8 !min-h-0 min-w-0 flex-1 rounded border border-[#111111] bg-[#FAF9F5] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
                                 />
                                 <span className="font-mono text-[11px] font-bold text-[#57534E]">pts</span>
                               </div>
@@ -1157,7 +1183,7 @@ export default function SetupPage() {
                                       ),
                                     )
                                   }
-                                  className="grid h-7 w-7 shrink-0 place-items-center rounded text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-30"
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-30"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -1181,7 +1207,7 @@ export default function SetupPage() {
                                   ),
                                 )
                               }
-                              className="flex min-h-[54px] items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111]/55 bg-[#FFFFFF] p-2.5 font-mono text-xs font-bold text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#fff1e4] disabled:opacity-40"
+                              className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111]/55 bg-[#FFFFFF] p-2.5 font-mono text-xs font-bold text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#fff1e4] disabled:opacity-40"
                             >
                               <Plus size={14} strokeWidth={2.5} />
                               Add criterion
@@ -1194,7 +1220,7 @@ export default function SetupPage() {
                 </div>
 
                 {!roundsLocked && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="sticky -bottom-6 flex min-w-0 flex-wrap items-center justify-end gap-3 border-t border-[#111111]/15 bg-white py-4">
                     {roundValidationError ? (
                       <p className="text-xs font-semibold text-[#9f2412]">{roundValidationError}</p>
                     ) : (
@@ -1204,7 +1230,7 @@ export default function SetupPage() {
                       type="button"
                       disabled={Boolean(roundValidationError) || Boolean(busy)}
                       onClick={() => { void saveRounds(); }}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50"
+                      className="inline-flex whitespace-nowrap min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50"
                     >
                       {busy === 'rounds' ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} strokeWidth={2.6} />}
                       Save Rounds &amp; Criteria
@@ -1213,591 +1239,114 @@ export default function SetupPage() {
                 )}
               </div>
             </div>
+      </SetupDialog>}
+      {active && csvOpen && !locked && <SetupDialog title="Import Teams CSV" busy={!!busy} close={closeCsv}
+        footer={progress ? <div className="flex justify-end gap-3 border-t-2 border-[#111111] bg-[#FAF9F5] px-5 py-3.5">
+          {importComplete ? <button className={s.button} onClick={closeCsv}>View Roster</button>
+            : busy ? <span className="flex items-center gap-2 text-sm font-bold"><LoaderCircle size={16} className="animate-spin"/>Saving teams…</span>
+            : <>
+              <button className={s.button} onClick={() => { setProgress(null); setError(''); setImportKey(crypto.randomUUID()); }}>Back to CSV</button>
+              <button className={s.button} onClick={() => void importTeams()}>Retry</button>
+            </>}
+        </div> : <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t-2 border-[#111111] bg-[#FAF9F5] px-5 py-3.5">
+          <button className="inline-flex items-center gap-1.5 text-xs font-bold text-[#111111] underline decoration-[#F15A14] decoration-2 underline-offset-4"
+            onClick={downloadSampleCsv}><Download size={14}/> Download Sample CSV</button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button className={s.button} disabled={!!busy} onClick={() => setCsvOpen(false)}>Cancel</button>
+            <button className="inline-flex min-h-10 items-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-4 text-sm font-extrabold text-[#111111] shadow-[2px_2px_0_#111111] disabled:opacity-50"
+              disabled={!reviewed.length || !!busy}
+              onClick={() => void importTeams()}>
+              Import {reviewed.length} {reviewed.length === 1 ? 'Team' : 'Teams'}
+            </button>
           </div>
-        )}
-      </section>
-
-      {error && <p role="alert" className="error">{error}</p>}
-      {notice && <p role="status" className="notice border-emerald/35 text-emerald-ink">{notice}</p>}
-
-      {active && (
-
-          <section className="panel min-w-0 p-5">
-            {rosterError && (
-              <div role="alert" className="error mb-4 flex items-center justify-between gap-3">
-                <span>{rosterError}</span>
-                <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>
-                  Reload teams
-                </button>
-              </div>
-            )}
-
-            {csvOpen && (
-              <div id="setup-csv-drawer" className="mb-5 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#111111]">Import Teams via CSV</h2>
-                    {active.status !== 'published' && !active.finalizedAt && (
-                      <p className="mt-0.5 text-sm leading-6 text-[#57534E]">
-                        Upload your roster, check the member names, then import the teams.
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {active.status !== 'published' && !active.finalizedAt && (
-                      <button type="button" className="btn" onClick={downloadSampleCsv}>
-                        <Download size={15} />
-                        Download Sample CSV
-                      </button>
-                    )}
-                    <button type="button" className="btn min-h-8 px-3 py-1 text-xs" onClick={() => setCsvOpen(false)}>
-                      <X size={13} />
-                      Close
-                    </button>
-                  </div>
-                </div>
-
-            {active.status === 'published' || active.finalizedAt ? (
-              <p className="text-sm text-secondary">Imports closed after finalization. You can still export the roster or correct participant names.</p>
-            ) : (
-              <>
-                <div
-                  onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragging(false);
-                    if (!busy) void readFile(e.dataTransfer.files[0]);
-                  }}
-                  className={`hm-import flex flex-col items-center rounded-control border border-dashed px-4 py-6 text-center transition-colors ${
-                    dragging ? 'border-[#111111] bg-elevated' : 'border-outline-strong bg-raised'
-                  }`}
-                >
-                  <UploadCloud className="mb-2 text-[#111111]" size={28} />
-                  <p className="text-sm font-semibold text-[#111111]">Drop your CSV roster here</p>
-                  <p className="mt-1 text-xs text-muted">1–500 teams • CSV up to 1 MB</p>
-                  <button
-                    type="button"
-                    disabled={!draft.ready || Boolean(busy)}
-                    onClick={() => fileInput.current?.click()}
-                    className="btn mt-3"
-                  >
-                    Browse CSV File
-                  </button>
-                  <input
-                    ref={fileInput}
-                    disabled={!draft.ready || Boolean(busy)}
-                    aria-label="Upload CSV roster"
-                    type="file"
-                    accept=".csv,text/csv"
-                    className="sr-only"
-                    onChange={(e) => {
-                      void readFile(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-
-                <details className="mt-4">
-                  <summary className="cursor-pointer text-sm text-muted">Paste CSV instead</summary>
-                <label className="mt-4 block">
-                  <span className="label">Or paste CSV</span>
-                  <textarea
-                    value={csv}
-                    disabled={Boolean(busy) || !draft.ready}
-                    onChange={(e) => handleCsvChange(e.target.value)}
-                    rows={4}
-                    className="font-mono text-xs leading-6"
-                  />
-                </label>
-                </details>
-                {/* Compact Column Mapper */}
-                {inspected && <label className="mt-4 block"><span className="label">Member separators</span>
-                  <select value={delimiter} onChange={e => { setDelimiter(e.target.value as Delimiter); setEdits({}); }}>
-                    <option value="auto">Auto · review commas before import</option>
-                    <option value="keep">Keep commas in names · split semicolons, pipes and lines</option>
-                    <option value="comma">Split commas, semicolons, pipes and lines</option>
-                    <option value="single">One name per cell</option>
-                  </select>
-                  <small>Repeated team rows are grouped. Changing columns or separators resets preview edits.</small>
-                </label>}
-                {inspected && (
-                  <details className="mt-4 rounded-control border border-outline bg-raised p-3">
-                    <summary className="cursor-pointer text-sm text-muted">Adjust column mapping</summary>
-                    {inspected.ambiguousFields.length > 0 && (
-                      <p className="mb-3 rounded border border-outline-strong bg-surface px-3 py-2 text-xs text-secondary">
-                        Multiple columns matched {inspected.ambiguousFields.join(', ')}. Choose the exact source column below.
-                      </p>
-                    )}
-
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {CANONICAL_FIELDS.map((field) => {
-                        const mapped = columnMapping[field.key] ?? '';
-                        const missingRequired = field.required && !mapped;
-                        return (
-                          <label key={field.key} className="block">
-                            <span className={`mb-1 block text-[11px] font-semibold ${missingRequired ? 'text-rose' : 'text-muted'}`}>
-                              {field.label} {field.required ? '*' : ''}
-                            </span>
-                            <select
-                              value={mapped}
-                              onChange={(e) => updateMapping(field.key, e.target.value)}
-                              className={`py-2 text-xs ${missingRequired ? 'border-rose/60' : ''}`}
-                            >
-                              <option value="">Unmapped</option>
-                              {inspected.headers.map((header) => (
-                                <option key={header} value={header}>
-                                  {header}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </details>
-                )}
-
-                <div aria-live="polite" className="mt-4 space-y-2">
-                  {csvError && <p role="alert" className="error text-xs">{csvError}</p>}
-                  {parsed.length > 0 && (
-                    <p className="notice border-emerald/35 text-xs text-emerald-ink">
-                      {rosterSummary(reviewed.length, reviewed.reduce((sum,t) => sum + (t.members?.length ?? 0),0))} · Review before import.
-                      {reviewed.filter(team => !team.members?.length).length} teams without names. Use one line per participant.
-                    </p>
-                  )}
-                  {busy === 'import' && (
-                    <p role="status" className="notice text-xs text-secondary">
-                      Saving teams and generating encrypted PINs. Large rosters can take a minute.
-                    </p>
-                  )}
-                </div>
-
-                {parsed.length > 0 && (
-                  <>
-                    {repeatedNames > 0 && <p className="notice mt-3">Repeated member entries in the CSV · {repeatedNames}. Matching names within a team are combined. Review the names before import.</p>}
-                    {commaCells > 0 && <label className="notice mt-3 flex items-start gap-3">
-                      <input className="mt-1 shrink-0" type="checkbox" checked={confirmedSplit}
-                        onChange={event => setConfirmedSplit(event.target.checked)} />
-                      <span>I reviewed the comma-separated names ({commaCells} cells). For names like “Doe, Jane”, select “Keep commas” above or put the full name on one line before importing.</span>
-                    </label>}
-                    {reviewed.length > 25 && <div className="mt-3 flex items-center gap-3">
-                      <button className="btn" disabled={!page} onClick={() => setPage(page-1)}>Previous</button>
-                      {page+1} / {Math.ceil(reviewed.length/25)}
-                      <button className="btn" disabled={(page+1)*25 >= reviewed.length} onClick={() => setPage(page+1)}>Next</button>
-                    </div>}
-                    <div role="region" aria-label="CSV preview" tabIndex={0} className="mt-4 max-h-60 overflow-auto scroll-pt-12 rounded-control border border-outline">
-                      <table className="w-full">
-                        <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
-                          <tr>
-                            <th>Room / Table</th>
-                            <th>Team Name</th><th>Participants</th>
-                            {previewOptionalCols.map(({ key, label }) => <th key={key}>{label}</th>)}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {reviewed.slice(page * 25, page * 25 + 25).map((team) => (
-                            <tr key={team.tableNumber}>
-                              <td className="whitespace-nowrap font-mono text-xs text-[#111111]">{team.tableNumber}</td>
-                              <td className="font-semibold text-[#111111]">{team.name}</td>
-                              <td className="min-w-60">
-                                {!team.members?.length && <span className="pill">Missing names</span>}
-                                <textarea aria-label={'Participants for ' + team.name} rows={3}
-                                  value={edits[team.tableNumber] ?? team.members?.join('\n') ?? ''}
-                                  onChange={e => setEdits({ ...edits, [team.tableNumber]: e.target.value })} />
-                              </td>
-                              {previewOptionalCols.map(({ key }) => (
-                                <td key={key} className="max-w-xs whitespace-pre-line break-words text-xs text-muted">{key === 'members' ? `${team.members?.length ?? 0} members · ${rosterCell(team, key)}` : rosterCell(team, key)}</td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={!draft.ready || !parsed.length || needsReview || Boolean(busy) || loadingRoster || Boolean(rosterError)}
-                        onClick={() => { void importTeams(); }}
-                      >
-                        {busy === 'import' ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={16} />}
-                        {busy === 'import' ? 'Generating Credentials…' : `Import ${parsed.length} Teams`}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-
-            </div>
-            )}
-            <Archive
-              eventId={active.id}
-              locked={active.status === 'published'}
-              open={archiveOpen}
-              onOpenChange={setArchiveOpen}
-              hideTrigger
-              restore={target => setGuard({ action: 'restore', target })}
-            />
-            {loadingRoster && !roster.length && (
-              <div className="grid min-h-40 place-items-center py-6">
-                <HackMateLoader variant="inline" statusText="LOADING TEAM ROSTER..." />
-              </div>
-            )}
-            {/* Saved Team Roster */}
-            {roster.length === 0 && !loadingRoster && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-[#111111]/20 bg-[#FAF9F5] px-4 py-3">
-                <p className="text-sm font-medium text-[#57534E]">No active teams imported yet.</p>
-                <button
-                  type="button"
-                  onClick={() => setArchiveOpen(true)}
-                  className="inline-flex items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 font-mono text-xs font-bold text-[#111111] hover:bg-[#F15A14]"
-                >
-                  Archived / Removed
-                </button>
-              </div>
-            )}
-
-            {roster.length > 0 && (
-              <div className={csvOpen ? 'mt-5 border-t-2 border-[#111111] pt-5' : ''}>
-                {/* Roster Toolbar */}
-                <div className="mb-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-[#111111]">
-                        Saved Team Roster ({roster.length})
-                      </h3>
-                      <p className="mt-0.5 text-xs font-medium text-[#57534E]">
-                        <span className="font-semibold text-[#111111]">{participantCount}</span>{' '}
-                        {participantCount === 1 ? 'participant' : 'participants'} ·{' '}
-                        <span className={missingMembersCount > 0 ? 'font-bold text-[#803600]' : 'font-semibold text-[#111111]'}>
-                          {missingMembersCount} {missingMembersCount === 1 ? 'team' : 'teams'} without names
-                        </span>{' '}
-                        · {withdrawnCount} withdrawn · Keep exported PINs private.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="relative">
-                        <Search
-                          size={14}
-                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#57534E]"
-                        />
-                        <input
-                          aria-label="Filter saved teams"
-                          value={rosterSearch}
-                          onChange={(e) => {
-                            setRevealedId(null);
-                            setRosterPage(0);
-                            setRosterSearch(e.target.value);
-                          }}
-                          placeholder="Search team, ID, table, or member..."
-                          className="w-60 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] py-1.5 pl-8 pr-3 text-xs font-medium text-[#111111] placeholder:text-[#57534E] focus:shadow-[2px_2px_0px_#F15A14] sm:w-64"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={loadingRoster}
-                        onClick={reloadRoster}
-                        className="inline-flex min-h-[36px] items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold text-[#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50"
-                      >
-                        Refresh
-                      </button>
-                      {canClearRoster && (
-                        <button
-                          type="button"
-                          onClick={() => setGuard({ action: 'clear', target: active })}
-                          className="inline-flex min-h-[36px] items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold text-[#9f2412] transition-colors hover:bg-[#ffedea]"
-                        >
-                          Clear Roster
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Inline Filter Pill Bar */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRosterFilter('active');
-                        setRosterPage(0);
-                      }}
-                      className={`rounded-full border-2 border-[#111111] px-3 py-1 font-mono text-xs font-bold transition-colors ${
-                        rosterFilter === 'active'
-                          ? 'bg-[#111111] text-[#FAF9F5]'
-                          : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#FAF9F5]'
-                      }`}
-                    >
-                      Active Teams ({roster.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRosterFilter('missing');
-                        setRosterPage(0);
-                      }}
-                      className={`rounded-full border-2 border-[#111111] px-3 py-1 font-mono text-xs font-bold transition-colors ${
-                        rosterFilter === 'missing'
-                          ? 'bg-[#F15A14] text-[#111111]'
-                          : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#fff1e4]'
-                      }`}
-                    >
-                      Missing Members ({missingMembersCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setArchiveOpen(true)}
-                      className="rounded-full border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1 font-mono text-xs font-bold text-[#111111] transition-colors hover:bg-[#FAF9F5]"
-                    >
-                      Archived / Removed
-                    </button>
-                  </div>
-                </div>
-
-                {/* Natural-Flow Roster Table (Zero Double Scrolling) */}
-                <div
-                  role="region"
-                  aria-label="Saved teams"
-                  tabIndex={0}
-                  className="hm-roster overflow-x-auto rounded-lg border-2 border-[#111111] bg-[#FFFFFF]"
-                >
-                  <table className="w-full min-w-[740px] border-collapse">
-                    <thead className="hm-roster-head sticky top-0 z-10 border-y-2 border-[#111111] bg-[#FAF9F5]">
-                      <tr>
-                        <th>Room / Table</th>
-                        <th>Team &amp; ID</th>
-                        <th>Team Members</th>
-                        <th>Access PIN &amp; Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {!visibleRoster.length && (
-                        <tr>
-                          <td colSpan={4} className="py-6 text-center text-sm font-medium text-[#57534E]">
-                            No matching teams.{' '}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRosterSearch('');
-                                setRosterFilter('active');
-                              }}
-                              className="font-bold text-[#111111] underline hover:text-[#F15A14]"
-                            >
-                              Clear filter
-                            </button>
-                          </td>
-                        </tr>
-                      )}
-                      {visibleRoster.map((team) => {
-                        const isCopied = copiedTeamId === team.id;
-                        return (
-                          <tr key={team.id} className="border-t border-[#111111]/15 bg-[#FFFFFF] transition-colors hover:bg-[#fff8f1]">
-                            <td className="whitespace-nowrap align-top">
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#111111] !bg-[#111111] px-2.5 py-1.5 font-mono text-xs font-bold !text-[#FAF9F5]">
-                                <MapPin size={13} strokeWidth={2.4} className="shrink-0 text-[#F15A14]" aria-hidden="true" />
-                                <span className="!text-[#FAF9F5]">{team.tableNumber}</span>
-                              </span>
-                            </td>
-                            <td className="align-top">
-                              <p className="text-base font-extrabold leading-snug text-[#111111]">
-                                {team.name}
-                              </p>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  title={`Copy Team ID ${team.teamCode}`}
-                                  onClick={() => copyTeamCode(team.id, team.teamCode)}
-                                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-xs font-semibold transition-colors ${
-                                    isCopied
-                                      ? 'border-[#111111] bg-[#15803D] text-[#FFFFFF]'
-                                      : 'border-[#111111]/30 bg-[#FAF9F5] text-[#111111] hover:border-[#111111]'
-                                  }`}
-                                >
-                                  <span>{isCopied ? 'Copied ✓' : team.teamCode}</span>
-                                  {!isCopied && <Copy size={11} strokeWidth={2.2} />}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busy)}
-                                  onClick={() => void exportPdf([team])}
-                                  className="inline-flex items-center gap-1 rounded border border-[#111111] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-40"
-                                >
-                                  <QrCode size={11} strokeWidth={2.2} />
-                                  QR Card
-                                </button>
-                              </div>
-                              {team.leaderEmail && (
-                                <p className="mt-1.5 text-xs font-medium text-[#57534E]">
-                                  {team.leaderEmail}
-                                </p>
-                              )}
-                              <TeamDetails team={{ ...team, members: undefined }} />
-                            </td>
-                            <td className="align-top">
-                              <MemberEditor
-                                locked={active?.status === 'published' || Boolean(active?.finalizedAt)}
-                                team={team}
-                                reload={() => {
-                                  reloadRoster();
-                                  setNotice('Team members saved.');
-                                }}
-                              />
-                            </td>
-                            <td className="align-top">
-                              <PinControls
-                                team={team}
-                                visible={revealedId === team.id}
-                                toggle={() => setRevealedId(revealedId === team.id ? null : team.id)}
-                                print={() => void exportPdf([team], true)}
-                                guard={setGuard}
-                                locked={active.status === 'published'}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Pagination Bar (>50 teams) */}
-                {filteredRoster.length > PAGE_SIZE && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[#57534E]">
-                    <span>
-                      {showAllRoster
-                        ? `Showing all ${filteredRoster.length} teams`
-                        : `Showing ${safeRosterPage * PAGE_SIZE + 1}–${Math.min(
-                            (safeRosterPage + 1) * PAGE_SIZE,
-                            filteredRoster.length,
-                          )} of ${filteredRoster.length} teams`}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!showAllRoster && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={safeRosterPage === 0}
-                            onClick={() => setRosterPage(safeRosterPage - 1)}
-                            className="rounded border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 font-bold text-[#111111] hover:bg-[#FAF9F5] disabled:opacity-40"
-                          >
-                            Prev
-                          </button>
-                          <button
-                            type="button"
-                            disabled={safeRosterPage + 1 >= totalRosterPages}
-                            onClick={() => setRosterPage(safeRosterPage + 1)}
-                            className="rounded border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 font-bold text-[#111111] hover:bg-[#FAF9F5] disabled:opacity-40"
-                          >
-                            Next
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setShowAllRoster((curr) => !curr)}
-                        className="rounded border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1 font-bold text-[#111111] hover:bg-[#F15A14]"
-                      >
-                        {showAllRoster ? `Paginate (${PAGE_SIZE}/page)` : `Show all (${filteredRoster.length})`}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Clean Single-Row Print & Export Action Bar */}
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#111111] pt-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => {
-                        void exportPdf();
-                      }}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-4 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] disabled:opacity-50"
-                    >
-                      {busy === 'pdf' ? <LoaderCircle size={15} className="animate-spin" /> : <QrCode size={15} />}
-                      Public Table QR Cards (A4)
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void exportPdf(roster, true)}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-4 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#111111] hover:text-[#FAF9F5] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111] disabled:opacity-50"
-                    >
-                      Private Credential Slips (A4)
-                    </button>
-
-                    <div ref={exportMenuRef} className="relative">
-                      <button
-                        type="button"
-                        aria-expanded={exportMenuOpen}
-                        aria-haspopup="menu"
-                        onClick={() => setExportMenuOpen((curr) => !curr)}
-                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] px-4 py-2 text-sm font-extrabold shadow-[3px_3px_0px_#111111] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] ${
-                          exportMenuOpen
-                            ? 'bg-[#111111] text-[#FAF9F5]'
-                            : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
-                        }`}
-                      >
-                        <Download size={15} />
-                        Export CSV
-                        <ChevronDown size={14} className={exportMenuOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
-                      </button>
-
-                      {exportMenuOpen && (
-                        <div
-                          role="menu"
-                          className="absolute bottom-12 left-0 z-30 min-w-[210px] rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-1.5 shadow-[4px_4px_0px_#111111]"
-                        >
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              downloadRoster();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-bold text-[#111111] hover:bg-[#FAF9F5]"
-                          >
-                            <Download size={14} />
-                            Roster CSV
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={!withPins.length || Boolean(busy)}
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              exportCredentials();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-bold text-[#111111] hover:bg-[#FAF9F5] disabled:opacity-40"
-                          >
-                            <Download size={14} />
-                            Credentials CSV ({withPins.length})
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <Link
-                    href="/organizer/judges"
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#111111] px-4 py-2 text-sm font-extrabold text-[#FAF9F5] shadow-[3px_3px_0px_#F15A14] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111]"
-                  >
-                    Next: Judges &amp; Live Floor →
-                  </Link>
-                </div>
-              </div>
-            )}
-          </section>
-      )}
-
+        </div>}>
+        {progress ? <section className="space-y-4 py-3" aria-live="polite">
+          <div className="flex flex-wrap justify-between gap-2 font-mono text-lg font-bold tabular-nums">
+            <span>Creating Teams: {progress.done} / {totalImport} completed</span>
+            <span>{importPercent}%</span>
+          </div>
+          <div role="progressbar" aria-label="Teams saved" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={totalImport}
+            className="h-5 overflow-hidden rounded-lg border-2 border-[#111111] bg-[#FAF9F5]">
+            <div className="h-full transition-[width] duration-300 motion-reduce:transition-none"
+              style={{width: importPercent + '%', backgroundColor: importComplete ? '#15803D' : '#F15A14'}}/>
+          </div>
+          <p className="break-words text-sm font-semibold text-[#57534E]">{progress.activity}
+            {!!busy && progress.done > 0 && !importComplete && ' · Generating Team IDs & PINs…'}</p>
+          {importComplete && <p className="font-bold text-[#15803D]">✓ All {totalImport} teams imported! Team IDs, PINs &amp; QR cards are ready.</p>}
+          {error && <p role="alert" className="error">{error}</p>}
+        </section> : <>
+        <div className="space-y-2" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void readFile(e.dataTransfer.files[0]); }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="csv-source" className="text-sm font-bold">Paste CSV or drop a file</label>
+            <button className={s.button} disabled={!!busy} onClick={() => fileInput.current?.click()}><UploadCloud size={14}/> Browse File</button>
+          </div>
+          <textarea id="csv-source" aria-label="Paste CSV" value={csv} disabled={!!busy}
+            onChange={e => handleCsvChange(e.target.value)} placeholder="team_name,members,track"
+            className="block h-32 max-h-32 w-full resize-y rounded-lg border-2 border-[#111111] bg-[#FAF9F5] p-3 font-mono text-xs"/>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {rosterError && <div className="error" role="alert">{rosterError} <button className={s.button} onClick={reloadRoster}>Retry</button></div>}
+        {csvError ? <div role="alert" className="rounded-lg border-2 border-[#111111] bg-[#FFF3EC] p-3 text-sm font-semibold text-[#9f2412]">{csvError}</div>
+          : reviewed.length ? <div role="status" className="flex items-start gap-2 rounded-lg border-2 border-[#15803D] bg-[#EAF8EF] p-3 text-sm font-bold text-[#15803D]">
+            <Check className="shrink-0" size={18}/>
+            <span>Detected {reviewed.length} {reviewed.length === 1 ? 'team' : 'teams'} · {memberCount} {memberCount === 1 ? 'member' : 'members'}
+              {generatedTables.length > 0 && <> · Auto-assigning {generatedTables.length === 1 ? 'table' : 'tables'} {generatedTables[0]}{generatedTables.length > 1 && '–' + generatedTables.at(-1)}</>}
+            </span>
+          </div> : <p role="status" className="text-sm text-[#57534E]">Upload or paste at least one team or participant to enable import. Tables are optional.</p>}
+        {!!reviewed.length && <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold">Live preview</h3>
+            {reviewed.length > 5 && <div className="flex items-center gap-2 text-xs">
+              <button className={s.button} disabled={!page} onClick={() => setPage(page-1)}>Prev</button>
+              <span className="font-mono">{page*5+1}–{Math.min(page*5+5,reviewed.length)} of {reviewed.length}</span>
+              <button className={s.button} disabled={(page+1)*5 >= reviewed.length} onClick={() => setPage(page+1)}>Next</button>
+            </div>}
+          </div>
+          <div role="region" aria-label="CSV preview" tabIndex={0} className="overflow-x-auto rounded-lg border-2 border-[#111111]">
+            <table className={s.csvTable}>
+              <thead><tr><th>Table</th><th>Team name</th><th>Count</th><th>Members</th></tr></thead>
+              <tbody>{reviewed.slice(page*5,page*5+5).map(team =>
+                <tr key={team.tableNumber}>
+                  <td className="font-mono font-bold">{team.tableNumber}</td>
+                  <td className="font-bold">{team.name}</td>
+                  <td className="font-mono">{team.members?.length ?? 0}</td>
+                  <td><details>
+                    <summary className="cursor-pointer" title="Edit member names">{team.members?.join(', ') || 'No names recorded'}</summary>
+                    <textarea aria-label={'Participants for ' + team.name} rows={3} className="mt-1 w-full rounded border p-1"
+                      disabled={!!busy} value={Object.hasOwn(edits,team.tableNumber) ? edits[team.tableNumber] : team.members?.join('\n') ?? ''}
+                      onChange={e => setEdits({ ...edits, [team.tableNumber]: e.target.value })}/>
+                  </details></td>
+                </tr>)}</tbody>
+            </table>
+          </div>
+          <p className="text-xs text-[#57534E]">Select member names to edit, one per line. Matching teams keep their existing IDs and PINs.</p>
+        </div>}
+        {inspected && <details className={s.csvMapping} open={!!csvError || inspected.inferredName || undefined}>
+          <summary>Adjust column mapping &amp; separators</summary>
+          <fieldset disabled={!!busy} className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+            {CANONICAL_FIELDS.map(field => <label key={field.key}>{field.label}
+              <select aria-label={field.label} value={effectiveMapping[field.key] ?? ''} onChange={e => updateMapping(field.key, e.target.value)}>
+                <option value="">{field.key === 'tableNumber' ? 'Auto-generated (T-01…)' : field.required ? 'Choose a column' : 'Unmapped'}</option>
+                {inspected.headers.map(h => <option value={h} key={h}>{h}</option>)}
+              </select>
+            </label>)}
+            <label>Member separators
+              <select value={delimiter} onChange={e => { setDelimiter(e.target.value as Delimiter); setEdits({}); setPage(0); }}>
+                <option value="auto">Auto · split member lists</option>
+                <option value="keep">Keep commas in names</option>
+                <option value="comma">Split all commas</option>
+                <option value="single">One name per cell</option>
+              </select>
+            </label>
+          </fieldset>
+          <p className="mt-3 font-normal">Numbered member columns merge automatically. Changing a mapping or separator resets preview edits.</p>
+        </details>}
+        </>}
+      </SetupDialog>}
       {/* Separated Create New Hackathon Modal (Standard z-50 Overlay — Sword Cursor Stays on Top) */}
       {createOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+          className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/70 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !busy) setCreateOpen(false);
           }}
@@ -2043,6 +1592,7 @@ export default function SetupPage() {
 
                   <button
                     type="button"
+                    disabled={createRounds[0]!.criteria.length >= 50}
                     onClick={() =>
                       setCreateRounds((curr) =>
                         curr.map((r, rI) =>

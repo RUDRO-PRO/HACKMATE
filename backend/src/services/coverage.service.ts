@@ -1,8 +1,63 @@
+import { Team, activeNames } from '../models/Team.js';
+import { Evaluation } from '../models/Evaluation.js';
+import { MentorNote } from '../models/MentorNote.js';
+import { Judge } from '../models/Judge.js';
 import { teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
 import { loadEventContext, groupBy, type EventContext } from './eventContext.service.js';
 import { ApiError } from '../middleware/auth.js';
 import { getRounds } from './rounds.service.js';
 import { evaluationTotal } from './scoring.service.js';
+
+// Project only coverage data. Never load scores, comments or credentials for the grid.
+export async function liveFloor(hackathonId: string, event: EventContext['event']) {
+  const round = event.activeRound ?? 1;
+  const target = Number.isInteger(event.targetJudgeCount) && event.targetJudgeCount > 0 ? event.targetJudgeCount : 1;
+  const [teams, people, scores, notes] = await Promise.all([
+    Team.find({ hackathonId, archivedAt: null }).select('name tableNumber teamCode members participants leaderName').lean(),
+    Judge.find({ hackathonId }).select('name email role verified revokedAt').sort({ name: 1 }).lean(),
+    Evaluation.find({ hackathonId }).select('teamId judgeId roundNumber updatedAt').lean(),
+    MentorNote.find({ hackathonId, roundNumber: round }).select('teamId mentorId').lean(),
+  ]);
+  const names = new Map(people.map(p => [String(p._id), p.name]));
+  const active = new Set(teams.map(t => String(t._id)));
+  const work = new Map<string, Set<string>>();
+  function record(id: string, team: string) {
+    const seen = work.get(id) ?? new Set<string>();
+    seen.add(team);
+    work.set(id, seen);
+  }
+  for (const note of notes) if (active.has(String(note.teamId))) record(String(note.mentorId), String(note.teamId));
+  const byTeam = groupBy(scores, s => String(s.teamId));
+  const rounds = getRounds(event);
+  const incomplete = new Set<number>();
+  const tables = teams.map(team => {
+    const teamId = String(team._id);
+    const submitted = new Map<number, Set<string>>();
+    const judges = new Map<string, { name: string; at: string | null }>();
+    for (const score of byTeam.get(teamId) ?? []) {
+      const number = score.roundNumber ?? 1;
+      const id = String(score.judgeId);
+      const ids = submitted.get(number) ?? new Set<string>();
+      ids.add(id);
+      submitted.set(number, ids);
+      if (number !== round) continue;
+      record(id, teamId);
+      judges.set(id, { name: names.get(id) ?? 'Former judge', at: score.updatedAt?.toJSON() ?? null });
+    }
+    for (const r of rounds) if ((submitted.get(r.roundNumber)?.size ?? 0) < target) incomplete.add(r.roundNumber);
+    return { teamId, teamCode: team.teamCode, name: team.name, tableNumber: team.tableNumber,
+      members: activeNames(team), judges: [...judges.values()], judgeCount: judges.size };
+  });
+  const staff = people.filter(p => p.verified && !p.revokedAt).map(p => ({
+    id: String(p._id), name: p.name, email: p.email, role: p.role ?? 'judge', count: work.get(String(p._id))?.size ?? 0,
+  }));
+  const needsJudge = tables.filter(t => !t.judgeCount).length;
+  const completed = tables.filter(t => t.judgeCount >= target).length;
+  const incompleteRounds = rounds.map(r => r.roundNumber).filter(n => incomplete.has(n));
+  const ready = teams.length > 0 && rounds.length > 0 && !incompleteRounds.length;
+  return { tables, staff, ready, incompleteRounds, totalTables: tables.length, needsJudge, completed,
+    inProgress: tables.length - needsJudge - completed, targetJudgesPerTeam: target };
+}
 
 export async function floorCoverage(hackathonId: string, roundNumber: number | 'all', preloaded?: EventContext) {
   const { event, teams, staff, evaluations: allEvaluations, notes: allNotes } = preloaded ?? await loadEventContext(hackathonId);
@@ -27,7 +82,7 @@ export async function floorCoverage(hackathonId: string, roundNumber: number | '
       return { round: r.roundNumber, submitted: submitted.size, assigned: assigned.length,
         pending: assigned.filter(s => !submitted.has(s.id)).map(s => s.name) };
     });
-    return { checks, teamCode:team.teamCode, ...(!rows.length ? teamMetadata(team) : {}), teamId: team._id.toString(), name: team.name, tableNumber: team.tableNumber, judgeCount: judges.length,
+    return { checks, teamCode:team.teamCode, ...teamMetadata(team), teamId: team._id.toString(), name: team.name, tableNumber: team.tableNumber, judgeCount: judges.length,
       judgeNames: judges.map((id) => staffMap.get(id)?.name ?? 'Former judge'),
       mentorNoteCount: (notesByTeam.get(team._id.toString())?.length ?? 0),
       isUnderJudged: checks.some(c => c.submitted < (event.targetJudgeCount ?? 1)) };

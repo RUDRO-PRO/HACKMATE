@@ -7,8 +7,8 @@ import { pipeline } from 'node:stream/promises';
 import express, { Router, raw } from 'express';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { teamMembers, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
-import { parseTeamImport, teamInput } from '../services/teamImport.service.js';
+import { assignRosterTables, teamMembers, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
+import { parseTeamImport } from '../services/teamImport.service.js';
 import { encryptPin, decryptPin } from '../services/teamCredentials.service.js';
 import { z } from 'zod';
 import { ApiError, authenticate, objectId, requireRole, rubricId, validateRequest } from '../middleware/auth.js';
@@ -23,8 +23,8 @@ import { startReportJob, reportJobStatus } from '../services/reportJobs.service.
 import { loadEventContext, type EventContext } from '../services/eventContext.service.js';
 import organizerRounds from './organizerRounds.routes.js';
 import { roundsInput, getRounds, prepareRounds, legacyRubric, roundQuery } from '../services/rounds.service.js';
-import { floorCoverage } from '../services/coverage.service.js';
-import { emailEnabled } from '../services/email.service.js';
+import { floorCoverage, liveFloor } from '../services/coverage.service.js';
+import { emailEnabled, emailConfigurationError } from '../services/email.service.js';
 import { requireTransactions, withTransaction } from '../config/db.js';
 import {
   CERTIFICATE_BUCKET,
@@ -86,47 +86,84 @@ router.post('/hackathons/:id/teams/bulk', async (req, res) => {
     throw new ApiError(415, 'Use application/json with { teams: [...] } or text/csv with a CSV roster.');
   }
   const { params } = validateRequest(req, z.unknown(), idParams);
-  const teams = parseTeamImport(req.body);
+  const incoming = parseTeamImport(req.body, true);
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' }, finalizedAt: null })) {
     throw new ApiError(404, 'Editable hackathon not found');
   }
   await requireTransactions();
   const importKey = z.string().uuid().optional().parse(req.body?.importKey);
-  const importFingerprint = importKey ? createHash('sha256').update(JSON.stringify(teams)).digest('hex') : undefined;
-  if (importKey) {
-    const existing = await Team.find({ hackathonId: params.id, importKey }).sort({ _id: 1 }).select('+pinEncrypted +importFingerprint');
-    if (existing.length) {
-      if (existing.length !== teams.length || existing.some(t => t.importFingerprint !== importFingerprint)) throw new ApiError(409, 'Import already completed. Reload the roster.');
-      res.json({ success: true, data: existing.map(t => ({ id: t.id, teamCode: t.teamCode, name: t.name,
-        tableNumber: t.tableNumber, ...teamMetadata(t), pin: t.pinEncrypted ? decryptPin(t.pinEncrypted) : null })) });
-      return;
-    }
-  }
-  const collision = await Team.collection.findOne({ hackathonId: new mongoose.Types.ObjectId(params.id),
-    tableKey: { $in: teams.map(team => team.tableNumber.toLowerCase()) } }, { projection: { tableNumber: 1 } });
-  if (collision) throw new ApiError(409, `Table #${collision.tableNumber} already exists in this event. Check saved and archived teams before retrying.`);
-  const credentials: (z.infer<typeof teamInput> & { pin: string; pinHash: string })[] = [];
-  for (const team of teams) {
+  const importFingerprint = importKey ? createHash('sha256').update(JSON.stringify(incoming)).digest('hex') : undefined;
+  const batches = mongoose.connection.collection<{ _id: string; fingerprint: string; ids: string[] }>('rosterImports');
+  const batchIndex = z.number().int().min(0).max(499).optional().parse(req.body?.batchIndex);
+  const batchId = params.id + ':' + importKey + (batchIndex === undefined ? '' : ':' + batchIndex);
+  const supplied = incoming.map(t => t.tableNumber.toLowerCase());
+  const existing = await Team.find({ hackathonId: params.id, tableKey: { $in: supplied } }).select('+tableKey');
+  const known = new Set(existing.map(t => t.tableKey));
+  const credentials = new Map<number, { pinEncrypted: string; pinHash: string }>();
+  for (const [index, key] of supplied.entries()) {
+    if (known.has(key)) continue;
     const pin = generatePin();
-    credentials.push({ ...team, pin, pinHash: await bcrypt.hash(pin, 10) });
+    credentials.set(index, { pinEncrypted: encryptPin(pin), pinHash: await bcrypt.hash(pin, 10) });
   }
-  const result = await withTransaction(async (session) => {
-    const hackathon = await Hackathon.findOneAndUpdate(
+  const result = await withTransaction(async session => {
+    const event = await Hackathon.findOneAndUpdate(
       { _id: params.id, organizerId: req.auth!.sub, status: { $ne: 'published' }, finalizedAt: null },
-      { $inc: { teamSequence: teams.length, revision: 1 } }, { new: true, session },
+      { $inc: { revision: 1 } }, { new: true, session },
     ).select('+teamSequence');
-    if (!hackathon) throw new ApiError(404, 'Editable hackathon not found');
-    const start = hackathon.teamSequence - teams.length + 1;
-    const prefix = hackathon.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'HACK';
-    const created = await Team.insertMany(credentials.map(({ pin: _pin, ...team }, index) => ({
-      ...team, importKey, importFingerprint, participants: makeParticipants(team.members ?? []).map(p=>({...p,confirmedName:(req.body?.reviewed===true || req.body?.delimiter==='keep' || req.body?.delimiter==='single') && p.fullName.includes(',')})), pinEncrypted: encryptPin(_pin), hackathonId: hackathon._id,
-      teamCode: `${prefix}-${hackathon.id.slice(-8).toUpperCase()}-T${String(start + index).padStart(2, '0')}`,
-    })), { session });
-    return created.map((team, index) => ({
-      id: team.id, name: team.name, tableNumber: team.tableNumber, teamCode: team.teamCode,
-      ...teamMetadata(team), pin: credentials[index]!.pin,
-      qrPayload: JSON.stringify({ hackathonId: params.id, teamId: team.id, teamCode: team.teamCode }),
-    }));
+    if (!event) throw new ApiError(409, 'The roster is locked.');
+    const receipt = importKey ? await batches.findOne({ _id: batchId }, { session }) : null;
+    const serialize = (t: InstanceType<typeof Team>) => ({
+      id: t.id, teamCode: t.teamCode, name: t.name, tableNumber: t.tableNumber, ...teamMetadata(t),
+      pin: t.pinEncrypted ? decryptPin(t.pinEncrypted) : null,
+      qrPayload: JSON.stringify({ hackathonId: params.id, teamId: t.id, teamCode: t.teamCode }),
+    });
+    if (receipt) {
+      const saved = await Team.find({ hackathonId: params.id, _id: { $in: receipt.ids } }).select('+pinEncrypted').session(session);
+      if (receipt.fingerprint !== importFingerprint || saved.length !== receipt.ids.length)
+        throw new ApiError(409, 'Import already completed. Refresh the roster.');
+      const byId = new Map(saved.map(t => [t.id, t]));
+      return receipt.ids.map(id => serialize(byId.get(id)!));
+    }
+    // Allocate after locking the event so concurrent imports cannot reserve the same number.
+    const reservations = supplied.includes('') ? await Team.collection.find(
+      { hackathonId: event._id }, { projection: { tableNumber: 1, name: 1, archivedAt: 1 }, session }
+    ).toArray() : [];
+    const { teams } = assignRosterTables(incoming, reservations.map(t => ({
+      name: t.name, tableNumber: t.tableNumber, archived: !!t.archivedAt,
+    })));
+    const keys = teams.map(t => t.tableNumber.toLowerCase());
+    if (new Set(keys).size !== keys.length) throw new ApiError(409, 'Two teams resolve to the same table. Review the table mapping.');
+    const archived = await Team.findOne({ hackathonId: params.id, tableKey: { $in: keys }, archivedAt: { $ne: null } }).session(session);
+    if (archived) throw new ApiError(409, 'Table ' + archived.tableNumber + ' is archived. Restore it first.');
+    const stored = await Team.find({ hackathonId: params.id, tableKey: { $in: keys } })
+      .select('+tableKey +pinEncrypted').session(session);
+    const byTable = new Map(stored.map(t => [t.tableKey, t]));
+    const prefix = (event.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'HACK').padEnd(4, 'X');
+    let sequence = event.teamSequence ?? 0;
+    const confirmed = req.body?.reviewed === true || ['keep', 'single'].includes(req.body?.delimiter);
+    const docs = teams.map((input, index) => {
+      const key = keys[index]!;
+      const old = byTable.get(key);
+      if (old && old.name.toLowerCase() !== input.name.toLowerCase())
+        throw new ApiError(409, 'Row ' + (index + 2) + ': table ' + input.tableNumber + ' is reserved by another or archived team.');
+      if (!old && !credentials.has(index)) throw new ApiError(409, 'Tables changed. Review the roster and retry.');
+      const prior = old?.participants?.length ? old.participants.map(p => p.toObject()) : old ? legacyParticipants(old) : [];
+      const names = new Set(prior.map(p => p.fullName.toLowerCase()));
+      const added = makeParticipants((input.members ?? []).filter(n => !names.has(n.toLowerCase())))
+        .map(p => ({ ...p, confirmedName: confirmed && p.fullName.includes(',') }));
+      const participants = [...prior, ...added];
+      const members = participants.filter(p => p.status === 'active').map(p => p.fullName);
+      if (old) {
+        old.set({ ...teamMetadata(input), participants, members, ...(input.leaderEmail ? { leaderEmail: input.leaderEmail } : {}) });
+        return old;
+      }
+      return new Team({ ...input, participants, ...(members.length ? { members } : {}), ...credentials.get(index), hackathonId: event._id,
+        teamCode: prefix + '-' + event.id.slice(-8).toUpperCase() + '-T' + String(++sequence).padStart(2, '0') });
+    });
+    await Team.bulkSave(docs, { session });
+    await event.updateOne({ $set: { teamSequence: sequence } }, { session });
+    if (importFingerprint) await batches.insertOne({ _id: batchId, fingerprint: importFingerprint, ids: docs.map(t => t.id) }, { session });
+    return docs.map(serialize);
   });
   res.status(201).json({ success: true, data: result });
 });
@@ -154,16 +191,16 @@ function eventData(event: mongoose.HydratedDocument<mongoose.InferSchemaType<typ
     id: event.id as string,
     organizerId: event.organizerId.toString(),
     name: event.name,
-    date: event.date.toISOString(),
+    date: event.date?.toJSON() ?? null,
     rubric: event.rubric,
     rounds: getRounds(event),
     activeRound: event.activeRound ?? 1,
     targetJudgeCount: event.targetJudgeCount ?? 1,
     status: event.status,
-    normalizationEnabled: event.normalizationEnabled, tieBreakers: event.tieBreakers,
-    finalizedAt: event.finalizedAt, closedRounds: event.closedRounds,
+    normalizationEnabled: event.normalizationEnabled, tieBreakers: event.tieBreakers ?? [],
+    finalizedAt: event.finalizedAt, closedRounds: event.closedRounds ?? [],
     requireEvaluation: event.requireEvaluation, requireNamedMember: event.requireNamedMember,
-    autoEmailAt: event.autoEmailAt?.toISOString() ?? null,
+    autoEmailAt: event.autoEmailAt?.toJSON() ?? null,
     certificatesReleased: !!event.certificatesReleased,
     certificateTemplate: serializeTemplateMetadata(event.certificateTemplate),
   };
@@ -235,7 +272,7 @@ const participantInput = z.object({
 router.patch('/hackathons/:id/teams/:teamId/members', async (req, res) => {
   const { params, body } = validateRequest(req, z.union([
     z.object({ confirmation:z.string().optional(), members: z.array(z.string().trim().max(200)) }).strict(),
-    z.object({ confirmation:z.string().optional(), rosterVersion:z.string().optional(), name: z.string().trim().min(1).max(120), participants: z.array(participantInput) }).strict(),
+    z.object({ confirmation:z.string().optional(), rosterVersion:z.string().optional(), tableNumber: z.string().trim().min(1).max(60).optional(), name: z.string().trim().min(1).max(120), participants: z.array(participantInput) }).strict(),
   ]), teamParams);
   const data = await withTransaction(async session => {
     const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $inc: { revision: 1 } }, { session });
@@ -247,6 +284,13 @@ router.patch('/hackathons/:id/teams/:teamId/members', async (req, res) => {
     const locked=event.status==='published'||!!event.finalizedAt;
     if(locked && (body.confirmation!==team.name || ('name' in body && team.name!==body.name)))
       throw new ApiError(409,'Confirm the existing team name to correct and reissue participant records.');
+    if ('tableNumber' in body && body.tableNumber && body.tableNumber !== team.tableNumber) {
+      if (locked) throw new ApiError(409, 'Published rosters are locked.');
+      const tableKey = body.tableNumber.toLowerCase();
+      if (await Team.collection.findOne({ hackathonId: event._id, _id: { $ne: team._id }, tableKey }, { session }))
+        throw new ApiError(409, 'That table is already reserved by an active or archived team.');
+      await team.updateOne({ $set: { tableNumber: body.tableNumber, tableKey } }, { session });
+    }
     const previous = team.participants?.length ? team.participants.map(p=>p.toObject()) : legacyParticipants(team);
     const participants = 'participants' in body
       ? body.participants.map(p => {
@@ -346,16 +390,45 @@ router.patch(['/hackathons/:id/open', '/hackathons/:id/go-live'], async (req, re
 
 router.patch('/hackathons/:id/email-schedule', async (req, res) => {
   const { params, body } = validateRequest(req, z.object({ enabled: z.boolean() }).strict(), idParams);
-  if (body.enabled && !emailEnabled()) throw new ApiError(503, 'Email delivery has not been configured');
-  const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $set: { autoEmailAt: body.enabled ? new Date(Date.now() + 24 * 60 * 60_000) : null } }, { new: true });
+  const owner = { _id: params.id, organizerId: req.auth!.sub, archivedAt: null };
+  if (body.enabled) {
+    if (!await Hackathon.exists(owner)) throw new ApiError(404, 'Hackathon not found');
+    const issue = emailConfigurationError();
+    if (issue) throw new ApiError(503, issue);
+    const teams = await Team.find({ hackathonId: params.id, archivedAt: null }).select('leaderEmail').lean();
+    if (!teams.some(team => z.email().safeParse(team.leaderEmail).success))
+      throw new ApiError(409, 'Add a valid team leader email before scheduling scorecards.');
+  }
+  // A replay of the enable request must not postpone delivery.
+  const event = await Hackathon.findOneAndUpdate(owner,
+    [{ $set: { autoEmailAt: body.enabled ? { $ifNull: ['$autoEmailAt', new Date(Date.now() + 86_400_000)] } : null } }],
+    { new: true, updatePipeline: true });
   if (!event) throw new ApiError(404, 'Hackathon not found');
   res.json({ success: true, data: eventData(event) });
+});
+
+router.get('/hackathons/:id/floor', async (req, res) => {
+  const { params, query } = validateRequest(req, empty, idParams, z.object({ staffId: objectId.optional() }).strict());
+  const event = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null });
+  if (!event) throw new ApiError(404, 'Hackathon not found');
+  const floor = await liveFloor(params.id, event);
+  let pin: string | null = null;
+  if (query.staffId) {
+    const person = await Judge.findOne({ _id: query.staffId, hackathonId: params.id, verified: true, revokedAt: null })
+      .select('+pinEncrypted');
+    if (person?.pinEncrypted) {
+      // An unreadable pass must not take the coverage board offline.
+      try { pin = decryptPin(person.pinEncrypted); }
+      catch { pin = null; }
+    }
+  }
+  res.set('Cache-Control', 'private, no-store').json({ success: true, data: { ...floor, event: eventData(event), pin } });
 });
 
 router.get(['/hackathons/:id/leaderboard', '/hackathons/:id/coverage'], async (req, res) => {
   const { params, query } = validateRequest(req, empty, idParams, z.object({ offset:z.coerce.number().int().nonnegative().default(0), limit: z.union([z.literal('all'), z.coerce.number().int().min(1).max(500)]).default(50), ranking: z.enum(['legacy', 'raw', 'zscore']).default('legacy'), roundNumber: roundQuery.optional() }).strict());
   const context = await loadEventContext(params.id, undefined, req.auth!.sub);
-  const roundNumber = query.roundNumber ?? 'all';
+  const roundNumber = query.roundNumber ?? (req.path.endsWith('/coverage') ? context.event.activeRound ?? 1 : 'all');
   const coverage = await floorCoverage(params.id, roundNumber, context);
   const ranked = await buildLeaderboard(params.id, query.ranking, undefined, roundNumber, context);
   const leaderboard = ranked.slice(query.offset, query.limit === 'all' ? undefined : query.offset + query.limit);
@@ -374,6 +447,7 @@ router.get('/hackathons/:id/generate-reports/status', async (req, res) => {
 router.post('/hackathons/:id/generate-reports', async (req, res) => {
   const { params, query, body } = validateRequest(req, z.object({ retryFailed: z.boolean().optional(), teamId: objectId.optional() }).strict(), idParams, z.object({ async: z.literal('1').optional() }).strict());
   if (!await Hackathon.exists({ _id: params.id, organizerId: req.auth!.sub })) throw new ApiError(404, 'Hackathon not found');
+  if (body.teamId && body.retryFailed) throw new ApiError(400, 'Choose one team or retry failed reports, not both.');
   await requireTransactions();
   const job = await startReportJob(params.id, req.auth!.sub, body);
   if (query.async === '1') {
@@ -428,6 +502,7 @@ router.patch('/hackathons/:id/finalize', async (req, res) => {
     const coverage = await floorCoverage(params.id, 'all', context);
     const missing = coverage.teamCoverage.filter(t => t.isUnderJudged);
     if (!context.teams.length) throw new ApiError(409, 'Import teams before finalizing.');
+    if (!coverage.teamCoverage.some(team => team.judgeCount > 0)) throw new ApiError(409, 'Submit at least one evaluation before finalizing rankings.');
     if (missing.length && !body.acceptMissing) throw new ApiError(409, missing.length + ' teams have missing evaluations. Review and acknowledge them before finalizing.');
     await mongoose.connection.collection('rosterAudit').insertOne({ eventId: params.id, actor: req.auth!.sub, action: 'finalize', at: new Date(), missing: missing.map(t => t.teamId) }, { session });
     return eventData(event);
@@ -439,10 +514,19 @@ router.patch(['/hackathons/:id/publish', '/hackathons/:id/publish-results'], asy
   const { params, body } = validateRequest(req, z.object({ confirmation: z.string().optional(), releaseCertificates: z.boolean().default(false) }).strict(), idParams);
   if (!body.confirmation) throw new ApiError(409, 'Confirm the event name to publish.');
   const event = await withTransaction(async (session) => {
-    const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, status: 'live', finalizedAt: { $ne: null }, name: body.confirmation },
+    const hackathon = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub, status: 'live', archivedAt: null, finalizedAt: { $ne: null }, name: body.confirmation },
       { $set: { status: 'published', certificatesReleased: body.releaseCertificates }, $inc: { revision: 1 } }, { new: true, session });
-    if (!hackathon) throw new ApiError(409, 'Only a live event owned by you can publish results');
+    if (!hackathon) {
+      const owned = await Hackathon.findOne({ _id: params.id, organizerId: req.auth!.sub, archivedAt: null }).session(session);
+      if (!owned) throw new ApiError(404, 'Hackathon not found.');
+      if (owned.status === 'published') throw new ApiError(409, 'Results are already published.');
+      if (owned.name !== body.confirmation) throw new ApiError(409, 'Enter the exact event name to publish results.');
+      throw new ApiError(409, 'Finalize the live rankings before publishing results.');
+    }
+    if (body.releaseCertificates && !hackathon.certificateTemplate)
+      throw new ApiError(409, 'Set up a certificate template or publish without releasing certificates.');
     const snapshot = await normalizeHackathon(params.id, session);
+    if (!snapshot.reports.some(team => team.evaluationCount > 0)) throw new ApiError(409, 'Results require at least one scored team.');
     const previous = await TeamReport.find({ hackathonId: params.id }).session(session);
     if (snapshot.reports.length) await TeamReport.bulkWrite(snapshot.reports.map((team) => {
       const old = previous.find((report) => report.teamId.toString() === team.teamId);

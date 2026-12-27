@@ -85,6 +85,16 @@ test('CSV statements survive MongoDB storage and all roster, bundle, leaderboard
     const statement = 'Which stops need lighting, signage, or both?';
     const [bare] = await upload(`${headers}\nBare,1,bare@example.org`);
     const [provided, blank] = await upload(`${headers},Problem Statement\nProvided,2,lead@example.org,"  ${statement}  "\nBlank,3,blank@example.org,"  "`);
+    const [listTeam] = await upload('team_name,members\nAlpha,"Sam,Jo;Pat"');
+    const registrations = 'student_id,student_name,email,team_name,role,track,college\n1,Kim,k@example.org,Beta,leader,AI,X\n2,Alex,a@example.org,Beta,member,AI,X\n3,kim,k@example.org,Beta,member,AI,X';
+    const [studentTeam] = await upload(registrations);
+    assert.equal(listTeam.tableNumber, 'T-04');
+    assert.equal(studentTeam.tableNumber, 'T-05');
+    assert.deepEqual(listTeam.members, ['Sam','Jo','Pat']);
+    assert.deepEqual(studentTeam.members, ['Kim','Alex']);
+    assert.notEqual(listTeam.teamCode, studentTeam.teamCode);
+    assert.equal(studentTeam.pin.length, 6);
+    assert.equal((await upload(registrations))[0].id, studentTeam.id);
     const check = (rows: { teamCode: string; problemStatement?: string }[]) => {
       const byCode = new Map(rows.map((row) => [row.teamCode, row]));
       assert.equal(byCode.get(provided.teamCode)?.problemStatement, statement);
@@ -127,7 +137,6 @@ test('CSV statements survive MongoDB storage and all roster, bundle, leaderboard
 
 test('imports reject malformed rows, duplicate tables/headers, missing headers and invalid URLs', () => {
   for (const input of [
-    'name,tableNumber,leaderEmail\nTeam,,a@example.com',
     'name,tableNumber,leaderEmail\nTeam,1,bad',
     'name,tableNumber,leaderEmail\nTeam,1,a@example.com\nOther,1,b@example.com',
     'name,tableNumber,leaderEmail\nTeam,1',
@@ -137,7 +146,7 @@ test('imports reject malformed rows, duplicate tables/headers, missing headers a
   ]) {
     assert.throws(() => parseTeamImport(input));
   }
-  assert.throws(() => parseTeamImport('name,tableNumber,leaderEmail\nTeam,,a@example.com'), /Row 2.*tableNumber/);
+  assert.equal(parseTeamImport('name,tableNumber,leaderEmail\nTeam,,a@example.com')[0]?.tableNumber, 'T-01');
 });
 
 test('imports enforce 500 rows without truncating larger imports', () => {
@@ -163,7 +172,7 @@ test('arbitrary headers map explicitly and aliases support flexible room labels 
   assert.deepEqual(result[0]?.members, ['Alice', 'Bob', 'Carol']);
   assert.equal(result[0]?.track, 'AI');
   assert.throws(() => parseTeamImport({ rows: [{ team: 'A', room: 'Lab-B', email: 'a@example.com' }, { team: 'B', room: 'lab-b', email: 'b@example.com' }] }), /case-insensitive/);
-  assert.throws(() => parseTeamImport({ rows: [{ team: 'A', name: 'B', room: 'Lab', email: 'a@example.com' }] }), /ambiguous/);
+  assert.deepEqual(parseTeamImport({ rows: [{ team: 'A', name: 'B', room: 'Lab', email: 'a@example.com' }] })[0]?.members, ['B']);
   assert.throws(() => parseTeamImport({ rows: [{ name: 'A', room: 'x'.repeat(61), email: 'a@example.com' }] }));
 });
 
@@ -174,4 +183,18 @@ test('reviewed participant delimiters and repeated team rows', () => {
   assert.deepEqual(parseTeamImport({ csv: 'team_id,members\nT1,"Doe, John"', delimiter: 'keep' })[0]?.members, ['Doe, John']);
   assert.deepEqual(parseTeamImport('Team Name,Participant Name\nAlpha,Sam\nAlpha,Jo')[0]?.members, ['Sam', 'Jo']);
   assert.deepEqual(parseTeamImport('Team ID,Team Leader,Additional Members,Member 7\nT1,Sam,Jo|Kit,Pat')[0]?.members, ['Jo', 'Kit', 'Pat', 'Sam']);
+});
+
+test('table-free team and student rosters group before assigning labels', () => {
+  const teams = parseTeamImport('team_name,members\nAlpha,"Sam, Jo; Pat|Alex"\nBeta,Kim');
+  assert.deepEqual(teams.map(t => t.tableNumber), ['T-01','T-02']);
+  assert.deepEqual(teams[0]?.members, ['Sam','Jo','Pat','Alex']);
+  const students = parseTeamImport('student_id,student_name,email,team_name,role,track,college\n1,Sam,s@example.org,Alpha,member,AI,X\n2,Jo,j@example.org,Alpha,leader,AI,X\n3,sam,s@example.org,Alpha,member,AI,X');
+  assert.equal(students.length,1);
+  assert.deepEqual(students[0]?.members,['Sam','Jo']);
+  assert.equal(students[0]?.leaderEmail,'j@example.org');
+  assert.equal(students[0]?.tableNumber,'T-01');
+  assert.equal(parseTeamImport('team_name\nAlpha')[0]?.tableNumber,'T-01');
+  assert.deepEqual(parseTeamImport('Group,member_1,member_2,captain\nAlpha,Sam,Pat,Jo')[0]?.members,['Sam','Pat','Jo']);
+  assert.throws(() => parseTeamImport('date,amount,balance\n2026,1,2'), /hackathon/);
 });

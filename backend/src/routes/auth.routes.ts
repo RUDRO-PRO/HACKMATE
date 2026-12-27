@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { Schema, model } from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { ApiError, email, signToken, validateRequest } from '../middleware/auth.js';
+import { ApiError, authenticate, requireRole, email, signToken, validateRequest } from '../middleware/auth.js';
 import { loginStaff } from '../services/staffAuth.service.js';
 import { Team } from '../models/Team.js';
 import { teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
@@ -54,6 +54,12 @@ router.post('/organizer/register', async (req, res) => {
     token: signToken({ sub: organizer.id, role: 'organizer' }),
     organizer: { id: organizer.id, name: organizer.name, email: organizer.email },
   } });
+});
+
+router.get('/organizer/me', authenticate, requireRole('organizer'), async (req, res) => {
+  const organizer = await Organizer.findById(req.auth!.sub);
+  if (!organizer) throw new ApiError(401, 'Sign in again');
+  res.json({ success: true, data: { id: organizer.id, name: organizer.name, email: organizer.email } });
 });
 
 router.post('/organizer/login', async (req, res) => {

@@ -39,6 +39,10 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     assert.equal(replay.data[0].id, json.data[0].id);
     assert.equal(replay.data[0].pin, json.data[0].pin);
     assert.equal((await request(path + '/bulk', 'POST', { ...batch, teams: [{ ...batch.teams[0], members: ['Changed'] }] })).status, 409);
+    const merge = await request(path + '/bulk', 'POST', { ...batch, importKey: crypto.randomUUID() });
+    assert.equal(merge.status, 201, JSON.stringify(merge.error));
+    assert.equal(merge.data[0].teamCode, json.data[0].teamCode);
+    assert.equal(merge.data[0].pin, json.data[0].pin);
     const draft = '/drafts/' + event.data.id + '/setup';
     const state = { revision: 0, value: JSON.stringify({ csv }) };
     assert.equal((await request(draft, 'POST', state)).status, 200);
@@ -95,9 +99,10 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     assert.equal(restored.pin, reset.pin);
     assert.equal(restored.id, first.id);
     assert.ok(restored.rosterVersion);
-    const updated = await request(endpoint + '/members', 'PATCH', { name: first.name, rosterVersion: restored.rosterVersion,
+    const updated = await request(endpoint + '/members', 'PATCH', { name: first.name, tableNumber: '01', rosterVersion: restored.rosterVersion,
       participants: restored.participants.map((p: { memberId: string }) => ({ ...p, status: 'withdrawn' })) });
     assert.equal(updated.status, 200);
+    assert.equal((await request(path)).data.find((t: { id: string }) => t.id === first.id).tableNumber, '01');
     const staleEdit = await request(endpoint + '/members', 'PATCH', {
       name: first.name, rosterVersion: restored.rosterVersion, participants: restored.participants,
     });

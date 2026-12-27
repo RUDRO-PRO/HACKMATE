@@ -1,9 +1,9 @@
 import Papa from 'papaparse';
-import { groupRoster, type Delimiter, memberCellNames, memberColumns, teamMembers, normalizeHeader, rosterAliases, teamMetadata, type RosterField } from '@hackmate/shared/teamMetadata';
+import { assignRosterTables, type ReservedTable, rosterDelimiter, detectRoster, groupImportRows, rosterContact, rosterMemberHeaders, ROSTER_WARNING, type Delimiter, memberCellNames, teamMembers, normalizeHeader, teamMetadata, type RosterField } from '@hackmate/shared/teamMetadata';
 import type { TeamInput } from './api';
 
 export type CanonicalField = RosterField;
-export { normalizeHeader };
+export { normalizeHeader, ROSTER_WARNING };
 
 export interface FieldDefinition {
   key: CanonicalField;
@@ -13,7 +13,7 @@ export interface FieldDefinition {
 
 export const CANONICAL_FIELDS: FieldDefinition[] = [
   { key: 'name', label: 'Team Name', required: true },
-  { key: 'tableNumber', label: 'Team ID or Room / Table', required: true },
+  { key: 'tableNumber', label: 'Room / Table', required: false },
   { key: 'leaderEmail', label: 'Leader Email', required: false },
   { key: 'leaderName', label: 'Leader Name', required: false },
   { key: 'members', label: 'Members', required: false },
@@ -30,11 +30,11 @@ export interface InspectedCsv {
   headers: string[];
   rows: string[][];
   autoMapping: ColumnMapping;
-  ambiguousFields: CanonicalField[];
+  inferredName: boolean;
 }
 
 export function populatedOptionalColumns(teams: TeamInput[]): FieldDefinition[] {
-  return CANONICAL_FIELDS.filter(({ key, required }) => !required && teams.some((team) => team[key]?.length));
+  return CANONICAL_FIELDS.filter(({ key, required }) => !required && key !== 'tableNumber' && teams.some((team) => team[key]?.length));
 }
 
 export function rosterCell(team: TeamInput, key: CanonicalField, separator = ', '): string | undefined {
@@ -50,9 +50,10 @@ export function inspectCsv(csv: string): InspectedCsv {
   if (!normalized) {
     throw new Error('Paste or upload a CSV file with a header row and at least one team.');
   }
-  const result = Papa.parse<string[]>(normalized, { skipEmptyLines: 'greedy' });
+  const result = Papa.parse<string[]>(normalized, { delimiter: rosterDelimiter(normalized), skipEmptyLines: 'greedy' });
   if (result.errors.length) {
-    throw new Error(result.errors[0]!.message);
+    const issue = result.errors[0]!;
+    throw new Error((issue.row == null ? '' : 'Row ' + (issue.row + 1) + ': ') + issue.message);
   }
   const headers = result.data[0]?.map((column) => column.trim()) ?? [];
   if (!headers.length || headers.some((header) => !header)) {
@@ -72,22 +73,9 @@ export function inspectCsv(csv: string): InspectedCsv {
     }
   }
 
-  const autoMapping: ColumnMapping = {};
-  const ambiguousFields: CanonicalField[] = [];
-  for (const def of CANONICAL_FIELDS) {
-    const matches = def.key === 'members' ? memberColumns(headers) : headers.filter((header) => rosterAliases[def.key].includes(normalizeHeader(header)));
-    if (matches.length === 1 || (def.key === 'members' && matches.length > 0)) {
-      autoMapping[def.key] = matches[0]!;
-    } else if (matches.length > 1) {
-      ambiguousFields.push(def.key);
-    }
-  }
-
-  if (autoMapping.members) {
-    if (!autoMapping.tableNumber && autoMapping.name && !ambiguousFields.includes('tableNumber')) autoMapping.tableNumber = autoMapping.name;
-    if (!autoMapping.name && autoMapping.tableNumber) autoMapping.name = autoMapping.tableNumber;
-  }
-  return { headers, rows, autoMapping, ambiguousFields };
+  const autoMapping = detectRoster(headers);
+  const inferredName = !autoMapping.name || [autoMapping.members, autoMapping.leaderName, autoMapping.tableNumber].includes(autoMapping.name);
+  return { headers, rows, autoMapping, inferredName };
 }
 
 export function validateMappedRoster(
@@ -97,20 +85,26 @@ export function validateMappedRoster(
   existingTableNumbers: string[] = [],
   delimiter: Delimiter = 'auto',
 ): TeamInput[] {
+  return prepareMappedRoster(headers, rows, mapping, existingTableNumbers.map(tableNumber => ({ tableNumber })), delimiter).teams;
+}
+
+export function prepareMappedRoster(
+  headers: string[], rows: string[][], mapping: ColumnMapping, reserved: ReservedTable[], delimiter: Delimiter = 'auto',
+) {
   const headerIndex = new Map<string, number>();
   headers.forEach((header, idx) => headerIndex.set(header, idx));
 
   for (const def of CANONICAL_FIELDS) {
     const mapped = mapping[def.key]?.trim();
     if (def.required && !mapped) {
-      throw new Error(`Map the required "${def.label}" column above before validating.`);
+      throw new Error(ROSTER_WARNING);
     }
     if (mapped && !headerIndex.has(mapped)) {
       throw new Error(`Mapped column "${mapped}" for ${def.label} does not exist in CSV headers.`);
     }
   }
 
-  const existingKeys = new Set(existingTableNumbers.map((value) => value.trim().toLowerCase()).filter(Boolean));
+  const existingKeys = new Map(reserved.map(t => [t.tableNumber.trim().toLowerCase(), t.name?.toLowerCase()]));
 
 
   const readCell = (row: string[], field: CanonicalField): string => {
@@ -120,6 +114,7 @@ export function validateMappedRoster(
     return idx === undefined ? '' : (row[idx]?.trim() ?? '');
   };
 
+  const memberHeaders = rosterMemberHeaders(headers, mapping);
   const teams = rows.map((row, index) => {
     const rowNum = index + 2;
     const name = readCell(row, 'name');
@@ -128,16 +123,16 @@ export function validateMappedRoster(
     }
 
     const tableNumber = readCell(row, 'tableNumber');
-    if (!tableNumber || tableNumber.length > 60) {
+    if (tableNumber.length > 60) {
       throw new Error(`Row ${rowNum}: Room / Table label must contain 1–60 characters.`);
     }
     const tableKey = tableNumber.toLowerCase();
-    if (existingKeys.has(tableKey)) {
+    if (existingKeys.has(tableKey) && existingKeys.get(tableKey) !== name.toLowerCase()) {
       throw new Error(`Row ${rowNum}: Room / Table "${tableNumber}" already exists in this event.`);
     }
 
 
-    const leaderEmail = readCell(row, 'leaderEmail').toLowerCase();
+    const { leaderEmail, leaderName } = rosterContact(headers, mapping, h => row[headerIndex.get(h)!]?.trim() ?? '');
     if (leaderEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(leaderEmail) || leaderEmail.length > 254)) {
       throw new Error(`Row ${rowNum}: enter a valid leader email.`);
     }
@@ -155,25 +150,31 @@ export function validateMappedRoster(
       }
     }
 
-    const leaderName = readCell(row, 'leaderName');
     if (leaderName.length > 120) throw new Error(`Row ${rowNum}: leader name must be at most 120 characters.`);
     const projectTitle = readCell(row, 'projectTitle');
     if (projectTitle.length > 500) throw new Error(`Row ${rowNum}: project title must be at most 500 characters.`);
     const track = readCell(row, 'track');
     if (track.length > 120) throw new Error(`Row ${rowNum}: track must be at most 120 characters.`);
 
-    const names = memberColumns(headers, mapping.members ?? null).flatMap((header) =>
+    const names = memberHeaders.flatMap((header) =>
       memberCellNames(header, row[headerIndex.get(header)!] ?? '', delimiter));
+    if (names.some(name => name.trim().length > 200)) throw new Error('Row ' + rowNum + ': member names cannot exceed 200 characters.');
     return {
       name, tableNumber, leaderEmail,
       ...teamMetadata({ leaderName, members: teamMembers(names, leaderName), projectTitle,
         problemStatement: readCell(row, 'problemStatement'), track, githubUrl, liveUrl }),
     };
   });
-  const grouped = groupRoster(teams);
+  const grouped = groupImportRows(teams);
   if (grouped.length > 500) throw new Error('Import up to 500 teams at a time.');
-  if (new Set(grouped.map(t => t.tableNumber.toLowerCase())).size !== grouped.length) throw new Error('Conflicting rows for the same table. Check the team name and member columns.');
-  return grouped;
+  const result = assignRosterTables(grouped, reserved);
+  const keys = new Set<string>();
+  for (const team of result.teams) {
+    const key = team.tableNumber.toLowerCase();
+    if (keys.has(key)) throw new Error('Conflicting teams at table ' + team.tableNumber + '. Check the room or table mapping.');
+    keys.add(key);
+  }
+  return result;
 }
 
 export function serializeColumnMapping(mapping: ColumnMapping): Record<string, string | null> {

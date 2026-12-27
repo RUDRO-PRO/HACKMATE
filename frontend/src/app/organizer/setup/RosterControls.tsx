@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Copy, Eye, EyeOff, MoreHorizontal, Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Copy, Eye, EyeOff, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react';
+import TeamDetails from '@/components/TeamDetails';
+import { ActionMenu } from './SetupControls';
+import s from './setup.module.css';
 import { api, copyText, eventPath, messageOf, type SavedTeam } from '@/lib/api';
 import ConfirmationDialog, { Modal } from '@/components/ConfirmationDialog';
 import type { Participant } from '@hackmate/shared/teamMetadata';
@@ -26,44 +29,29 @@ export function RosterGuard({ eventId, guard: { action, target }, close, reload 
     }} />;
 }
 
-export function Archive({
-  eventId,
-  locked,
-  restore,
-  open: controlledOpen,
-  onOpenChange,
-  hideTrigger = false,
-}: {
-  eventId: string;
-  locked: boolean;
-  restore: (target: Target) => void;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  hideTrigger?: boolean;
+
+export function Archive({ eventId, locked, restore, revision }: {
+  eventId: string; locked: boolean; restore: (target: Target) => void; revision: number;
 }) {
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
-  const setOpen = (val: boolean) => {
-    setInternalOpen(val);
-    onOpenChange?.(val);
-  };
+  const [open, setOpen] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [rows, setRows] = useState<(Target & { reason: string; teamCode: string })[]>();
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!open) return;
-    setRows(undefined);
     setError('');
-    void api<NonNullable<typeof rows>>(eventPath(eventId) + '/archived-teams').then(setRows).catch(e => setError(messageOf(e)));
-  }, [eventId, open]);
+    const controller = new AbortController();
+    void api<NonNullable<typeof rows>>(eventPath(eventId) + '/archived-teams', { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setRows((data ?? []).filter(row => typeof row?.id === 'string' && typeof row.name === 'string')); })
+      .catch(e => { if (!controller.signal.aborted) setError(messageOf(e)); });
+    return () => controller.abort();
+  }, [eventId, revision, retry]);
   return <>
-    {!hideTrigger && (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        Removed / Archived Teams
-      </button>
-    )}
+    <button className={s.filter} aria-pressed={open} onClick={() => { setOpen(true); setRetry(n => n+1); }}>
+      Archived ({error ? '?' : rows?.length ?? '…'})
+    </button>
     {open && <Modal title="Removed / Archived Teams" close={() => setOpen(false)}>
       {rows && <p className="text-sm text-[#57534E]">Archived teams · {rows.length}</p>}
-      {error ? <p className="error">{error}</p> : !rows ? 'Loading…' : !rows.length ? 'No archived teams.' : rows.map(row =>
+      {error ? <p className="error">{error} <button className="btn" onClick={() => setRetry(v => v + 1)}>Retry</button></p> : !rows ? 'Loading…' : !rows.length ? 'No archived teams.' : rows.map(row =>
         <div key={row.id} className="flex items-center justify-between gap-3 border-t border-outline py-3">
           <div>
             <p className="font-bold text-[#111111]">{row.name}</p>
@@ -80,6 +68,7 @@ export function Archive({
 export function MemberEditor({ team, reload, locked }: { locked: boolean; team: SavedTeam; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(team.name);
+  const [tableNumber, setTableNumber] = useState(team.tableNumber);
   const [version, setVersion] = useState(team.rosterVersion);
   const [rows, setRows] = useState<Participant[]>([]);
   const [confirmation, setConfirmation] = useState('');
@@ -89,65 +78,23 @@ export function MemberEditor({ team, reload, locked }: { locked: boolean; team: 
   const [error, setError] = useState('');
   const patch = (index: number, change: Partial<Participant>) => setRows(rows.map((row, i) => i === index ? { ...row, ...change } : row));
   function cancel() {
-    const changed = name !== team.name || JSON.stringify(rows) !== JSON.stringify(team.participants ?? []);
+    const changed = tableNumber !== team.tableNumber || name !== team.name || JSON.stringify(rows) !== JSON.stringify(team.participants ?? []);
     if (!changed || window.confirm('Discard unsaved member edits for ' + team.name + '?')) setOpen(false);
   }
   function openEditor() {
     setVersion(team.rosterVersion);
     setConfirmation('');
     setName(team.name);
+    setTableNumber(team.tableNumber);
     setRows(team.participants ?? []);
     setError('');
     setOpen(true);
   }
 
-  const members = team.members ?? [];
-
-  return <div className="min-w-[180px]">
-    {members.length > 0 ? (
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-1.5">
-          {members.map((memberName, idx) => (
-            <span
-              key={`${memberName}-${idx}`}
-              className="rounded border border-[#111111]/40 bg-[#FAF9F5] px-2 py-0.5 text-xs font-medium text-[#111111]"
-            >
-              {memberName}
-            </span>
-          ))}
-        </div>
-        {team.needsReview && (
-          <span className="inline-block rounded border border-[#803600] bg-[#fff2d5] px-2 py-0.5 font-mono text-[10px] font-bold text-[#803600]">
-            Review legacy names
-          </span>
-        )}
-        <button
-          type="button"
-          title="Edit team and participants"
-          onClick={openEditor}
-          className="block text-xs font-bold text-[#111111] underline decoration-[#111111]/50 underline-offset-2 hover:text-[#F15A14] hover:decoration-[#F15A14]"
-        >
-          Edit members
-        </button>
-      </div>
-    ) : (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-block rounded border border-[#803600] bg-[#fff2d5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#803600]">
-          No names
-        </span>
-        <button
-          type="button"
-          title="Edit team and participants"
-          onClick={openEditor}
-          className="inline-flex items-center gap-1 rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 text-xs font-bold text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
-        >
-          <Plus size={12} strokeWidth={2.6} />
-          Add members
-        </button>
-      </div>
-    )}
-
+  return <>
+    <button className={s.button} title="Edit team and participants" onClick={openEditor}>Edit</button>
     {open && <Modal title="Team & member editor" close={cancel} busy={busy}>
+      <TeamDetails team={{ ...team, members: undefined }}/>
       <form className="space-y-4" onSubmit={async e => {
         e.preventDefault();
         if (busy) return;
@@ -155,11 +102,12 @@ export function MemberEditor({ team, reload, locked }: { locked: boolean; team: 
         if (removed.length && !window.confirm('Remove ' + removed.map(p => p.fullName).join(', ') + ' from ' + team.name + '? This also removes their certificate access.')) return;
         setBusy(true);
         try {
-          await api(eventPath(team.hackathonId) + '/teams/' + team.id + '/members', { method: 'PATCH', retries: 0, body: { name, rosterVersion: version, confirmation: locked ? confirmation : undefined, participants: rows.map(row => team.participants?.some(old => old.memberId === row.memberId) ? row : { ...row, memberId: undefined }) } });
+          await api(eventPath(team.hackathonId) + '/teams/' + team.id + '/members', { method: 'PATCH', retries: 0, body: { name, tableNumber, rosterVersion: version, confirmation: locked ? confirmation : undefined, participants: rows.map(row => team.participants?.some(old => old.memberId === row.memberId) ? row : { ...row, memberId: undefined }) } });
           reload(); setOpen(false);
         } catch (err) { setError(messageOf(err)); } finally { setBusy(false); }
       }}>
         <label className="block">Team name<input readOnly={locked} required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></label>
+        <label className="block">Room / Table<input readOnly={locked} required maxLength={60} value={tableNumber} onChange={e => setTableNumber(e.target.value)} /></label>
         {rows.map((row, i) => <fieldset className="panel space-y-2 p-3" key={row.memberId}>
           <label>Member {i + 1}<input required maxLength={200} value={row.fullName} onChange={e => patch(i, { fullName: e.target.value, confirmedName: false })} /></label>
           {split(row.fullName).length > 1 && <div className="space-y-2 text-sm">
@@ -191,52 +139,22 @@ export function MemberEditor({ team, reload, locked }: { locked: boolean; team: 
           <button className="btn" type="button" disabled={busy} onClick={cancel}>Cancel</button></div>
       </form>
     </Modal>}
-  </div>;
+  </>;
 }
 
-export function PinControls({ team, visible, toggle, print, guard, locked }: {
-  team: SavedTeam; visible: boolean; toggle: () => void; print: () => void; guard: (g: Guard) => void; locked: boolean;
+export function PinControls({ team, visible, toggle }: {
+  team: SavedTeam; visible: boolean; toggle: () => void;
 }) {
   const [notice, setNotice] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 2500);
     return () => clearTimeout(timer);
   }, [notice]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuOpen]);
-
   const EyeIcon = visible ? EyeOff : Eye;
-
-  return <div className="min-w-[230px]">
-    <div className="flex flex-wrap items-center gap-1.5">
-      {team.pin ? (
-        <span className="inline-flex min-w-[104px] items-center justify-center rounded-md border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1 font-mono text-sm font-bold tracking-[0.18em] text-[#111111]">
-          {visible ? team.pin : '••••••'}
-        </span>
-      ) : (
-        <span className="inline-flex items-center rounded-md border border-[#111111]/30 bg-[#FAF9F5] px-2.5 py-1 font-mono text-xs font-semibold text-[#57534E]">
-          PIN unavailable
-        </span>
-      )}
-
+  return <>
+    <div className={s.pin}>
+      <span>{team.pin ? visible ? team.pin : '••••••' : 'Unavailable'}</span>
       {team.pin && (
         <>
           <button
@@ -244,7 +162,7 @@ export function PinControls({ team, visible, toggle, print, guard, locked }: {
             aria-label={visible ? 'Hide PIN' : 'Reveal PIN'}
             title={visible ? 'Hide PIN' : 'Reveal PIN'}
             onClick={toggle}
-            className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
+            className={s.button}
           >
             <EyeIcon size={14} strokeWidth={2.2} />
           </button>
@@ -257,75 +175,13 @@ export function PinControls({ team, visible, toggle, print, guard, locked }: {
                 .then(() => setNotice('Copied ✓'))
                 .catch(e => setNotice(messageOf(e)))
             }
-            className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
+            className={s.button}
           >
             <Copy size={14} strokeWidth={2.2} />
           </button>
-          <button
-            type="button"
-            aria-label="Print private credential slip"
-            title="Print private credential slip"
-            onClick={print}
-            className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
-          >
-            <Printer size={14} strokeWidth={2.2} />
-          </button>
         </>
       )}
-
-      <div ref={menuRef} className="relative">
-        <button
-          type="button"
-          aria-label={`More actions for ${team.name}`}
-          aria-expanded={menuOpen}
-          aria-haspopup="menu"
-          title="More actions"
-          onClick={() => setMenuOpen((curr) => !curr)}
-          className={`inline-grid h-8 w-8 shrink-0 place-items-center rounded-md border-2 border-[#111111] transition-colors ${
-            menuOpen
-              ? 'bg-[#111111] text-[#FAF9F5]'
-              : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
-          }`}
-        >
-          <MoreHorizontal size={15} strokeWidth={2.4} />
-        </button>
-
-        {menuOpen && (
-          <div
-            role="menu"
-            className="absolute right-0 top-9 z-30 min-w-[164px] rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-1.5 shadow-[4px_4px_0px_#111111]"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                guard({ action: 'reset-pin', target: team });
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-bold text-[#111111] transition-colors hover:bg-[#FAF9F5]"
-            >
-              <RefreshCw size={14} strokeWidth={2.2} />
-              Reset PIN
-            </button>
-            {!locked && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  guard({ action: team.protected ? 'archive' : 'remove', target: team });
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-bold text-[#9f2412] transition-colors hover:bg-[#ffedea]"
-              >
-                <Trash2 size={14} strokeWidth={2.2} />
-                {team.protected ? 'Archive team' : 'Delete team'}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
     </div>
-
     {notice && (
       <span
         role="status"
@@ -338,11 +194,17 @@ export function PinControls({ team, visible, toggle, print, guard, locked }: {
         {notice}
       </span>
     )}
+  </>;
+}
 
-    {team.protected && (
-      <p className="mt-1 text-[11px] font-medium text-[#57534E]">
-        Scores or notes saved · archive only
-      </p>
-    )}
-  </div>;
+export function TeamMenu({ team, locked, guard, reprint }: {
+  team: SavedTeam; locked: boolean; guard: (value: Guard) => void; reprint: () => void;
+}) {
+  return <ActionMenu label={'More actions for ' + team.name} trigger={<MoreHorizontal size={16}/>}>
+    <button onClick={reprint}>Reprint QR card</button>
+    <button onClick={() => guard({ action: 'reset-pin', target: team })}><RefreshCw size={14}/> Reset PIN</button>
+    {!locked && <button onClick={() => guard({ action: team.protected ? 'archive' : 'remove', target: team })}>
+      <Trash2 size={14}/> Archive team
+    </button>}
+  </ActionMenu>;
 }

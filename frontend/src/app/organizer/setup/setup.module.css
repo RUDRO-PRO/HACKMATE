@@ -1,0 +1,219 @@
+/* Only this workspace supplies its own title, readiness and round controls. */
+header:has(:global(.hm-console-header)):has(~ main .workspace) { display: none; }
+main:has(> .workspace) { padding: 0; max-width: none; }
+.workspace {
+  color: #111111;
+  background: #FAF9F5;
+  --line: 2px solid #111111;
+  --small-shadow: 2px 2px 0 #111111;
+  --card-shadow: 4px 4px 0 #111111;
+}
+.workspace .mono, .idBox, .badge, .table th, .tableTag, .code, .pin span, .filter, .footer .button {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.card, .upload, .menu {
+  background: #FFFFFF;
+  border: var(--line);
+  border-radius: 12px;
+  box-shadow: var(--card-shadow);
+}
+.dialog .button, .workspace .button, .live, .workspace .round, .idBox button, .filter {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  border: var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  min-height: 32px;
+  background-color: #FFFFFF;
+  color: #111111;
+  box-shadow: var(--small-shadow);
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.workspace .button:hover:not(:disabled), .idBox button:hover, .filter:hover, .menu button:hover { background-color: #FFF3EC; }
+.workspace button:disabled { opacity: .5; cursor: not-allowed; }
+.workspace .button:active:not(:disabled) { transform: translate(1px,1px); box-shadow: none; }
+.workspace .button[aria-current] { color: white; background: #111111; }
+.meta { display: grid; gap: 7px; font-size: 12px; font-weight: 550; color: #57534E; }
+.meta p { display: flex; align-items: center; gap: 7px; }
+.meta b, .meta svg { color: #111111; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #DCFCE7;
+  color: #166534;
+  border: 1px solid #15803D;
+  border-radius: 6px;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.badge[data-draft=true] { color: #C2410C; border-color: #F15A14; background: #FFF3EC; }
+.idBox {
+  display: flex;
+  gap: 5px;
+  justify-content: space-between;
+  align-items: center;
+  background: #FAF9F5;
+  border: var(--line);
+  border-radius: 8px;
+  padding: 6px 6px 6px 9px;
+  font-size: 11px;
+}
+.idBox button { min-height: 26px; font-size: 11px; padding: 3px 6px; box-shadow: none; }
+.workspace .round, .live { width: 100%; min-height: 39px; }
+.workspace .round { display: block; padding-right: 28px; text-overflow: ellipsis; }
+.live { background: #15803D; color: #FFFFFF; text-transform: uppercase; letter-spacing: .02em; }
+.live:hover:not(:disabled) { background: #11652F; }
+.upload { padding: 20px; text-align: center; background: #FAF9F5; border-style: dashed; box-shadow: none; }
+.upload[data-drag=true] { border-color: #F15A14; background: #FFF3EC; }
+.upload .button { padding-inline: 24px; }
+.workspace input.search {
+  width: 100%;
+  min-height: 36px;
+  background: #FFFFFF;
+  border: var(--line);
+  border-radius: 8px;
+  padding: 7px 10px 7px 35px;
+  font-size: 13px;
+}
+.filter { border-radius: 999px; box-shadow: none; border-width: 1px; font-size: 11px; }
+.filter[aria-pressed=true], .filter[aria-pressed=true]:hover { background: #F15A14; color: white; border-color: #F15A14; }
+.workspace .table {
+  width: 100%;
+  min-width: 770px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: #111111;
+  background: #FFFFFF;
+}
+.table th:first-child { width: 25%; }
+.table th:nth-child(3) { width: 74px; }
+.table th:nth-child(4) { width: 185px; }
+.table th:last-child { width: 152px; }
+.workspace .table :is(th,td) {
+  padding: 10px;
+  text-align: left;
+  vertical-align: middle;
+  border: 0;
+  border-bottom: 1px solid rgb(17 17 17 / 15%);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.workspace .table :is(td,th):first-child { padding-left: 18px; }
+.workspace .table :is(td,th):nth-child(3) { text-align: center; }
+.workspace .table th {
+  background: #FAF9F5;
+  color: #57534E;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.table tbody tr:hover { background: rgb(250 249 245 / 70%); }
+.table td:nth-child(2) { overflow-wrap: anywhere; }
+.tableTag {
+  max-width: 48%;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 6px;
+  border: var(--line);
+  background: #F15A14;
+  padding: 2px 8px;
+  font-weight: 700;
+  font-size: 12px;
+}
+.code {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #57534E;
+  font-size: 11px;
+  margin-top: 4px;
+  max-width: 100%;
+}
+.code:hover { color: #111111; text-decoration: underline; }
+.pin, .actions { display: flex; align-items: center; gap: 5px; }
+.pin span { min-width: 58px; font-size: 13px; font-weight: 700; letter-spacing: .04em; }
+.table .button, .footer .button { min-height: 29px; padding: 4px 7px; font-size: 11px; box-shadow: 1px 1px 0 #111111; }
+.pin .button, .actions .button:last-of-type { width: 29px; padding: 0; }
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: #FAF9F5;
+  padding: 16px;
+  border-top: var(--line);
+  font-size: 11px;
+}
+.menu {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  padding: 5px;
+  max-width: calc(100vw - 16px);
+}
+.menu button { display: flex; width: 100%; gap: 7px; align-items: center; padding: 9px; font-size: 13px; font-weight: bold; }
+body:has(.workspace) > :global(.fixed):has(> [role="dialog"]) { z-index: 1000; }
+.overlay, .menu {
+  --line: 2px solid #111111;
+  --small-shadow: 2px 2px 0 #111111;
+  --card-shadow: 4px 4px 0 #111111;
+  color: #111111;
+}
+.dialog :where([class~='flex'], [class~='grid'], [class~='inline-flex']) > * { min-width: 0; }
+.dialog :is(p, span, h2, button) { overflow-wrap: anywhere; }
+.dialog input, .dialog select { max-width: 100%; }
+.dialog button:disabled { cursor: not-allowed; }
+.dialog input[type=number] { appearance: textfield; }
+.dialog input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.dialog [aria-label="Scoring method"] { text-overflow: ellipsis; }
+.dialog input.roundName {
+  min-width: min(160px, 100%);
+}
+.dialog [aria-label^="Round"][aria-label$="weight"] { flex: none; }
+.dialog [aria-label^="Remove criterion"] { justify-self: center; }
+@media (max-width: 520px) {
+  .dialog input[aria-label$="max points"] { max-width: 72px; }
+  .dialog .criterion { grid-template-columns: minmax(0,1fr) 38px; }
+  .criterion > input { grid-column: 1 / -1; }
+}
+@media (max-width: 360px) {
+  .dialog input.roundName { flex-basis: 100%; }
+  .dialog button:global(.whitespace-nowrap) { padding-inline: 8px; }
+}
+@media (max-width: 420px) {
+  .workspace .card .button { white-space: normal; }
+  .workspace .table .button { white-space: nowrap; }
+  .workspace .idBox { font-size: 10px; }
+}
+
+.csvTable {
+  width: 100%;
+  min-width: 460px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.csvTable :is(th,td) { padding: 9px 10px; text-align: left; overflow-wrap: anywhere; }
+.csvTable th { background: #FAF9F5; font: 700 11px "IBM Plex Mono", monospace; text-transform: uppercase; }
+.csvTable td { border-top: 1px solid rgb(17 17 17 / 15%); }
+.csvTable th:first-child { width: 16%; }
+.csvTable th:nth-child(2) { width: 27%; }
+.csvTable th:nth-child(3) { width: 68px; }
+.csvMapping { border: 2px solid #111111; background: #FAF9F5; border-radius: 10px; padding: 12px; font-size: 12px; font-weight: 700; }
+.csvMapping summary { cursor: pointer; font-size: 13px; }
+.csvMapping select { display: block; width: 100%; margin-top: 4px; border: 2px solid #111111; background-color: #FFFFFF; padding: 7px 30px 7px 8px; border-radius: 7px; font-size: 12px; }

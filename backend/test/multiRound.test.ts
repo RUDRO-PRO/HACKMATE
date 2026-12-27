@@ -178,13 +178,39 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.ok(Array.isArray((await req(`${path}/leaderboard`)).data));
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 3 })).statusCode, 400);
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 2 })).statusCode, 200);
+    const emptyFloor = (await req(path + '/floor')).data;
+    assert.deepEqual([emptyFloor.totalTables, emptyFloor.needsJudge, emptyFloor.inProgress, emptyFloor.completed], [4,4,0,0]);
+    assert.equal(emptyFloor.pin, null);
+    assert.equal(emptyFloor.targetJudgesPerTeam, 2);
+    const coverage = (await req(path + '/coverage')).data;
+    assert.equal(coverage.roundNumber, 2);
+    assert.equal(coverage.summary.judgedTeams, 0);
+    const pass = await Judge.findById(a.data.id).select('+pinEncrypted').orFail();
+    await Judge.updateOne({ _id: pass._id }, { $set: { pinEncrypted: 'unreadable' } });
+    try {
+      const degraded = await req(path + '/floor?staffId=' + a.data.id);
+      assert.equal(degraded.statusCode, 200);
+      assert.equal(degraded.data.pin, null);
+      assert.equal(degraded.data.totalTables, 4);
+    } finally {
+      await Judge.updateOne({ _id: pass._id }, { $set: { pinEncrypted: pass.pinEncrypted } });
+    }
     const bundle = (await req('/api/judge/hackathon-bundle?version=2', 'GET', undefined, ja)).data;
     assert.equal(bundle.hackathon.rubric[0].id, 'demo');
     assert.deepEqual(bundle.teams.find((t: { id: string }) => t.id === teams[0].id).members, ['Alice', 'Bob']);
     assert.equal((await sync(ja, ea)).statusCode, 409);
     assert.equal((await sync(ja, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 100 }, clientUpdatedAt: timestamp }])).statusCode, 200);
+    const partial = (await req(path + '/floor?staffId=' + a.data.id)).data;
+    assert.equal(partial.pin, a.data.pin);
+    assert.equal(partial.inProgress, 1);
+    assert.equal(partial.staff.find((p: {id:string}) => p.id === a.data.id).count, 1);
+    const table = partial.tables.find((t: {teamId:string}) => t.teamId === teams[0].id);
+    assert.deepEqual(table.members, ['Alice','Bob']);
+    assert.ok(Date.parse(table.judges[0].at));
     assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, clientUpdatedAt: timestamp }])).statusCode, 200);
     assert.equal(await Evaluation.countDocuments({ hackathonId: eventId, teamId: teams[0].id, judgeId: a.data.id }), 2);
+    const floor = (await req(path + '/floor')).data;
+    assert.deepEqual([floor.needsJudge, floor.inProgress, floor.completed, floor.ready], [3,0,1,false]);
     const started = performance.now();
     const overall = (await req(`${path}/leaderboard?roundNumber=all&ranking=raw&limit=all`)).data;
     console.log('leaderboard latency (fixture)', Math.round(performance.now() - started), 'ms');
@@ -239,6 +265,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal(denied.headers.get('access-control-allow-origin'),null);
     const allowed = await fetch(base+path+'/teams',{headers:{Origin:'http://localhost:3000'}});
     assert.equal(allowed.headers.get('access-control-allow-origin'),'http://localhost:3000');
+    assert.equal((await req(path + '/floor?staffId=' + a.data.id, 'GET', undefined, alien)).statusCode, 404);
     assert.equal((await req(`${path}/coverage`, 'GET', undefined, alien)).statusCode, 404);
     assert.equal((await req(`${path}/evaluations?roundNumber=2`)).data.length, 2);
     assert.equal((await req(`${path}/evaluations`, 'GET', undefined, alien)).statusCode, 404);
@@ -246,6 +273,19 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await req(`${path}/teams/${teams[0].id}`, 'DELETE', { confirmation: teams[0].name })).statusCode, 409);
     assert.equal((await req(`${path}/generate-reports/status`)).data.running, false);
     assert.equal((await req(`${path}/generate-reports/status`, 'GET', undefined, alien)).statusCode, 404);
+    const teamPath = path + '/teams/' + teams[0].id;
+    assert.equal((await req(teamPath + '/archive', 'POST', { confirmation: teams[0].name, reason: 'Withdrawn' })).statusCode, 200);
+    const afterArchive = (await req(path + '/floor')).data;
+    assert.deepEqual([afterArchive.totalTables, afterArchive.needsJudge, afterArchive.completed], [3,3,0]);
+    assert.ok(afterArchive.staff.every((p: {count:number}) => p.count === 0));
+    assert.equal((await req(teamPath + '/restore', 'POST', { confirmation: teams[0].name })).statusCode, 200);
+    assert.equal((await req(path + '/floor')).data.completed, 1);
+    const loginAfterRestore = await req('/api/auth/team/login', 'POST', { teamCode: teams[0].teamCode, pin: teams[0].pin });
+    assert.equal(loginAfterRestore.statusCode, 200);
+    const teamToken = loginAfterRestore.data.token;
+    const privateCard = (await req('/api/team/scorecard', 'GET', undefined, teamToken)).data;
+    assert.equal(privateCard.locked, true);
+    assert.equal(privateCard.rank, undefined);
     const originalFetch = globalThis.fetch;
     let release!: () => void;
     const barrier = new Promise<void>((resolve) => { release = resolve; });
@@ -293,7 +333,6 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal((await req(`${path}/active-round`, 'PATCH', { activeRound: 1 })).statusCode, 409);
     assert.equal((await sync(jb, [{ teamId: teams[0].id, roundNumber: 2, scores: { demo: 160 }, clientUpdatedAt: timestamp }])).statusCode, 409);
     assert.equal((await req('/api/judge/mentor-notes', 'POST', { ...note, roundNumber: 2 }, mentor)).statusCode, 409);
-    const teamToken = signToken({ role: 'team', sub: teams[0].id, teamId: teams[0].id });
     const scorecard = await req('/api/team/scorecard', 'GET', undefined, teamToken);
     assert.equal(scorecard.statusCode, 200); assert.equal(scorecard.data.locked, false); assert.equal(scorecard.data.rawAvgScore, 58.75);
     const judgeReportCount = await TeamReport.countDocuments({ hackathonId: eventId });

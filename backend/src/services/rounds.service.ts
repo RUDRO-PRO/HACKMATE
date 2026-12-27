@@ -18,8 +18,8 @@ export function prepareRounds(rounds: z.infer<typeof roundsInput>, activeRound =
   return rounds.map((round) => ({ ...round, isActive: round.roundNumber === activeRound, totalMaxScore: round.criteria.reduce((sum, c) => sum + c.maxScore, 0) }));
 }
 export function getRounds(event: { rounds?: { roundNumber: number; name: string; criteria: { id: string; name: string; maxScore: number }[]; weight?: number }[]; activeRound?: number; rubric: { id: string; label: string; maxScore: number }[] }): Round[] {
-  const rounds = event.rounds?.length ? event.rounds : [{ roundNumber: 1, name: 'Round 1', criteria: event.rubric.map((c) => ({ id: c.id, name: c.label, maxScore: c.maxScore })), weight: 1 }];
-  return rounds.map((round) => ({ roundNumber: round.roundNumber, name: round.name, criteria: round.criteria.map((c) => ({ id: c.id, name: c.name, maxScore: c.maxScore })), weight: round.weight ?? 1, isActive: round.roundNumber === (event.activeRound ?? 1), totalMaxScore: round.criteria.reduce((sum, c) => sum + c.maxScore, 0) }));
+  const rounds = event.rounds?.length ? event.rounds : [{ roundNumber: 1, name: 'Round 1', criteria: (event.rubric ?? []).filter(Boolean).map((c) => ({ id: c.id, name: c.label, maxScore: c.maxScore })), weight: 1 }];
+  return rounds.filter(Boolean).map((round) => ({ roundNumber: round.roundNumber, name: round.name, criteria: (round.criteria ?? []).filter(Boolean).map((c) => ({ id: c.id, name: c.name, maxScore: c.maxScore })), weight: round.weight ?? 1, isActive: round.roundNumber === (event.activeRound ?? 1), totalMaxScore: (round.criteria ?? []).reduce((sum, c) => sum + (c?.maxScore ?? 0), 0) }));
 }
 export const legacyRubric = (round: Round) => round.criteria.map((c) => ({ id: c.id, label: c.name, maxScore: c.maxScore }));
 export const roundQuery = z.union([z.literal('all'), z.coerce.number().int().min(1).max(5)]);

@@ -440,7 +440,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 async function executeRequest<T>(path: string, token: string | null, onUnauthorized: (() => void) | null, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const maxRetries = options.retries ?? (method === 'GET' ? 2 : 0);
+  const maxRetries = options.retries ?? (method === 'GET' || path === '/api/auth/organizer/login' ? 2 : 0);
   const timeoutMs = options.timeout ?? 60_000;
   let lastError: unknown;
 
@@ -473,7 +473,7 @@ async function executeRequest<T>(path: string, token: string | null, onUnauthori
         continue;
       }
 
-      const result: unknown = await response.json().catch(() => null);
+      const result: unknown = await response.json().catch(error => { if (error instanceof SyntaxError) return null; throw error; });
       if (!result || typeof result !== 'object' || !('success' in result)) {
         throw new ApiError(response.status, 'The API returned an invalid response');
       }
@@ -489,16 +489,16 @@ async function executeRequest<T>(path: string, token: string | null, onUnauthori
       return result.data as T;
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted && attempt >= maxRetries) {
         throw new Error('Request timed out while waiting for the API server. Refresh and try again.');
       }
-      const isNetworkError = error instanceof TypeError;
+      const isNetworkError = controller.signal.aborted || error instanceof TypeError;
       if (isNetworkError && attempt < maxRetries) {
         lastError = error;
         await sleep(1_800 * (attempt + 1), options.signal);
         continue;
       }
-      if (isNetworkError && options.public) throw new Error('Cannot reach HackMate. Check your connection and try again.');
+      if (isNetworkError) throw new Error('Cannot reach HackMate. Check your connection and try again.');
       throw error;
     } finally {
       clearTimeout(timer);
@@ -604,6 +604,7 @@ export interface ConsoleState {
   events: Hackathon[];
   active: Hackathon | null;
   emailEnabled: boolean;
+  commitEvent: (event: Hackathon, select?: boolean) => void;
   selectEvent: (id: string) => void;
   refreshEvents: (selectedId?: string) => Promise<void>;
 }
