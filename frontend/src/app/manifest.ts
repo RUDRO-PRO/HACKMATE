@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Zero-install hackathon judging, mentor check-ins, live leaderboards, and official team certificates.',
     start_url: '/judge/login',
     display: 'standalone',
-    background_color: '#FAF9F5',
-    theme_color: '#FAF9F5',
+    background_color: '#F5ECD7',
+    theme_color: '#F5ECD7',
     orientation: 'portrait-primary',
     icons: [
       {

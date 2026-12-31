@@ -44,12 +44,15 @@ app.get(['/health', '/api/health'], (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 const jsonBody = express.json({ limit: '10mb' });
+const importBody = express.json({ limit: '1mb' });
 app.use((req, res, next) => {
   if (/^\/api\/organizer\/restore\/?$/i.test(req.path)) return next();
   if (/^\/api\/organizer\/hackathons\/[a-f0-9]{24}\/certificate-template$/i.test(req.path)) return next();
+  if (/^\/api\/organizer\/hackathons\/[^/]+\/teams\/import\/?$/i.test(req.path)) return importBody(req, res, next);
   return jsonBody(req, res, next);
 });
-app.use(express.text({ type: ['text/csv', 'application/csv'], limit: '10mb' }));
+const csvTypes = ['text/csv', 'application/csv'];
+app.use(express.text({ type: csvTypes, limit: '1mb' }));
 app.get('/ready', async (_req,res)=>{
   const start=performance.now();
   let ok=false;
@@ -64,7 +67,7 @@ app.use('/api/judge', judgeRoutes);
 app.use('/api/team', teamRoutes);
 app.use((_req, _res, next) => next(new ApiError(404, 'Route not found')));
 
-const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+const errorHandler: ErrorRequestHandler = (error: unknown, req, res, _next) => {
   if(res.headersSent){res.destroy();return;}
   const fail = (status: number, message: string) => {
     res.status(status).json({ success: false, error: message });
@@ -89,6 +92,7 @@ const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => 
                error.hasErrorLabel('RetryableWriteError') || error.code === 50))) {
     fail(503, 'Database temporarily unavailable. Please retry.');
   } else if (typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' && [400, 413, 415].includes(error.status)) {
+    if (error.status === 413 && req.is(csvTypes)) return fail(400, 'CSV must be smaller than 1 MB.');
     fail(error.status, error.status === 413 ? 'Request body too large' : 'Invalid request body or encoding');
   } else {
     console.error('Unhandled API error:', error instanceof Error ? (process.env.NODE_ENV === 'test' ? error.stack : error.name) : 'Unknown error');

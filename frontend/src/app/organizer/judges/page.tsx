@@ -83,7 +83,7 @@ export default function JudgesPage() {
   const blank = { organization: '', assignedRounds: [] as number[], assignedTeams: [] as string[], assignedCriteria: [] as string[], name: '', email: '', track: '', expertise: '' };
   const [invitation, setInvitation] = useState(blank);
   const invitationEdited = useRef(false);
-  const inviteDraft = useDraft(active?.id ?? '', { invitation, inviteRole }, saved => {
+  const inviteDraft = useDraft(active && active.status !== 'published' ? active.id : '', { invitation, inviteRole }, saved => {
     const v = saved?.invitation;
     if (!v || invitationEdited.current) return;
     setInvitation({ name: str(v.name), email: str(v.email), organization: str(v.organization), track: str(v.track),
@@ -182,8 +182,7 @@ export default function JudgesPage() {
               window.dispatchEvent(new CustomEvent('hackmate:roster',{detail:stats.value}));
             }
             if (cov.status === 'fulfilled') setCoverage(cov.value ?? null);
-            const failure = [list, stats, cov].find(item => item.status === 'rejected');
-            setError(failure?.status === 'rejected' ? messageOf(failure.reason) : '');
+            setError(list.status === 'rejected' ? messageOf(list.reason) : '');
           }
         }
       } catch (reason) {
@@ -248,7 +247,7 @@ export default function JudgesPage() {
       });
       if (!str(result?.id) || !str(result.pin)) throw new Error('Pass confirmation unavailable. Refresh the staff list.');
       const member = normalizeStaff({ ...result, lifecycle: 'Invited', organization: invitation.organization,
-        assignedRounds: invitation.assignedRounds, assignedCriteria: invitation.assignedCriteria, coverage: [], rounds: [],
+        assignedRounds: invitation.assignedRounds, assignedCriteria: result.role === 'mentor' ? [] : invitation.assignedCriteria, coverage: [], rounds: [],
         revokedAt: null, totalTeams: 0, evaluationCount: 0, lastActivityAt: null, lastSyncedAt: null });
       setStaff(old => [...old.filter(m => m.id !== member.id), member]);
       setCreated({ ...result, email: member.email, role: member.role });
@@ -357,7 +356,7 @@ export default function JudgesPage() {
               >
                 <ClipboardCheck size={16} />
                 Judges
-                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'judge' ? 'bg-white/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
+                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'judge' ? 'bg-card/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
                   {activeJudgesCount}
                 </span>
               </button>
@@ -371,7 +370,7 @@ export default function JudgesPage() {
               >
                 <UserCheck size={16} />
                 Mentors
-                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'mentor' ? 'bg-white/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
+                <span className={`tabular-num rounded-full px-2 py-0.5 font-mono text-xs ${tab === 'mentor' ? 'bg-card/70 text-[#111111]' : 'bg-raised text-[#111111]'}`}>
                   {activeMentorsCount}
                 </span>
               </button>
@@ -700,9 +699,9 @@ export default function JudgesPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="invite-title"
-            className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-[#FFFFFF] text-[#111111] shadow-[0_-4px_0px_#111111] sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:shadow-[8px_8px_0px_#111111]"
+            className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-card text-[#111111] shadow-[0_-4px_0px_#111111] sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:shadow-[8px_8px_0px_#111111]"
           >
-        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-[#FFFFFF] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-card px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="invite-title" className="text-lg font-semibold text-[#111111]">
             Invite Staff &amp; Generate PIN
           </h2>

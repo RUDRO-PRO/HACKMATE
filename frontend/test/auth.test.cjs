@@ -78,26 +78,14 @@ test('role logins, QR destinations and authentication layouts', async t => {
   }
   await visit('/');
   await widths(false);
-  const metrics=page.locator('[data-metric]');
-  assert.deepEqual(await metrics.allTextContents(),['5 Rounds','500 Teams','30s','6-Char']);
-  await page.emulateMedia({reducedMotion:'no-preference'});
-  await visit('/');
-  await metrics.first().scrollIntoViewIfNeeded();
-  await page.waitForFunction(()=>parseInt(document.querySelector('[data-metric]').textContent)<5);
-  const invalid=await page.evaluate(async()=>{
-    const start=performance.now(),invalid=[];
-    while(performance.now()-start<2700){
-      await new Promise(requestAnimationFrame);
-      for(const el of document.querySelectorAll('[data-metric]')){
-        const value=parseInt(el.textContent);
-        if(!(value>0)||el.dataset.metric==='Team PIN'&&value!==6)invalid.push(el.textContent);
-      }
-    }
-    return invalid;
-  });
-  assert.deepEqual(invalid,[]);
-  await page.emulateMedia({reducedMotion:'reduce'});
+  const portals = page.locator('#portals a');
+  assert.deepEqual(await portals.evaluateAll(links => links.map(link => link.getAttribute('href'))),
+    ['/login', '/judge/login', '/team/login']);
+  const background = el => getComputedStyle(el).backgroundColor;
+  assert.equal(await page.locator('body').evaluate(background), 'rgb(245, 236, 215)');
+  assert.equal(await portals.first().evaluate(background), 'rgb(251, 245, 230)');
   await visit('/login');
+  assert.equal(await page.locator('[name=email]').evaluate(background), 'rgb(251, 245, 230)');
   await widths();
   assert.equal(await page.locator('.hm-auth .neo-card:not(.pass)').evaluate(el => getComputedStyle(el).animationName), 'none');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
@@ -108,21 +96,43 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await page.locator('[name=password]').pressSequentially('short');
   assert.equal(await page.locator('[name=password]').evaluate(el => el.validity.tooShort), true);
   await checkToggle(page, 'abc123');
+  const eventsPath = '**/api/organizer/hackathons';
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  await page.route(eventsPath, async route => {
+    await pending;
+    await route.fallback();
+  });
   await submit.click();
   await page.waitForURL('**/organizer/setup');
+  const loader = page.locator('.hm-boot');
+  try {
+    await loader.getByText('LOADING ORGANIZER CONSOLE...').waitFor();
+    assert.equal(await loader.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(245, 236, 215)');
+    assert.equal(await loader.locator('.hm-boot-face').evaluateAll(keys => keys.map(k => k.firstChild.textContent).join('')), 'HACKMATE');
+    await loader.getByText('WAKING LIVE SERVER · ALMOST READY...').waitFor();
+  } finally {
+    resume();
+  }
+  await loader.waitFor({ state: 'detached' });
+  await page.unroute(eventsPath);
+  const mobileNav = page.getByRole('navigation', { name: 'Organizer mobile navigation' });
+  await mobileNav.waitFor();
+  assert.equal(await mobileNav.evaluate(background), 'rgb(239, 226, 198)');
+  await page.setViewportSize({ width: 1280, height: 850 });
   await page.locator('.phase nav a[aria-current=page]').waitFor();
   await page.getByRole('navigation', { name: 'Organizer console' }).waitFor();
-  assert.equal(await page.locator('.phase nav a').count(),4);
+  assert.equal(await page.locator('.phase nav a').count(),5);
   await page.getByRole('button',{name:'Collapse navigation'}).press('Enter');
   assert.equal(await page.locator('.phase nav').isVisible(),false);
   await page.getByRole('button',{name:'Expand navigation'}).press('Enter');
   assert.equal(await page.locator('.phase nav').isVisible(),true);
-  await page.getByTitle('Open Quick-Start Guide').click();
+  await page.getByTitle('Open Quick-Start Guide').filter({ visible: true }).click();
   await page.getByRole('dialog',{name:'Quick-Start Guide'}).waitFor();
   assert.ok(await page.getByRole('dialog',{name:'Quick-Start Guide'}).evaluate(el=>el.contains(document.activeElement)));
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'Quick-Start Guide'}).waitFor({state:'hidden'});
-  assert.ok(await page.getByTitle('Open Quick-Start Guide').evaluate(el=>el===document.activeElement));
+  assert.ok(await page.getByTitle('Open Quick-Start Guide').filter({ visible: true }).evaluate(el=>el===document.activeElement));
   await widths(false);
   await page.getByRole('link',{name:'Live Floor',exact:true}).press('Enter');
   await page.waitForURL('**/organizer/floor');
@@ -130,14 +140,40 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await page.getByRole('link',{name:'Judges & Mentors', exact:true}).click();
   await page.waitForURL('**/organizer/judges');
   await page.reload();
-  await page.locator('.console-tools a[aria-current=page]').waitFor();
+  await page.locator('.phase nav a[aria-current=page]').waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),2560);
-  await page.getByRole('link',{name:'Setup & Teams',exact:true}).click();
+  await page.getByRole('link',{name:'Prep',exact:true}).click();
   await page.waitForURL('**/organizer/setup');
+  // Re-enter the console in the same tab while the cached list revalidates.
+  await page.getByRole('link', { name: 'HackMate home' }).click();
+  await page.waitForURL(origin + '/');
+  const refreshed = page.waitForResponse(r => r.url().endsWith('/api/organizer/hackathons') && r.request().method() === 'GET');
+  let resumeRefresh;
+  const refreshing = new Promise(resolve => { resumeRefresh = resolve; });
+  await page.route(eventsPath, async route => {
+    await refreshing;
+    await route.fallback();
+  });
+  try {
+    const request = page.waitForRequest(eventsPath);
+    await page.locator('#portals a[href="/login"]').click();
+    await request;
+    await page.getByText('No event selected', { exact: true }).waitFor();
+    assert.equal(await loader.count(), 0);
+  } finally {
+    resumeRefresh();
+  }
+  assert.equal((await refreshed).status(), 200);
+  await page.unroute(eventsPath);
+  await page.waitForLoadState('networkidle');
+  await mongoose.model('Organizer').updateOne({}, { $inc: { authVersion: 1 } });
+  const invalid = page.waitForResponse(r => r.url().endsWith('/api/organizer/hackathons') && r.request().method() === 'GET');
   await page.reload();
-  await page.waitForURL('**/organizer/setup');
-  await page.evaluate(() => localStorage.clear());
-  await visit('/login');
+  const rejected = await invalid;
+  assert.equal(rejected.status(), 403);
+  assert.equal(await rejected.headerValue('X-Session-Invalid'), '1');
+  await page.waitForURL('**/login');
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('hackmate.organizer:'))), false);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('[name=email]').fill('owner@example.org');
   await checkToggle(page, 'incorrect');
@@ -154,9 +190,10 @@ test('role logins, QR destinations and authentication layouts', async t => {
   await page.getByText('Signing in…').waitFor();
   assert.ok(await submit.isDisabled());
   await page.locator('form').evaluate(form => form.requestSubmit());
+  assert.equal(attempts, 1);
   release();
   await page.getByRole('alert').filter({ hasText: 'Cannot reach' }).waitFor();
-  assert.equal(attempts, 1);
+  assert.equal(attempts, 3); // One login submission with two network retries.
   await page.unroute(loginPath);
   await submit.click();
   await page.getByRole('alert').filter({ hasText: 'incorrect' }).waitFor();
@@ -175,14 +212,30 @@ test('role logins, QR destinations and authentication layouts', async t => {
   for (const route of ['setup', 'floor', 'judges', 'leaderboard', 'certificates']) {
     await visit('/organizer/' + route);
     await page.getByRole('navigation', { name: 'Organizer console' }).waitFor();
+    if (route === 'judges') {
+      await page.getByRole('button', { name: 'Judge Desk Check-In QR' }).click();
+      const qr = page.getByAltText('Check-in QR code for Test event');
+      await qr.waitFor();
+      assert.equal(await qr.evaluate(el => getComputedStyle(el.parentElement).backgroundColor), 'rgb(255, 255, 255)');
+    }
     if(route==='floor'){
-      await page.getByRole('button',{name:/Needs judge \(1\)/i}).click();
-      await page.locator('.tile').click();
+      await page.getByRole('button',{name:/Waiting \(1\)/i}).click();
+      await page.getByRole('button', { name: /Test team/ }).click();
       await page.getByRole('dialog',{name:'Test team'}).waitFor();
       await page.keyboard.press('Escape');
     }
     await widths(false);
   }
+  // A malformed bearer gets a 401, without a session-invalid header.
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.startsWith('hackmate.organizer:'));
+    const session = JSON.parse(localStorage.getItem(key));
+    session.token += '.';
+    localStorage.setItem(key, JSON.stringify(session));
+  });
+  await page.reload();
+  await page.waitForURL('**/login');
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('hackmate.organizer:'))), false);
   await visit('/team/login?t=TEAM42');
   assert.equal(await page.locator('[name=teamCode]').inputValue(),'TEAM42');
   await widths();
@@ -231,7 +284,7 @@ test('role logins, QR destinations and authentication layouts', async t => {
     if (isJudge) {
       const score=page.locator('input[type=number]').first();
       assert.equal(await score.inputValue(),'');
-      const send=page.getByRole('button',{name:/Submit & scan next QR/i});
+      const send=page.getByRole('button',{name:/Submit score/i});
       assert.ok(await send.isDisabled());
       await page.getByRole('button',{name:'Start pitch timer'}).click();
       await page.getByRole('button',{name:'Pause pitch timer'}).click();
@@ -249,7 +302,7 @@ test('role logins, QR destinations and authentication layouts', async t => {
           throw new DOMException('Permission denied', 'NotAllowedError');
         };
       });
-      await page.getByRole('button',{name:/Hold to record 30s voice note/i}).click();
+      await page.getByRole('button',{name:/Tap or hold for 30s voice note/i}).click();
       await page.getByText(/Microphone permission was denied/).waitFor();
       assert.equal(await score.inputValue(),'77');
       await page.getByPlaceholder('What should the team keep or improve?').fill('Show the test results.');
@@ -262,7 +315,7 @@ test('role logins, QR destinations and authentication layouts', async t => {
     }
     else await page.locator('textarea').first().fill('Check the demo');
     await page.context().setOffline(true);
-    await page.getByText(isJudge ? 'Save offline & scan next QR →' : 'Save Check-In to Offline Queue', { exact: true }).click();
+    await page.getByText(isJudge ? 'Save offline & scan next →' : 'Save check-in offline →', { exact: true }).click();
     if(isJudge) await page.getByRole('button',{name:'Close QR scanner'}).click();
     await page.getByText(/device queue|queued check-in/i).first().waitFor();
     const model = mongoose.model(isJudge ? 'Evaluation' : 'MentorNote');
@@ -275,6 +328,7 @@ test('role logins, QR destinations and authentication layouts', async t => {
     await page.context().setOffline(false);
     if(isJudge){
       await page.waitForURL('**/judge/login?reauth=1');
+      assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('hackmate.staff:'))), false);
       await visit('/judge/login?e='+event.id);
       await page.locator('[name=email]').fill(email);
       await submit.click();

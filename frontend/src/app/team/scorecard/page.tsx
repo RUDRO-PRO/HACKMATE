@@ -7,6 +7,7 @@ import {
   API_BASE,
   ApiError,
   apiErrorMessage,
+  sessionInvalid,
   type CertificateField,
 } from '@/lib/api';
 import { TeamCertificates } from './TeamCertificates';
@@ -121,6 +122,7 @@ async function fetchTeamScorecard(current: Session, signal?: AbortSignal): Promi
   const response = await fetch(`${API_BASE}/api/team/scorecard`, {
     headers: { Authorization: `Bearer ${current.token}` }, signal, cache: 'no-store',
   });
+  if (sessionInvalid(response)) throw new ApiError(401, 'Sign in again');
   const envelope = await response.json();
   if (!response.ok || !envelope.success) {
     throw new ApiError(response.status, apiErrorMessage(envelope, 'Could not load the team scorecard.'));
@@ -380,7 +382,7 @@ export default function TeamScorecard() {
   ].filter(card=>card.items.some(item=>item.trim())) : [];
   return (
     <main className="hm-scorecard mx-auto min-h-dvh max-w-7xl px-3.5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8">
-      <header className="sticky top-0 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#111111] bg-[#FAF9F5] py-3 sm:mb-5">
+      <header className="sticky top-0 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#111111] bg-raised py-3 sm:mb-5">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">HACKMATE / TEAM PORTAL</p>
           <h1 className="mt-2 page-title">Private Scorecard</h1>
@@ -500,13 +502,13 @@ export default function TeamScorecard() {
             <details className="panel my-4 overflow-hidden" open>
               <summary className="flex min-h-[48px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-base font-extrabold text-[#111111] sm:px-6">
                 <span>Feedback &amp; Next Steps</span>
-                <span className="rounded-full border border-[#111111] bg-[#FAF9F5] px-2 py-0.5 font-sans text-xs font-bold tabular-nums text-[#57534E]">
+                <span className="rounded-full border border-[#111111] bg-raised px-2 py-0.5 font-sans text-xs font-bold tabular-nums text-[#57534E]">
                   {feedback.length} sections
                 </span>
               </summary>
               <div className="grid gap-3 border-t-2 border-[#111111]/10 p-4 sm:gap-4 sm:p-6 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
                 {feedback.map((card) => (
-                  <section key={card.title} className="rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4 sm:p-5">
+                  <section key={card.title} className="rounded-xl border-2 border-[#111111] bg-raised p-4 sm:p-5">
                     <h2 className="font-extrabold text-[#111111]">{card.title}</h2>
                     <p className="mt-1 text-xs text-muted">{data.feedbackStatus === 'generated' ? 'AI-selected excerpts' : 'Score-based guidance'}</p>
                     <ul className="mt-3 space-y-2.5 text-sm leading-6 text-secondary">

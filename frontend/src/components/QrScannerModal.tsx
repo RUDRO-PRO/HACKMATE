@@ -214,7 +214,7 @@ export default function QrScannerModal({ open, hackathonId, teams, onClose, onDe
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
     >
       <div className="panel w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-card sm:border-b-2 sm:p-5">
-        <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-4 flex items-center justify-between gap-3 border-b-2 border-[#111111] bg-white px-4 py-3 sm:static sm:m-0 sm:mb-4 sm:border-0 sm:bg-transparent sm:p-0">
+        <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-4 flex items-center justify-between gap-3 border-b-2 border-[#111111] bg-card px-4 py-3 sm:static sm:m-0 sm:mb-4 sm:border-0 sm:bg-transparent sm:p-0">
           <div className="flex items-center gap-2">
             <Camera size={18} className="text-[#111111]" />
             <h2 id="qr-scanner-title" className="text-base font-extrabold text-[#111111]">Scan Table QR</h2>

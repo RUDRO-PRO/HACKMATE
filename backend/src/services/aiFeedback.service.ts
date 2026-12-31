@@ -56,7 +56,7 @@ export async function strictJson<T>(schema: z.ZodType<T>, purpose: string, evide
   if (geminiKey) for (const model of ['gemini-flash-lite-latest', 'gemini-flash-latest']) {
     try {
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST', signal: AbortSignal.timeout(45_000), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
+        method: 'POST', signal: AbortSignal.timeout(20_000), headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: input }] }], generationConfig: { responseMimeType: 'application/json', responseJsonSchema: jsonSchema, temperature: 0.2, maxOutputTokens: 4096 } }),
       });
       if (!response.ok) throw new ProviderError(response.status);
@@ -67,7 +67,7 @@ export async function strictJson<T>(schema: z.ZodType<T>, purpose: string, evide
   if (groqKey) {
     try {
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST', signal: AbortSignal.timeout(45_000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+        method: 'POST', signal: AbortSignal.timeout(20_000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
         body: JSON.stringify({ model: 'openai/gpt-oss-20b', response_format: { type: 'json_object' }, temperature: 0.2, max_completion_tokens: 4096, messages: [{ role: 'system', content: system }, { role: 'user', content: input }] }),
       });
       if (!response.ok) throw new ProviderError(response.status);

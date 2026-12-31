@@ -6,6 +6,7 @@ const judgeSchema = new Schema({
   email: { type: String, default: '', lowercase: true, trim: true },
   organization: String,
   pinEncrypted: { type: String, select: false },
+  issuedPinTags: { type: [String], select: false, default: [] },
   checkedInAt: Date,
   assignedRounds: { type: [Number], default: [] },
   assignedTeams: { type: [String], default: [] },
@@ -22,6 +23,6 @@ const judgeSchema = new Schema({
 judgeSchema.index({ hackathonId: 1, email: 1, role: 1 }, { name: 'unique_staff_email_role', unique: true, partialFilterExpression: { email: { $gt: '' } } });
 judgeSchema.index({ hackathonId: 1, verified: 1, revokedAt: 1 });
 judgeSchema.index({ email: 1, verified: 1, revokedAt: 1 });
-judgeSchema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'pinHash'); Reflect.deleteProperty(ret, 'pinEncrypted'); return ret; } });
+judgeSchema.set('toJSON', { transform: (_doc, ret) => { Reflect.deleteProperty(ret, 'pinHash'); Reflect.deleteProperty(ret, 'pinEncrypted'); Reflect.deleteProperty(ret, 'issuedPinTags'); return ret; } });
 
 export const Judge = model('Judge', judgeSchema);

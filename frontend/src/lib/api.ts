@@ -500,7 +500,19 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function executeRequest<T>(path: string, token: string | null, onUnauthorized: (() => void) | null, options: RequestOptions = {}): Promise<T> {
+export function sessionInvalid(response: Response): boolean {
+  return response.status === 401 ||
+    (response.status === 403 && response.headers.get('X-Session-Invalid') === '1');
+}
+
+export function checkSession(response: Response, token: string | null): void {
+  if (!token || !sessionInvalid(response)) return;
+  // A late response must not sign out a newly authenticated session.
+  if (readSession()?.token === token) logout();
+  else if (readStaffSession()?.token === token) logoutStaff(true);
+}
+
+async function executeRequest<T>(path: string, token: string | null, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const maxRetries = options.retries ?? (method === 'GET' || path === '/api/auth/organizer/login' ? 2 : 0);
   const timeoutMs = options.timeout ?? 60_000;
@@ -527,7 +539,7 @@ async function executeRequest<T>(path: string, token: string | null, onUnauthori
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       });
 
-      if ((response.status === 401 || response.headers.get('X-Session-Invalid')==='1') && !options.public && onUnauthorized) onUnauthorized();
+      checkSession(response, token);
 
       if (TRANSIENT_STATUSES.has(response.status) && attempt < maxRetries) {
         lastError = new ApiError(response.status, 'Server is waking up. Retrying…');
@@ -574,12 +586,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
   if (session && owner !== session.token) resetReads(session.token);
   const version = generation;
-  const request = executeRequest<T>(
-    path,
-    session?.token ?? null,
-    () => { if (!options.public && readSession()?.token === session?.token) logout(); },
-    options,
-  );
+  const request = executeRequest<T>(path, session?.token ?? null, options);
   try {
     const data = await request;
     if (session && owner === session.token && !options.signal?.aborted) {
@@ -604,12 +611,7 @@ export async function staffApi<T>(path: string, options: RequestOptions = {}): P
     logoutStaff();
     throw new ApiError(401, 'Sign in to continue');
   }
-  return executeRequest<T>(
-    path,
-    session?.token ?? null,
-    () => { if (!options.public && readStaffSession()?.token === session?.token) logoutStaff(true); },
-    options,
-  );
+  return executeRequest<T>(path, session?.token ?? null, options);
 }
 
 export async function uploadStaffAudio(blob: Blob, teamId: string, uploadKey = `${teamId}-${Date.now()}`): Promise<string> {
@@ -629,6 +631,7 @@ export async function uploadStaffAudio(blob: Blob, teamId: string, uploadKey = `
     },
     body: blob,
   });
+  checkSession(response, session.token);
   const result = (await response.json().catch(() => null)) as { success?: boolean; data?: { path?: string }; error?: unknown } | null;
   if (!response.ok || !result?.success || !result.data?.path) {
     throw new ApiError(response.status, apiErrorMessage(result, 'Audio upload failed'));
@@ -647,6 +650,7 @@ export async function transcribeStaffAudio(blob: Blob, signal?: AbortSignal): Pr
   const timer = setTimeout(cancel, 120000);
   try {
     const response = await fetch(`${API_BASE}/api/judge/transcribe`, { method: 'POST', signal: controller.signal, headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': (blob.type || 'audio/webm').split(';')[0]! }, body: blob });
+    checkSession(response, session.token);
     const result = await response.json().catch(() => null) as { success?: boolean; data?: { text?: string }; error?: unknown } | null;
     if (!response.ok || !result?.success || typeof result.data?.text !== 'string') throw new ApiError(response.status, apiErrorMessage(result, 'Could not transcribe recording'));
     return result.data.text;
@@ -654,7 +658,7 @@ export async function transcribeStaffAudio(blob: Blob, signal?: AbortSignal): Pr
 }
 
 export interface ReportJobStatus {
-  running: boolean; total: number; completed: number; failed: number;
+  running: boolean; total: number; completed: number; generated: number; fallback: number; failed: number;
   startedAt: string | null; finishedAt: string | null;
   warnings: { teamId: string; messages: string[] }[]; error: string | null;
 }
@@ -665,6 +669,7 @@ export async function fetchAuthBlob(path: string, token: string, signal?: AbortS
     signal,
     cache: 'no-store',
   });
+  checkSession(response, token);
   if (!response.ok) {
     const err = (await response.json().catch(() => null)) as { error?: unknown } | null;
     throw new ApiError(response.status, apiErrorMessage(err, 'Could not download file'));

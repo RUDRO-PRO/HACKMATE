@@ -79,7 +79,7 @@ export function TeamCertificates({token,teamId,logout}:{token:string;teamId:stri
     document.addEventListener('visibilitychange',reload);
     return ()=>{job.current?.abort();job.current=null;clearInterval(timer);document.removeEventListener('visibilitychange',reload);};
   },[run]);
-  return <section id="certificates" aria-label="Team Certificates" className="mt-5 scroll-mt-36 space-y-4 rounded-xl border-2 border-[#111111] bg-white p-4 font-sans tabular-nums text-[#111111] shadow-[4px_4px_0px_#111111]">
+  return <section id="certificates" aria-label="Team Certificates" className="mt-5 scroll-mt-36 space-y-4 rounded-xl border-2 border-[#111111] bg-card p-4 font-sans tabular-nums text-[#111111] shadow-[4px_4px_0px_#111111]">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-xl font-extrabold">Team Certificates</h2>
       <button className="text-xs font-bold underline" disabled={!!busy} onClick={()=>void run('refresh')}>Refresh certificates</button>
@@ -89,12 +89,12 @@ export function TeamCertificates({token,teamId,logout}:{token:string;teamId:stri
       !data.members.length ? <p className="text-sm">No eligible names are recorded for this team. Contact your organizer to check the roster.</p> :
       <>
         <div className="grid gap-3 md:grid-cols-2">{data.members.map(m=>
-          <article key={m.certificateId} aria-label={m.name} className="min-w-0 space-y-3 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
+          <article key={m.certificateId} aria-label={m.name} className="min-w-0 space-y-3 rounded-xl border-2 border-[#111111] bg-raised p-4">
             <div><h3 className="break-words text-lg font-extrabold">{m.name}</h3>
               <p className="text-sm text-[#57534E]">{data.teamName} · {data.award}{data.rank && ' · '+data.rank}</p></div>
             {preview?.id===m.certificateId && <img alt={'Certificate for '+m.name} src={preview.src} className="w-full border border-[#111111]"/>}
             <div className="flex flex-wrap gap-2">
-              <button className={button+' bg-white'} disabled={!!busy} onClick={()=>preview?.id===m.certificateId ? show(undefined) : void run('preview',m.certificateId)}>{preview?.id===m.certificateId?'Close preview':'Preview'}</button>
+              <button className={button+' bg-card'} disabled={!!busy} onClick={()=>preview?.id===m.certificateId ? show(undefined) : void run('preview',m.certificateId)}>{preview?.id===m.certificateId?'Close preview':'Preview'}</button>
               {(['png','pdf'] as const).map(format=><button key={format} className={button+(format==='png'?' bg-[#F15A14]':' bg-[#111111] text-white')} disabled={!!busy}
                 onClick={()=>void run(format,m.certificateId)}>Download {format.toUpperCase()}</button>)}
             </div>

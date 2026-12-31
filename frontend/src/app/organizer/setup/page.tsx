@@ -290,12 +290,23 @@ export default function SetupPage() {
 
   async function readFile(file?: File): Promise<void> {
     if (!file || busy || importLock.current) return;
-    if (!file.name.toLowerCase().endsWith('.csv') || file.size > 1_000_000) {
-      handleCsvChange(''); setCsvOpen(true);
-      setError('Choose a CSV file smaller than 1 MB.');
-      return;
-    }
     try {
+      if (file.size === 0) throw new Error('This file is empty. Choose a CSV file with data.');
+      if (file.size > 1_000_000) throw new Error('Choose a CSV file no larger than 1 MB (1,000,000 bytes).');
+      const allowedTypes = ['', 'text/csv', 'application/csv', 'application/vnd.ms-excel', 'text/plain'];
+      const invalidCsv = 'This file is not a plain-text CSV. Export your sheet as .csv and try again.';
+      if (!file.name.toLowerCase().endsWith('.csv') || !allowedTypes.includes(file.type)) throw new Error(invalidCsv);
+
+      const header = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+      const startsWith = (...bytes: number[]) => bytes.every((byte, i) => header[i] === byte);
+      if (header.includes(0) ||
+          startsWith(0x50, 0x4b, 0x03, 0x04) || // ZIP
+          startsWith(0x25, 0x50, 0x44, 0x46) || // PDF
+          startsWith(0x4d, 0x5a) ||             // EXE
+          startsWith(0x7f, 0x45, 0x4c, 0x46) || // ELF
+          startsWith(0x89, 0x50, 0x4e, 0x47)) { // PNG
+        throw new Error(invalidCsv);
+      }
       const value = await file.text();
       setDelimiter('auto');
       handleCsvChange(value || ' ');
@@ -833,7 +844,7 @@ export default function SetupPage() {
                   return (
                     <article
                       key={team.id}
-                      className="space-y-2.5 rounded-xl border-2 border-[#111111] bg-white p-3.5 shadow-[2px_2px_0px_#111111]"
+                      className="space-y-2.5 rounded-xl border-2 border-[#111111] bg-card p-3.5 shadow-[2px_2px_0px_#111111]"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -846,7 +857,7 @@ export default function SetupPage() {
                           className={
                             members.length
                               ? 'inline-flex h-7 min-w-[30px] shrink-0 items-center justify-center rounded-md border-2 border-[#111111] bg-[#F15A14] px-2 font-sans text-xs font-extrabold tabular-nums text-[#111111] shadow-[2px_2px_0px_#111111]'
-                              : 'inline-flex h-7 min-w-[30px] shrink-0 items-center justify-center rounded-full border-2 border-[#111111]/40 bg-[#FAF9F5] px-2 font-sans text-xs font-bold tabular-nums text-[#57534E]'
+                              : 'inline-flex h-7 min-w-[30px] shrink-0 items-center justify-center rounded-full border-2 border-[#111111]/40 bg-raised px-2 font-sans text-xs font-bold tabular-nums text-[#57534E]'
                           }
                         >
                           {members.length}
@@ -909,7 +920,7 @@ export default function SetupPage() {
                         </td>
                         <td><span className={members.length
                           ? "inline-flex items-center justify-center min-w-[30px] h-7 px-2 rounded-md font-mono font-extrabold text-xs bg-[#F15A14] text-[#111111] border-2 border-[#111111] shadow-[2px_2px_0px_#111111] tabular-nums"
-                          : "inline-flex items-center justify-center min-w-[30px] h-7 px-2 rounded-full bg-[#FAF9F5] text-[#57534E] border-2 border-[#111111]/40 font-mono font-bold text-xs tabular-nums"}>{members.length}</span></td>
+                          : "inline-flex items-center justify-center min-w-[30px] h-7 px-2 rounded-full bg-raised text-[#57534E] border-2 border-[#111111]/40 font-mono font-bold text-xs tabular-nums"}>{members.length}</span></td>
                         <td><PinControls team={team} visible={revealedId === team.id} toggle={() => setRevealedId(revealedId === team.id ? null : team.id)}/></td>
                         <td><div className={s.actions}>
                           <button className={s.button} title="Reprint QR card" disabled={!!busy} onClick={printQR}>QR</button>
@@ -933,10 +944,10 @@ export default function SetupPage() {
             </>}
         </section>
         {active && !loadingRoster && !rosterError && (
-          <section aria-label="Downloads and A4 print pack" className="order-3 min-w-0 rounded-xl border-2 border-[#111111] bg-white p-4 shadow-[3px_3px_0px_#111111] lg:mt-5 lg:shadow-[4px_4px_0px_#111111]">
+          <section aria-label="Downloads and A4 print pack" className="order-3 min-w-0 rounded-xl border-2 border-[#111111] bg-card p-4 shadow-[3px_3px_0px_#111111] lg:mt-5 lg:shadow-[4px_4px_0px_#111111]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-mono text-sm font-extrabold tracking-wide">DOWNLOADS &amp; A4 PRINT PACK</h3>
-              <span className="rounded-full border border-[#111111]/30 bg-[#FAF9F5] px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#57534E]">All {roster.length} Active Teams</span>
+              <span className="rounded-full border border-[#111111]/30 bg-raised px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#57534E]">All {roster.length} Active Teams</span>
             </div>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {[
@@ -949,7 +960,7 @@ export default function SetupPage() {
               ].map(({ title, hint, run, style }) => (
                 <button key={title} type="button" disabled={!!busy || !roster.length} onClick={run}
                   className={'flex min-w-0 flex-col items-start gap-1 rounded-lg border-2 border-[#111111] p-3 text-left transition-transform enabled:hover:-translate-y-0.5 disabled:opacity-50 ' +
-                    (style ?? 'bg-white text-[#111111] shadow-[3px_3px_0px_#111111]')}>
+                    (style ?? 'bg-card text-[#111111] shadow-[3px_3px_0px_#111111]')}>
                   <span className="text-sm font-extrabold">{title}</span>
                   <span className="mt-auto text-xs font-medium">{hint}</span>
                 </button>
@@ -963,7 +974,7 @@ export default function SetupPage() {
       {active && settingsOpen && <SetupDialog title="Settings & Rounds Configuration" busy={!!busy} close={() => setSettingsOpen(false)}>
         {feedback}
                     <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-              <aside className="min-w-0 space-y-5 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
+              <aside className="min-w-0 space-y-5 rounded-xl border-2 border-[#111111] bg-raised p-4">
                 {/* 1. Active Round Switcher */}
                 <div>
                   <span className="mb-2 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-[#57534E]">
@@ -982,7 +993,7 @@ export default function SetupPage() {
                           className={`rounded-lg border-2 border-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold transition-colors disabled:cursor-not-allowed ${
                             isCurrent
                               ? 'bg-[#F15A14] text-[#111111] shadow-[2px_2px_0px_#111111] disabled:opacity-100'
-                              : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-60'
+                              : 'bg-card text-[#111111] hover:bg-[#111111] hover:text-surface disabled:opacity-60'
                           }`}
                         >
                           R{round.roundNumber}: {round.name}
@@ -1006,7 +1017,7 @@ export default function SetupPage() {
                       aria-label="Decrease target judges"
                       disabled={roundsLocked || Boolean(busy) || targetJudgeCount <= 1}
                       onClick={() => setTargetJudgeCount((curr) => Math.max(1, (Number.isFinite(curr) ? curr : 1) - 1))}
-                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-card font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
                     >
                       −
                     </button>
@@ -1018,14 +1029,14 @@ export default function SetupPage() {
                       disabled={roundsLocked || Boolean(busy)}
                       value={targetJudgeCount}
                       onChange={(e) => setTargetJudgeCount(Number(e.target.value))}
-                      className="h-10 !min-h-0 min-w-0 flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2 text-center font-mono !text-sm font-extrabold tabular-num text-[#111111]"
+                      className="h-10 !min-h-0 min-w-0 flex-1 rounded-lg border-2 border-[#111111] bg-card px-2 text-center font-mono !text-sm font-extrabold tabular-num text-[#111111]"
                     />
                     <button
                       type="button"
                       aria-label="Increase target judges"
                       disabled={roundsLocked || Boolean(busy) || targetJudgeCount >= 100}
                       onClick={() => setTargetJudgeCount((curr) => Math.min(100, (Number.isFinite(curr) ? curr : 1) + 1))}
-                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-card font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
                     >
                       +
                     </button>
@@ -1034,7 +1045,7 @@ export default function SetupPage() {
 
                 {/* 3. Lock / Publish Status Box (Clean White Card) */}
                 {roundsLocked && (
-                  <div className="rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-3">
+                  <div className="rounded-lg border-2 border-[#111111] bg-card p-3">
                     <span className="inline-flex items-center gap-1 rounded border border-[#111111] bg-[#F15A14] px-2 py-0.5 font-mono text-[10px] font-black uppercase text-[#111111]">
                       <LockKeyhole size={11} strokeWidth={2.5} />
                       {active.status !== 'draft' ? active.status.toUpperCase() : 'LOCKED'}
@@ -1060,7 +1071,7 @@ export default function SetupPage() {
                   </div>
 
                   {active.status === 'draft' && (
-                    <div className="space-y-2.5 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-3">
+                    <div className="space-y-2.5 rounded-lg border-2 border-[#111111] bg-card p-3">
                       <h4 className="font-mono text-[11px] font-extrabold uppercase tracking-[0.05em] text-[#111111]">
                         Scoring Policy
                       </h4>
@@ -1068,7 +1079,7 @@ export default function SetupPage() {
                         aria-label="Scoring method"
                         value={policy.adjusted ? 'adjusted' : 'raw'}
                         onChange={e => setPolicy({ ...policy, adjusted: e.target.value === 'adjusted' })}
-                        className="w-full truncate !pr-8 rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-2 text-xs font-semibold text-[#111111]"
+                        className="w-full truncate !pr-8 rounded-lg border-2 border-[#111111] bg-card px-2.5 py-2 text-xs font-semibold text-[#111111]"
                       >
                         <option value="raw">Raw scores (recommended)</option>
                         <option value="adjusted">Judge-adjusted scores</option>
@@ -1078,7 +1089,7 @@ export default function SetupPage() {
                         <input
                           value={policy.order}
                           onChange={e => setPolicy({ ...policy, order: e.target.value })}
-                          className="mt-1 w-full rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1.5 text-xs font-medium text-[#111111]"
+                          className="mt-1 w-full rounded-lg border-2 border-[#111111] bg-card px-2.5 py-1.5 text-xs font-medium text-[#111111]"
                         />
                       </label>
                       <button
@@ -1104,7 +1115,7 @@ export default function SetupPage() {
                             setBusy('');
                           }
                         }}
-                        className="inline-flex whitespace-nowrap min-h-[36px] w-full items-center justify-center rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-50"
+                        className="inline-flex whitespace-nowrap min-h-[36px] w-full items-center justify-center rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-1.5 font-mono text-xs font-extrabold uppercase text-surface transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-50"
                       >
                         Save scoring policy
                       </button>
@@ -1119,7 +1130,7 @@ export default function SetupPage() {
               </aside>
               <div className="min-w-0 space-y-4">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-md border-2 border-[#111111] bg-[#FAF9F5] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
+                    <span className="rounded-md border-2 border-[#111111] bg-raised px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
                       {rounds.length} / 5 ROUNDS
                     </span>
                     {!roundsLocked && (
@@ -1127,7 +1138,7 @@ export default function SetupPage() {
                         type="button"
                         disabled={rounds.length >= 5 || Boolean(busy)}
                         onClick={() => setRounds((curr) => [...curr, emptyRoundDraft(curr.length + 1)])}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1 text-xs font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border-2 border-[#111111] bg-card px-3 py-1 text-xs font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#F15A14] disabled:opacity-40"
                       >
                         <Plus size={13} strokeWidth={2.6} />
                         Add Round
@@ -1140,7 +1151,7 @@ export default function SetupPage() {
                   {rounds.map((round, rIdx) => {
                     const roundTotal = round.criteria.reduce((sum, c) => sum + (Number.isFinite(c.maxScore) ? c.maxScore : 0), 0);
                     return (
-                      <div key={round.roundNumber} className="space-y-3 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
+                      <div key={round.roundNumber} className="space-y-3 rounded-xl border-2 border-[#111111] bg-raised p-4">
                         {/* Compact Round Header Row */}
                         <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:flex-nowrap">
                             <span className="inline-flex shrink-0 items-center rounded-md border-2 border-[#111111] bg-[#F15A14] px-2.5 py-1 font-mono text-xs font-black text-[#111111]">
@@ -1157,7 +1168,7 @@ export default function SetupPage() {
                                   curr.map((item, idx) => (idx === rIdx ? { ...item, name: e.target.value } : item)),
                                 )
                               }
-                              className={s.roundName + ' min-w-[160px] flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-1.5 text-sm font-bold text-[#111111]'}
+                              className={s.roundName + ' min-w-[160px] flex-1 rounded-lg border-2 border-[#111111] bg-card px-3 py-1.5 text-sm font-bold text-[#111111]'}
                             />
                             <label className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-bold text-[#57534E]">
                               <span>Wt</span>
@@ -1174,10 +1185,10 @@ export default function SetupPage() {
                                     curr.map((item, idx) => (idx === rIdx ? { ...item, weight: Number(e.target.value) } : item)),
                                   )
                                 }
-                                className="h-8 !min-h-0 !w-16 rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
+                                className="h-8 !min-h-0 !w-16 rounded-md border-2 border-[#111111] bg-card px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
                               />
                             </label>
-                            <span className="shrink-0 whitespace-nowrap rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#FAF9F5]">
+                            <span className="shrink-0 whitespace-nowrap rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-surface">
                               MAX: {Number(roundTotal.toFixed(2))} PTS
                             </span>
                             {!roundsLocked && (
@@ -1193,7 +1204,7 @@ export default function SetupPage() {
                                       .map((item, idx) => ({ ...item, roundNumber: idx + 1 })),
                                   )
                                 }
-                                className="grid shrink-0 h-8 w-8 place-items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-40"
+                                className="grid shrink-0 h-8 w-8 place-items-center rounded-md border-2 border-[#111111] bg-card text-[#57534E] hover:bg-[#ffedea] hover:text-[#9f2412] disabled:opacity-40"
                               >
                                 <Trash2 size={14} />
                               </button>
@@ -1203,7 +1214,7 @@ export default function SetupPage() {
                           {round.criteria.map((criterion, cIdx) => (
                             <div
                               key={criterion.id}
-                              className={s.criterion + ' grid min-w-0 grid-cols-[minmax(0,1fr)_96px_38px] items-center gap-2.5 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-2'}
+                              className={s.criterion + ' grid min-w-0 grid-cols-[minmax(0,1fr)_96px_38px] items-center gap-2.5 rounded-lg border-2 border-[#111111] bg-card p-2'}
                             >
                               <input
                                 aria-label={`Round ${round.roundNumber} criterion ${cIdx + 1} name`}
@@ -1225,7 +1236,7 @@ export default function SetupPage() {
                                     ),
                                   )
                                 }
-                                className="w-full min-w-0 border-0 bg-transparent px-1 py-1 text-sm font-medium text-[#111111] outline-none focus:bg-[#FAF9F5]"
+                                className="w-full min-w-0 border-0 bg-transparent px-1 py-1 text-sm font-medium text-[#111111] outline-none focus:bg-surface"
                               />
                               <div className="flex min-w-0 items-center gap-1">
                                 <input
@@ -1252,7 +1263,7 @@ export default function SetupPage() {
                                       ),
                                     );
                                   }}
-                                  className="h-8 !min-h-0 min-w-0 flex-1 rounded border border-[#111111] bg-[#FAF9F5] px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
+                                  className="h-8 !min-h-0 min-w-0 flex-1 rounded border border-[#111111] bg-card px-1.5 text-center font-mono !text-xs font-bold tabular-num text-[#111111]"
                                 />
                                 <span className="font-mono text-[11px] font-bold text-[#57534E]">pts</span>
                               </div>
@@ -1295,7 +1306,7 @@ export default function SetupPage() {
                                   ),
                                 )
                               }
-                              className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111]/55 bg-[#FFFFFF] p-2.5 font-mono text-xs font-bold text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#fff1e4] disabled:opacity-40"
+                              className="flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111]/55 bg-card p-2.5 font-mono text-xs font-bold text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#fff1e4] disabled:opacity-40"
                             >
                               <Plus size={14} strokeWidth={2.5} />
                               Add criterion
@@ -1308,7 +1319,7 @@ export default function SetupPage() {
                 </div>
 
                 {!roundsLocked && (
-                  <div className="sticky -bottom-4 -mx-4 flex min-w-0 flex-wrap items-center justify-end gap-3 border-t-2 border-[#111111] bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:-bottom-6 sm:mx-0 sm:border-t sm:border-[#111111]/15 sm:px-0 sm:py-4">
+                  <div className="sticky -bottom-4 -mx-4 flex min-w-0 flex-wrap items-center justify-end gap-3 border-t-2 border-[#111111] bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:-bottom-6 sm:mx-0 sm:border-t sm:border-[#111111]/15 sm:px-0 sm:py-4">
                     {roundValidationError ? (
                       <p className="text-xs font-semibold text-[#9f2412]">{roundValidationError}</p>
                     ) : (
@@ -1318,7 +1329,7 @@ export default function SetupPage() {
                       type="button"
                       disabled={Boolean(roundValidationError) || Boolean(busy)}
                       onClick={() => { void saveRounds(); }}
-                      className="inline-flex whitespace-nowrap min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50"
+                      className="inline-flex whitespace-nowrap min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[3px_3px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-surface disabled:opacity-50"
                     >
                       {busy === 'rounds' ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} strokeWidth={2.6} />}
                       Save Rounds &amp; Criteria
@@ -1329,14 +1340,14 @@ export default function SetupPage() {
             </div>
       </SetupDialog>}
       {active && csvOpen && !locked && <SetupDialog title="Import Teams CSV" busy={!!busy} close={closeCsv}
-        footer={progress ? <div className="flex justify-end gap-3 border-t-2 border-[#111111] bg-[#FAF9F5] px-5 py-3.5">
+        footer={progress ? <div className="flex justify-end gap-3 border-t-2 border-[#111111] bg-raised px-5 py-3.5">
           {importComplete ? <button className={s.button} onClick={closeCsv}>View Roster</button>
             : busy ? <span className="flex items-center gap-2 text-sm font-bold"><LoaderCircle size={16} className="animate-spin"/>Saving teams…</span>
             : <>
               <button className={s.button} onClick={() => { setProgress(null); setError(''); setImportKey(crypto.randomUUID()); }}>Back to CSV</button>
               <button className={s.button} onClick={() => void importTeams()}>Retry</button>
             </>}
-        </div> : <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t-2 border-[#111111] bg-[#FAF9F5] px-5 py-3.5">
+        </div> : <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t-2 border-[#111111] bg-raised px-5 py-3.5">
           <button className="inline-flex items-center gap-1.5 text-xs font-bold text-[#111111] underline decoration-[#F15A14] decoration-2 underline-offset-4"
             onClick={downloadSampleCsv}><Download size={14}/> Download Sample CSV</button>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -1354,7 +1365,7 @@ export default function SetupPage() {
             <span>{importPercent}%</span>
           </div>
           <div role="progressbar" aria-label="Teams saved" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={totalImport}
-            className="h-5 overflow-hidden rounded-lg border-2 border-[#111111] bg-[#FAF9F5]">
+            className="h-5 overflow-hidden rounded-lg border-2 border-[#111111] bg-raised">
             <div className="h-full transition-[width] duration-300 motion-reduce:transition-none"
               style={{width: importPercent + '%', backgroundColor: importComplete ? '#15803D' : '#F15A14'}}/>
           </div>
@@ -1370,7 +1381,7 @@ export default function SetupPage() {
           </div>
           <textarea id="csv-source" aria-label="Paste CSV" value={csv} disabled={!!busy}
             onChange={e => handleCsvChange(e.target.value)} placeholder="team_name,members,track"
-            className="block h-32 max-h-32 w-full resize-y rounded-lg border-2 border-[#111111] bg-[#FAF9F5] p-3 font-mono text-xs"/>
+            className="block h-32 max-h-32 w-full resize-y rounded-lg border-2 border-[#111111] bg-card p-3 font-mono text-xs"/>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {rosterError && <div className="error" role="alert">{rosterError} <button className={s.button} onClick={reloadRoster}>Retry</button></div>}
@@ -1443,10 +1454,10 @@ export default function SetupPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-event-title"
-            className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-[#FFFFFF] text-[#111111] shadow-[0_-4px_0px_#111111] sm:static sm:w-full sm:max-w-xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:shadow-[8px_8px_0px_#111111]"
+            className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-card text-[#111111] shadow-[0_-4px_0px_#111111] sm:static sm:w-full sm:max-w-xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:shadow-[8px_8px_0px_#111111]"
           >
             {/* Sticky Header */}
-            <div className="sticky top-0 z-10 flex shrink-0 items-start justify-between gap-3 border-b-2 border-[#111111] bg-[#FFFFFF] px-4 py-3.5 sm:px-6 sm:py-4">
+            <div className="sticky top-0 z-10 flex shrink-0 items-start justify-between gap-3 border-b-2 border-[#111111] bg-card px-4 py-3.5 sm:px-6 sm:py-4">
               <div>
                 <h2 id="create-event-title" className="text-lg font-extrabold text-[#111111] sm:text-xl">
                   Create New Hackathon
@@ -1461,7 +1472,7 @@ export default function SetupPage() {
                 onClick={() => setCreateOpen(false)}
                 title="Close new event modal"
                 aria-label="Close new event modal"
-                className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-40 sm:h-9 sm:w-9 sm:min-h-0 sm:min-w-0"
+                className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-card text-[#111111] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-40 sm:h-9 sm:w-9 sm:min-h-0 sm:min-w-0"
               >
                 <X size={17} strokeWidth={2.5} />
               </button>
@@ -1484,7 +1495,7 @@ export default function SetupPage() {
                     required
                     maxLength={120}
                     placeholder="Hackathon name"
-                    className="w-full rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-2.5 text-sm font-medium text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
+                    className="w-full rounded-lg border-2 border-[#111111] bg-card px-3 py-2.5 text-sm font-medium text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
                   />
                 </label>
 
@@ -1500,7 +1511,7 @@ export default function SetupPage() {
                       value={creation.date}
                       onChange={e => setCreation({ ...creation, date: e.target.value })}
                       required
-                      className="w-full rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-2 font-mono text-sm font-semibold text-[#111111] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
+                      className="w-full rounded-lg border-2 border-[#111111] bg-card px-3 py-2 font-mono text-sm font-semibold text-[#111111] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
                     />
                   </label>
 
@@ -1518,7 +1529,7 @@ export default function SetupPage() {
                             targetJudgeCount: String(Math.max(1, (Number(c.targetJudgeCount) || 1) - 1)),
                           }))
                         }
-                        className="grid h-[42px] w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FAF9F5] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14]"
+                        className="grid h-[42px] w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-raised font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14]"
                       >
                         −
                       </button>
@@ -1529,7 +1540,7 @@ export default function SetupPage() {
                         onChange={e => setCreation({ ...creation, targetJudgeCount: e.target.value })}
                         min={1}
                         max={100}
-                        className="h-[42px] !min-h-0 flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2 text-center font-mono text-sm font-extrabold tabular-num text-[#111111] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
+                        className="h-[42px] !min-h-0 flex-1 rounded-lg border-2 border-[#111111] bg-card px-2 text-center font-mono text-sm font-extrabold tabular-num text-[#111111] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
                       />
                       <button
                         type="button"
@@ -1540,7 +1551,7 @@ export default function SetupPage() {
                             targetJudgeCount: String(Math.min(100, (Number(c.targetJudgeCount) || 1) + 1)),
                           }))
                         }
-                        className="grid h-[42px] w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FAF9F5] font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14]"
+                        className="grid h-[42px] w-10 shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-raised font-mono text-base font-extrabold text-[#111111] transition-colors hover:bg-[#F15A14]"
                       >
                         +
                       </button>
@@ -1561,7 +1572,7 @@ export default function SetupPage() {
                       className={`min-h-[42px] rounded-lg border-2 border-[#111111] px-3 py-2 font-mono text-xs font-extrabold transition-colors ${
                         creation.status === 'draft'
                           ? 'bg-[#F15A14] text-[#111111] shadow-[2px_2px_0px_#111111]'
-                          : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#FAF9F5]'
+                          : 'bg-card text-[#111111] hover:bg-surface'
                       }`}
                     >
                       Draft (Recommended)
@@ -1572,7 +1583,7 @@ export default function SetupPage() {
                       className={`min-h-[42px] rounded-lg border-2 border-[#111111] px-3 py-2 font-mono text-xs font-extrabold transition-colors ${
                         creation.status === 'live'
                           ? 'bg-[#F15A14] text-[#111111] shadow-[2px_2px_0px_#111111]'
-                          : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#FAF9F5]'
+                          : 'bg-card text-[#111111] hover:bg-surface'
                       }`}
                     >
                       Published
@@ -1581,14 +1592,14 @@ export default function SetupPage() {
                 </div>
 
                 {/* Round 1 Configuration Box (Warm Cream — Zero Black Box!) */}
-                <div className="space-y-3 rounded-xl border-2 border-[#111111] bg-[#FAF9F5] p-4">
+                <div className="space-y-3 rounded-xl border-2 border-[#111111] bg-raised p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-extrabold text-[#111111]">Round 1 Configuration</span>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded border border-[#111111] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#57534E]">
+                      <span className="rounded border border-[#111111] bg-card px-2 py-0.5 font-mono text-[10px] font-bold text-[#57534E]">
                         Editable while Draft
                       </span>
-                      <span className="rounded border border-[#111111] bg-[#111111] px-2 py-0.5 font-mono text-[10px] font-bold tabular-num text-[#FAF9F5]">
+                      <span className="rounded border border-[#111111] bg-[#111111] px-2 py-0.5 font-mono text-[10px] font-bold tabular-num text-surface">
                         Total:{' '}
                         {Number(
                           createRounds[0]!.criteria
@@ -1610,7 +1621,7 @@ export default function SetupPage() {
                       onChange={(e) =>
                         setCreateRounds((curr) => curr.map((r, idx) => (idx === 0 ? { ...r, name: e.target.value } : r)))
                       }
-                      className="w-full rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-2 text-xs font-bold text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
+                      className="w-full rounded-lg border-2 border-[#111111] bg-card px-3 py-2 text-xs font-bold text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[3px_3px_0px_#F15A14]"
                     />
                   </label>
 
@@ -1632,7 +1643,7 @@ export default function SetupPage() {
                               ),
                             )
                           }
-                          className="min-w-0 flex-1 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[2px_2px_0px_#F15A14]"
+                          className="min-w-0 flex-1 rounded-lg border-2 border-[#111111] bg-card px-3 py-2 text-xs font-medium text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[2px_2px_0px_#F15A14]"
                         />
                         <input
                           aria-label={`Initial criterion ${idx + 1} max score`}
@@ -1658,7 +1669,7 @@ export default function SetupPage() {
                               ),
                             );
                           }}
-                          className="h-[38px] !min-h-0 w-20 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2 text-center font-mono !text-xs font-bold tabular-num text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[2px_2px_0px_#F15A14]"
+                          className="h-[38px] !min-h-0 w-20 rounded-lg border-2 border-[#111111] bg-card px-2 text-center font-mono !text-xs font-bold tabular-num text-[#111111] placeholder:text-[#57534E] focus:outline-none focus:shadow-[2px_2px_0px_#F15A14]"
                         />
                         <button
                           type="button"
@@ -1671,7 +1682,7 @@ export default function SetupPage() {
                               ),
                             )
                           }
-                          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#111111]/30 bg-[#FFFFFF] text-[#111111] transition-colors hover:border-[#DC2626] hover:bg-[#ffedea] hover:text-[#DC2626] disabled:opacity-30"
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#111111]/30 bg-card text-[#111111] transition-colors hover:border-[#DC2626] hover:bg-[#ffedea] hover:text-[#DC2626] disabled:opacity-30"
                         >
                           <Trash2 size={14} strokeWidth={2.2} />
                         </button>
@@ -1691,7 +1702,7 @@ export default function SetupPage() {
                         ),
                       )
                     }
-                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111] bg-[#FFFFFF] px-3 py-2 text-xs font-bold text-[#111111] transition-colors hover:border-solid hover:bg-[#fff1e4]"
+                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-[#111111] bg-card px-3 py-2 text-xs font-bold text-[#111111] transition-colors hover:border-solid hover:bg-[#fff1e4]"
                   >
                     <Plus size={14} strokeWidth={2.5} />
                     Add Criterion
@@ -1716,12 +1727,12 @@ export default function SetupPage() {
             </div>
 
             {/* Sticky Bottom Footer */}
-            <div className="sticky bottom-0 z-10 flex shrink-0 flex-wrap justify-end gap-3 border-t-2 border-[#111111] bg-[#FAF9F5] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
+            <div className="sticky bottom-0 z-10 flex shrink-0 flex-wrap justify-end gap-3 border-t-2 border-[#111111] bg-raised px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
               <button
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={() => setCreateOpen(false)}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-4 py-2 text-sm font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50 sm:flex-none sm:shadow-[3px_3px_0px_#111111]"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border-2 border-[#111111] bg-card px-4 py-2 text-sm font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-surface disabled:opacity-50 sm:flex-none sm:shadow-[3px_3px_0px_#111111]"
               >
                 Cancel
               </button>
@@ -1729,7 +1740,7 @@ export default function SetupPage() {
                 type="submit"
                 form="create-hackathon-form"
                 disabled={Boolean(busy)}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5] disabled:opacity-50 sm:flex-none sm:shadow-[3px_3px_0px_#111111]"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-5 py-2 text-sm font-extrabold text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-surface disabled:opacity-50 sm:flex-none sm:shadow-[3px_3px_0px_#111111]"
               >
                 {busy === 'create' && <LoaderCircle size={15} className="animate-spin" />}
                 Create Hackathon

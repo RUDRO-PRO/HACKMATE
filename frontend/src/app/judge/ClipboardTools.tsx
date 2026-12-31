@@ -18,7 +18,7 @@ export function PitchClock({table,teamName,isOnline=true,queued}:{table:string;t
   const offlineQueued = !isOnline || queued > 0;
   return <div className="pitch mx-auto mt-2 flex max-w-3xl flex-wrap items-center justify-between gap-2">
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      <strong className="shrink-0 rounded-full border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-sans text-xs font-extrabold tabular-nums text-[#FAF9F5]">{table}</strong>
+      <strong className="shrink-0 rounded-full border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-sans text-xs font-extrabold tabular-nums text-surface">{table}</strong>
       {teamName && <span className="min-w-0 truncate text-xs font-extrabold text-[#111111]">{teamName}</span>}
     </div>
     <span

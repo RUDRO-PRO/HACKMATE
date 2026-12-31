@@ -3,18 +3,28 @@ import { z } from 'zod';
 import { assignRosterTables, rosterDelimiter, detectRoster, groupImportRows, rosterContact, rosterMemberHeaders, ROSTER_WARNING, type RosterField, type Delimiter, memberCellNames, teamMembers, normalizeHeader, rosterAliases, teamMetadata } from '../../../packages/shared/src/teamMetadata.js';
 import { ApiError, email, httpUrl } from '../middleware/auth.js';
 
+const MAX_ROWS = 2_000;
+const MAX_COLUMNS = 30;
+
+function stripFormulaPrefix(s: string): string {
+  // Trimming removes leading tabs and carriage returns before checking the first visible character.
+  if (/^-(?:\d+(?:\.\d+)?|\.\d+|\(?\d[\d ()-]{5,}\d)$/.test(s)) return s;
+  return /^[=+@-]/.test(s) ? "'" + s : s;
+}
+
+const importText = z.string().trim().overwrite(stripFormulaPrefix);
 const optionalUrl = z.string().trim().pipe(httpUrl.or(z.literal(''))).optional();
 export const teamInput = z.object({
-  name: z.string().trim().min(1).max(120),
-  tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(z.string().trim().max(60)),
+  name: importText.min(1).max(120),
+  tableNumber: z.union([z.string(), z.number().finite()]).transform(String).pipe(importText.max(60)),
   githubUrl: optionalUrl,
   liveUrl: optionalUrl,
   leaderEmail: z.string().trim().pipe(email.or(z.literal(''))).default(''),
-  leaderName: z.string().trim().max(120).optional(),
-  members: z.union([z.string(), z.array(z.string().trim().max(200))]).optional(),
-  projectTitle: z.string().trim().max(500).optional(),
-  problemStatement: z.string().optional(),
-  track: z.string().trim().max(120).optional(),
+  leaderName: importText.max(120).optional(),
+  members: z.union([z.string().transform(value => teamMembers(value) ?? []), z.array(z.string())]).pipe(z.array(importText.max(200))).optional(),
+  projectTitle: importText.max(500).optional(),
+  problemStatement: importText.max(2000).optional(),
+  track: importText.max(120).optional(),
 }).transform(({ name, tableNumber, leaderEmail, ...metadata }) => ({ name, tableNumber, leaderEmail, ...teamMetadata({ ...metadata, members: teamMembers(metadata.members, metadata.leaderName) }) }));
 const mappingSchema = z.record(z.string(), z.string().trim().min(1).nullable());
 const teamArray = z.array(teamInput).min(1).max(500).refine((teams) => new Set(teams.filter(t => t.tableNumber).map(t => t.tableNumber.toLowerCase())).size === teams.filter(t => t.tableNumber).length, 'Room/table labels must be unique (case-insensitive)');
@@ -33,20 +43,27 @@ export function parseTeamImport(body: unknown, deferTables = false): z.infer<typ
   for (const key of Object.keys(mapping)) if (!Object.hasOwn(rosterAliases, key)) throw new ApiError(400, `Unknown mapping field: ${key}. Map canonical field names to CSV headers.`);
   if (typeof input === 'string') {
     if (Buffer.byteLength(input, 'utf8') > 1_000_000) throw new ApiError(400, 'CSV must be smaller than 1 MB.');
+    const csv = input.trim();
+    if (csv.includes('\0') || /^(?:PK\x03\x04|%PDF|\x7fELF|MZ|[\x89\uFFFD]PNG)/.test(csv)) {
+      throw new ApiError(400, 'Invalid CSV: binary files are not supported.');
+    }
     try {
-      input = parse(input.trim(), {
-        delimiter: rosterDelimiter(input.trim()),
+      input = parse(csv, {
+        delimiter: rosterDelimiter(csv),
         columns: (headers: string[]) => {
+          if (headers.length > MAX_COLUMNS) throw new Error('Too many columns (maximum 30)');
           const columns = headers.map((header) => header.trim());
           if (new Set(columns.map(normalizeHeader)).size !== columns.length) throw new Error('Duplicate column headers');
           return columns;
-        }, trim: true, skip_empty_lines: true, max_record_size: 1_000_000,
+        }, trim: true, skip_empty_lines: true, max_record_size: 16_384, to: MAX_ROWS + 1,
       });
     } catch (error) { throw new ApiError(400, `Invalid CSV: ${error instanceof Error ? error.message : 'Check headers and quoted cells.'}`); }
   }
+  if (Array.isArray(input) && input.length > MAX_ROWS) throw new ApiError(400, 'Too many rows (maximum 2000).');
   if (Array.isArray(input)) input = input.map((row: unknown, index) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new ApiError(400, 'Row ' + (index + 2) + ': expected an object');
     const headers = Object.keys(row);
+    if (headers.length > MAX_COLUMNS) throw new ApiError(400, 'Too many columns (maximum 30).');
     const source = row as Record<string, unknown>;
     const fields = detectRoster(headers);
     for (const [key, header] of Object.entries(mapping)) {
@@ -70,7 +87,7 @@ export function parseTeamImport(body: unknown, deferTables = false): z.infer<typ
     if (reviewed && !teamMembers(members)?.some(n => n.toLowerCase() === contact.leaderName.toLowerCase())) contact.leaderName = '';
     return { ...result, ...contact, members, tableNumber: result.tableNumber ?? '' };
   });
-  const rows = z.array(teamInput).min(1).max(10000).safeParse(input);
+  const rows = z.array(teamInput).min(1).safeParse(input);
   let grouped: z.infer<typeof teamInput>[] = [];
   if (rows.success) {
     try { grouped = groupImportRows(rows.data); }

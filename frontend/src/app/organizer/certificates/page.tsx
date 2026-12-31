@@ -9,6 +9,7 @@ import {
   api,
   API_BASE,
   cached,
+  checkSession,
   eventPath,
   logout,
   apiErrorMessage,
@@ -201,7 +202,7 @@ function Studio({ event }: { event: Hackathon }) {
         'X-Upload-Key': encodeURIComponent(confirmation),
       },
     });
-    if (result.status===401) logout();
+    checkSession(result, session.token);
     const json = await result.json().catch(()=>({error:{message:'Upload failed. Check your connection and retry.'}}));
     if (!result.ok) throw new Error(apiErrorMessage(json, 'Upload failed.'));
     notify(font ? 'Typeface saved.' : 'Certificate template saved.');
@@ -283,7 +284,7 @@ function Studio({ event }: { event: Hackathon }) {
   const teams = manifest?.teams?.length ?? new Set(rows.map(row=>row.teamId)).size;
   const blocked = !template || !manifest || dirty || !rows.length || !check || !!check.missing.length ||
     !fields.some(f=>f.enabled && f.key==='participantName') || event.status!=='published';
-  const card = 'min-w-0 rounded-xl border-2 border-[#111111] bg-white shadow-[4px_4px_0px_#111111]';
+  const card = 'min-w-0 rounded-xl border-2 border-[#111111] bg-card shadow-[4px_4px_0px_#111111]';
   const button = 'inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] px-3 py-2 text-xs font-extrabold shadow-[2px_2px_0_#111111] disabled:opacity-50';
   const reset = () => {
     const defaults = defaultCertificateFields(template?.width);
@@ -296,14 +297,14 @@ function Studio({ event }: { event: Hackathon }) {
   };
   const reload = () => void run(async()=>{ await refreshEvents(event.id); await refresh(); bump(v=>v+1); recheck(v=>v+1); });
   return (
-    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 bg-[#FAF9F5] px-4 py-5 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_360px] lg:px-6" style={{fontFeatureSettings:'"zero" 0'}}>
+    <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 bg-surface px-4 py-5 font-sans tabular-nums text-[#111111] lg:grid-cols-[1fr_360px] lg:px-6" style={{fontFeatureSettings:'"zero" 0'}}>
       <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><p className="text-[11px] font-bold uppercase tracking-widest text-[#57534E]">05 / Awards &amp; Certs</p>
             <h1 className="text-2xl font-extrabold tracking-tight">Certificate Studio</h1></div>
           {template && <div className="flex gap-2">
-            <button className={button+' bg-white'} disabled={!undo.length||busy} onClick={()=>moveHistory(true)}>Undo</button>
-            <button className={button+' bg-white'} disabled={!redo.length||busy} onClick={()=>moveHistory(false)}>Redo</button>
+            <button className={button+' bg-card'} disabled={!undo.length||busy} onClick={()=>moveHistory(true)}>Undo</button>
+            <button className={button+' bg-card'} disabled={!redo.length||busy} onClick={()=>moveHistory(false)}>Redo</button>
           </div>}
         </div>
         {(error||failure) && <div role="alert" className={card+' flex items-center justify-between gap-2 p-3 text-sm'}>
@@ -314,7 +315,7 @@ function Studio({ event }: { event: Hackathon }) {
         <div className={card+' overflow-hidden'} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();choose(e.dataTransfer.files[0]);}}>
           <div className="flex flex-wrap items-end gap-3 border-b-2 border-[#111111] p-4">
             <label className="min-w-0 flex-1 basis-56 text-xs font-bold">Preview as
-              <select className="mt-1 block w-full truncate rounded-lg border-2 border-[#111111] bg-white p-2 text-sm"
+              <select className="mt-1 block w-full truncate rounded-lg border-2 border-[#111111] bg-card p-2 text-sm"
                 value={current?.id ?? ''} disabled={!rows.length} onChange={e=>setRecipient(e.target.value)}>
                 {!rows.length && <option value="">{manifest?'No eligible named participants':'Loading roster…'}</option>}
                 {rows.map(row=><option value={row.id} key={row.id}>{row.team} — {row.name}</option>)}
@@ -323,7 +324,7 @@ function Studio({ event }: { event: Hackathon }) {
             <button className={button+' min-h-10 bg-[#F15A14]'} disabled={busy} onClick={()=>input.current?.click()}>
               <ImageUp size={16}/>{template?'Replace Template':'Upload Template'}</button>
           </div>
-          {!template ? <button className="m-5 flex min-h-72 w-[calc(100%-2.5rem)] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#111111] bg-[#FAF9F5] p-6 text-center"
+          {!template ? <button className="m-5 flex min-h-72 w-[calc(100%-2.5rem)] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#111111] bg-raised p-6 text-center"
               disabled={busy} onClick={()=>input.current?.click()}>
             <UploadCloud size={36}/><strong className="text-lg">{busy?'Uploading…':'Drop certificate artwork here'}</strong>
             <span className="text-sm text-[#57534E]">PNG, JPEG, WebP or a single-page PDF · up to 5 MB</span></button>
@@ -355,13 +356,13 @@ function Studio({ event }: { event: Hackathon }) {
         <section className={card+' space-y-3 p-4'}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-extrabold">Finalize &amp; Release</h2>
-            <span className={'rounded-full border border-[#111111] px-2 py-1 text-[10px] font-bold '+(released?'bg-[#F0FDF4] text-[#15803D]':'bg-[#FAF9F5]')}>
+            <span className={'rounded-full border border-[#111111] px-2 py-1 text-[10px] font-bold '+(released?'bg-[#F0FDF4] text-[#15803D]':'bg-raised')}>
               {released?'RELEASED TO TEAMS':'DRAFT'}</span>
           </div>
           <p className="text-sm font-semibold">{manifest ? teams+' teams · '+rows.length+' named participants ready' : 'Loading eligibility…'}</p>
           <button className={button+' w-full bg-[#F15A14]'} disabled={!template||busy||(!dirty&&!!manifest?.layoutSaved)}
             onClick={()=>manifest?.issued ? setReissueLayout(true) : void run(()=>saveLayout())}><Check size={15}/>Save Layout</button>
-          <button className={button+' min-h-11 w-full '+(released?'bg-white':'bg-[#15803D] text-white')}
+          <button className={button+' min-h-11 w-full '+(released?'bg-card':'bg-[#15803D] text-white')}
             disabled={busy||(!released && blocked)} onClick={()=>void run(()=>policy({certificatesReleased:!released}))}>
             {released?'Released · Unrelease':'Finalize & Release Certificates'}</button>
           <div className="space-y-1 text-xs leading-5 text-[#57534E]">
@@ -378,7 +379,7 @@ function Studio({ event }: { event: Hackathon }) {
           {!template && <p className="text-sm text-[#57534E]">Upload artwork to place names and awards.</p>}
           <fieldset disabled={busy} className="min-w-0 space-y-3">
             <div className="flex flex-wrap gap-1.5">
-              {fields.map(f=><div key={f.key} className={'inline-flex items-center gap-1.5 rounded-full border-2 border-[#111111] px-2.5 py-1 text-xs font-bold '+(selected===f.key?'bg-[#F15A14]':'bg-white')}>
+              {fields.map(f=><div key={f.key} className={'inline-flex items-center gap-1.5 rounded-full border-2 border-[#111111] px-2.5 py-1 text-xs font-bold '+(selected===f.key?'bg-[#F15A14]':'bg-card')}>
                 <input type="checkbox" aria-label={labels[f.key]} className="accent-[#111111]" checked={f.enabled}
                   disabled={f.key==='participantName' && f.enabled} onChange={e=>{setSelected(f.key);edit(f.key,{enabled:e.target.checked});}}/>
                 <button aria-pressed={selected===f.key} onClick={()=>{setSelected(f.key);if(!f.enabled)edit(f.key,{enabled:true});}}>{labels[f.key]}</button>

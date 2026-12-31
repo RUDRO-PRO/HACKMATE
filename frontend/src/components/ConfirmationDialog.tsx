@@ -42,16 +42,16 @@ export function Modal({ title, children, close, busy }: { title: string; childre
         aria-busy={busy}
         aria-label={title}
         tabIndex={-1}
-        className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-[#FFFFFF] pb-[env(safe-area-inset-bottom)] text-[#111111] shadow-[0_-4px_0px_#111111] outline-none sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:pb-0 sm:shadow-[8px_8px_0px_#111111]"
+        className="fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-card pb-[env(safe-area-inset-bottom)] text-[#111111] shadow-[0_-4px_0px_#111111] outline-none sm:static sm:w-full sm:max-w-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border-b-2 sm:pb-0 sm:shadow-[8px_8px_0px_#111111]"
       >
-        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-[#FFFFFF] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-card px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 className="min-w-0 truncate text-lg font-extrabold text-[#111111] sm:text-xl">{title}</h2>
           <button
             type="button"
             disabled={busy}
             aria-label="Close"
             onClick={close}
-            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] hover:bg-[#FFF3EC] disabled:opacity-40 sm:min-h-[36px] sm:min-w-[36px]"
+            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg border-2 border-[#111111] bg-card text-[#111111] hover:bg-[#FFF3EC] disabled:opacity-40 sm:min-h-[36px] sm:min-w-[36px]"
           >
             <X size={17} strokeWidth={2.4} />
           </button>
@@ -85,9 +85,9 @@ export default function ConfirmationDialog({ title, description, children, exact
     }}>
       <p className="text-sm leading-6 text-[#57534E]">{description}</p>
       {children}
-      {requireReason && <label className="block text-sm font-bold text-[#111111]">Archive reason<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} className="mt-1 border-2 border-[#111111] bg-[#FFFFFF] text-[#111111]" /></label>}
+      {requireReason && <label className="block text-sm font-bold text-[#111111]">Archive reason<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} className="mt-1 border-2 border-[#111111] bg-card text-[#111111]" /></label>}
       <label className="block text-sm font-bold text-[#111111]">Type <strong className="whitespace-pre-wrap break-words">{exact}</strong> to confirm
-        <input autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} className="mt-1 border-2 border-[#111111] bg-[#FFFFFF] text-[#111111]" />
+        <input autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} className="mt-1 border-2 border-[#111111] bg-card text-[#111111]" />
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="flex flex-wrap gap-2"><button type="button" className="btn" disabled={busy} onClick={close}>Cancel</button>

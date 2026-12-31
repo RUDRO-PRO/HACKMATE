@@ -2,7 +2,7 @@ import { CERTIFICATE_FIELD_LABELS } from '../../../packages/shared/src/constants
 import { loadImage } from '@napi-rs/canvas';
 import history from './history.routes.js';
 import { rankTeams } from '../services/scoring.service.js';
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express, { Router, raw } from 'express';
@@ -25,6 +25,7 @@ import { loadEventContext, type EventContext } from '../services/eventContext.se
 import organizerRounds from './organizerRounds.routes.js';
 import { roundsInput, getRounds, prepareRounds, legacyRubric, roundQuery } from '../services/rounds.service.js';
 import { floorCoverage, liveFloor } from '../services/coverage.service.js';
+import { subscribeFloorUpdates } from '../services/floorEvents.js';
 import { emailEnabled, emailConfigurationError } from '../services/email.service.js';
 import { requireTransactions, withTransaction } from '../config/db.js';
 import {
@@ -37,6 +38,20 @@ import {
 } from '../services/certificate.service.js';
 
 const router = Router();
+const streamPath = '/hackathons/:id/floor/stream';
+const floorTickets = new Map<string, { id: string; authorization: string; expires: number }>();
+
+// Redeem a one-use EventSource ticket before the normal session and ownership checks.
+router.get(streamPath, (req, _res, next) => {
+  const token = req.query.token;
+  if (!req.headers.authorization && typeof token === 'string') {
+    const ticket = floorTickets.get(token);
+    if (!ticket || ticket.id !== req.params.id || ticket.expires <= Date.now()) throw new ApiError(401, 'Invalid floor ticket');
+    floorTickets.delete(token);
+    req.headers.authorization = ticket.authorization;
+  }
+  next();
+});
 router.use(authenticate, requireRole('organizer'));
 import certificates from './certificates.routes.js';
 import { batches } from '../services/certificateBatch.js';
@@ -413,6 +428,34 @@ router.patch('/hackathons/:id/email-schedule', async (req, res) => {
     { new: true, updatePipeline: true });
   if (!event) throw new ApiError(404, 'Hackathon not found');
   res.json({ success: true, data: eventData(event) });
+});
+
+router.get('/hackathons/:id/floor/stream-token', (req, res) => {
+  const token = randomUUID();
+  floorTickets.set(token, { id: req.params.id, authorization: req.headers.authorization!, expires: Date.now() + 30_000 });
+  setTimeout(() => floorTickets.delete(token), 30_000).unref();
+  res.json({ success: true, data: { token } });
+});
+
+router.get(streamPath, (req, res) => {
+  if (req.destroyed || res.destroyed) return;
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders();
+  const unsubscribe = subscribeFloorUpdates(req.params.id, roundNumber => {
+    if (!res.write('data: ' + JSON.stringify({ roundNumber }) + '\n\n')) res.destroy();
+  });
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 25_000);
+  const expiry = setTimeout(() => res.end(), req.auth!.exp * 1000 - Date.now());
+  req.once('close', () => {
+    unsubscribe();
+    clearInterval(heartbeat);
+    clearTimeout(expiry);
+  });
 });
 
 router.get('/hackathons/:id/floor', async (req, res) => {

@@ -3,7 +3,7 @@ import type { CertificateField as Field } from '@/lib/api';
 import { CERTIFICATE_FIELD_LABELS as labels } from '@/lib/certificate';
 import { FontPicker } from './FontPicker';
 
-const toggle = 'min-h-9 rounded-lg border-2 border-[#111111] bg-white px-2 font-bold aria-pressed:bg-[#111111] aria-pressed:text-white';
+const toggle = 'min-h-9 rounded-lg border-2 border-[#111111] bg-card px-2 font-bold aria-pressed:bg-[#111111] aria-pressed:text-white';
 const options = Object.values(certificateFonts).flat();
 export function Properties({ field:f, height, edit, font, upload, path }: {
   field: Field; height: number; edit:(patch:Partial<Field>)=>void; font?:string | undefined; upload:(file:File)=>void; path:string;
@@ -23,7 +23,7 @@ export function Properties({ field:f, height, edit, font, upload, path }: {
       <input className="mt-1 w-full" value={f.awardText ?? 'Participation'} maxLength={120} onChange={e=>edit({awardText:e.target.value})}/></label>}
     {f.key !== 'qr' && <>
       <label className="block font-bold">Font family
-        <select className="mt-1 w-full rounded-lg border-2 border-[#111111] bg-white p-2 text-sm" value={f.fontFamily || 'Inter'}
+        <select className="mt-1 w-full rounded-lg border-2 border-[#111111] bg-card p-2 text-sm" value={f.fontFamily || 'Inter'}
           onChange={e=>edit({fontFamily:e.target.value})}>
           {options.map(name=><option key={name}>{name}</option>)}
           {font && <option value="Custom">{font}</option>}

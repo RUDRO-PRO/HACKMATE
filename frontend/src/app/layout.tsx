@@ -6,10 +6,10 @@ import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-600.css';
 import SwRegister from '@/components/SwRegister';
 import CustomSwordCursor from '@/components/CustomSwordCursor';
-import { InitialSplashLoader } from '@/components/HackMateLoader';
+import { ServerPrewarm } from '@/components/HackMateLoader';
 
 export const viewport: Viewport = {
-  themeColor: '#FAF9F5',
+  themeColor: '#F5ECD7',
 };
 
 export const metadata: Metadata = {
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><SwRegister /><InitialSplashLoader /><CustomSwordCursor /><Interactions />{children}</body>
+      <body><SwRegister /><ServerPrewarm /><CustomSwordCursor /><Interactions />{children}</body>
     </html>
   );
 }

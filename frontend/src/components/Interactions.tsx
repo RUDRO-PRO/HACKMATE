@@ -91,7 +91,7 @@ export default function Interactions() {
     };
   }, []);
   return <div className="pointer-events-none fixed inset-x-4 bottom-6 z-[2147483645] flex justify-center print:hidden" role="status" aria-atomic="true">
-      {toast && <div className="flex max-w-sm items-center gap-2 rounded-xl border-2 border-[#111111] bg-white px-4 py-3 text-sm font-bold text-[#111111] shadow-[3px_3px_0px_#111111]">
+      {toast && <div className="flex max-w-sm items-center gap-2 rounded-xl border-2 border-[#111111] bg-card px-4 py-3 text-sm font-bold text-[#111111] shadow-[3px_3px_0px_#111111]">
         {toast.kind === 'success' ? <Check size={18} strokeWidth={3} className="shrink-0 text-[#15803D]"/> :
           toast.kind === 'error' ? <CircleAlert size={18} className="shrink-0 text-red-700"/> :
           <span className="size-2 shrink-0 rounded-full bg-[#F15A14]"/>}

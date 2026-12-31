@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { LockKeyhole, Radio, RefreshCw } from 'lucide-react';
 import Readiness from '@/components/Readiness';
@@ -77,7 +77,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     apply(await api<Events>(path, { timeout: 120_000, onColdStart: () => setColdStart(true) }));
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const saved = readSession();
     if (!saved) {
       router.replace('/login');
@@ -85,8 +85,13 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
     }
     setSession(saved);
     void refreshEvents()
-      .catch((reason: unknown) => setError(messageOf(reason)))
-      .finally(() => { setLoading(false); setColdStart(false); });
+      .catch((reason: unknown) => {
+        // Keep the loader mounted while an invalid session redirects to login.
+        if (readSession()?.token !== saved.token) return;
+        setError(messageOf(reason));
+        setLoading(false);
+        setColdStart(false);
+      });
 
     const check = (): void => {
       if (!readSession() || readSession()?.token !== saved.token) window.location.replace('/login');
@@ -139,10 +144,10 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
 
   return (
     <ConsoleContext.Provider value={{ session, events, active, selectEvent, commitEvent, refreshEvents, emailEnabled }}>
-      <div className="min-h-dvh bg-[#FAF9F5] text-[#111111] hm-operations">
+      <div className="min-h-dvh bg-surface text-[#111111] hm-operations">
         <Sidebar onError={setError} />
         <div className="min-w-0 flex-1">
-          <header className="border-b border-outline bg-[#FAF9F5]">
+          <header className="border-b border-outline bg-surface">
             <div className="hm-console-header flex flex-wrap items-center justify-between gap-2 pl-3 pr-3 py-2 md:py-3">
               <div className="min-w-0 max-w-full lg:flex-1">
 
@@ -151,7 +156,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Readiness/>
                 {active && (
-                  <span className="hidden lg:inline-flex items-center rounded-md border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
+                  <span className="hidden lg:inline-flex items-center rounded-md border-2 border-[#111111] bg-card px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#111111]">
                     Round {active.activeRound} / {active.rounds?.length || 1}
                   </span>
                 )}
@@ -161,7 +166,7 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
                       ? 'bg-[#15803D] text-[#FFFFFF]'
                       : active?.status === 'live' || active?.status === 'draft'
                         ? 'bg-[#F15A14] text-[#111111]'
-                        : 'bg-[#FFFFFF] text-[#111111]'
+                        : 'bg-card text-[#111111]'
                   }`}
                 >
                   {active?.status === 'live' ? <Radio size={13} strokeWidth={2.4} /> : <LockKeyhole size={13} strokeWidth={2.4} />}

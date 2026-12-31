@@ -11,6 +11,7 @@ const organizerSchema = new Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, lowercase: true, unique: true },
   passwordHash: { type: String, required: true, select: false },
+  authVersion: { type: Number, default: 0 },
 }, { timestamps: true });
 export const Organizer = model('Organizer', organizerSchema);
 
@@ -51,7 +52,7 @@ router.post('/organizer/register', async (req, res) => {
   const { body } = validateRequest(req, registrationSchema);
   const organizer = await Organizer.create({ name: body.name, email: body.email, passwordHash: await bcrypt.hash(body.password, 12) });
   res.status(201).json({ success: true, data: {
-    token: signToken({ sub: organizer.id, role: 'organizer' }),
+    token: signToken({ sub: organizer.id, role: 'organizer', authVersion: organizer.authVersion ?? 0 }),
     organizer: { id: organizer.id, name: organizer.name, email: organizer.email },
   } });
 });
@@ -67,7 +68,7 @@ router.post('/organizer/login', async (req, res) => {
   const organizer = await Organizer.findOne({ email: body.email }).select('+passwordHash');
   if (!organizer || !await bcrypt.compare(body.password, organizer.passwordHash)) throw new ApiError(401, 'Invalid credentials');
   res.json({ success: true, data: {
-    token: signToken({ sub: organizer.id, role: 'organizer' }),
+    token: signToken({ sub: organizer.id, role: 'organizer', authVersion: organizer.authVersion ?? 0 }),
     organizer: { id: organizer.id, name: organizer.name, email: organizer.email },
   } });
 });

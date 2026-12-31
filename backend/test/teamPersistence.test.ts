@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { app } from '../src/index.js';
 import { signToken } from '../src/middleware/auth.js';
+import { registerOrganizer } from './registerOrganizer.js';
 import { Hackathon } from '../src/models/Hackathon.js';
 import { migrateMultiRound } from '../src/services/migrations.service.js';
 import { Team } from '../src/models/Team.js';
@@ -17,8 +18,8 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
-  const owner = new mongoose.Types.ObjectId().toString();
-  const token = signToken({ role: 'organizer', sub: owner });
+  const { token } = await registerOrganizer(base);
+  const { token: otherOwner } = await registerOrganizer(base);
   const request = async (path: string, method = 'GET', body?: unknown, contentType = 'application/json', auth = token) => {
     const response = await fetch(`${base}/api/organizer${path}`, { method, headers: { Authorization: `Bearer ${auth}`, 'Content-Type': contentType }, ...(body === undefined ? {} : { body: contentType === 'application/json' ? JSON.stringify(body) : String(body) }) });
     return { status: response.status, ...(await response.json()) };
@@ -48,7 +49,7 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
     assert.equal((await request(draft, 'POST', state)).status, 200);
     assert.equal((await request(draft)).data.value, state.value);
     assert.equal((await request(draft, 'POST', state)).status, 409);
-    assert.equal((await request(draft, 'GET', undefined, 'application/json', signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() }))).data.value, '');
+    assert.equal((await request(draft, 'GET', undefined, 'application/json', otherOwner)).data.value, '');
     assert.equal(json.status, 201);
     for (let i = 0; i < 2; i++) {
       const saved = await request(path);
@@ -58,7 +59,7 @@ test('authenticated imports persist credentials, reject duplicates atomically, a
       assert.deepEqual(saved.data[0].members, ['A', 'B', 'Alice']);
       assert.ok(!('pinHash' in saved.data[0]) && !('pinEncrypted' in saved.data[0]));
     }
-    assert.equal((await request(path, 'GET', undefined, 'application/json', signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() }))).status, 404);
+    assert.equal((await request(path, 'GET', undefined, 'application/json', otherOwner)).status, 404);
     assert.equal((await request(path, 'GET', undefined, 'application/json', signToken({ role: 'team', sub: created.data[0].id, teamId: created.data[0].id }))).status, 403);
     assert.equal((await request(`${path}/bulk`, 'POST', csv, 'text/plain')).status, 415);
     assert.equal((await request(`${path}/bulk`, 'POST', { teams: [{ name: 'Third', tableNumber: 3, leaderEmail: 'c@example.com' }, { name: 'Duplicate', tableNumber: 1, leaderEmail: 'd@example.com' }] })).status, 409);

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import mongoose from 'mongoose';
 import { app } from '../src/index.js';
 import { signToken } from '../src/middleware/auth.js';
+import { registerOrganizer } from './registerOrganizer.js';
 import { Hackathon } from '../src/models/Hackathon.js';
 import { Judge } from '../src/models/Judge.js';
 import { Team } from '../src/models/Team.js';
@@ -22,6 +23,56 @@ test('CSV and JSON import agree on BOM, CRLF, quotes, blanks and metadata', () =
   assert.equal(preview[0]?.leaderName, 'A "Leader"');
   assert.ok(!Object.hasOwn(preview[0]!, 'liveUrl'));
   assert.equal(preview[0]?.leaderEmail, 'lead@example.com');
+});
+
+test('imports reject NULs, binary headers and oversized CSV with 400', () => {
+  assert.throws(() => parseTeamImport('name\nA\0B'), { status: 400, message: /binary/ });
+  for (const magic of ['PK\x03\x04', '%PDF', '\x7fELF', 'MZ', '\x89PNG', '\uFFFDPNG']) {
+    assert.throws(() => parseTeamImport({ csv: magic + ',name\nx,Team' }), { status: 400, message: /binary/ });
+  }
+  assert.throws(() => parseTeamImport('name\n' + 'x'.repeat(1_048_576)), { status: 400, message: /1 MB/ });
+});
+
+test('HTTP body limits reject oversized CSV and scope the smaller JSON limit to /teams/import', async () => {
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/api/organizer/hackathons/' + new mongoose.Types.ObjectId() + '/teams/';
+    const body = JSON.stringify({ csv: 'x'.repeat(1_048_576) });
+    const post = async (path: string, type: string) =>
+      (await fetch(base + path, { method: 'POST', headers: { 'Content-Type': type }, body })).status;
+    assert.equal(await post('bulk', 'text/csv'), 400);
+    assert.equal(await post('bulk', 'application/csv'), 400);
+    assert.equal(await post('import', 'application/json'), 413);
+    assert.equal(await post('bulk', 'application/json'), 401); // Passed parsing and reached authentication.
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('imports bound statements, columns, record size and rows before grouping', () => {
+  const statement = 'x'.repeat(2000);
+  assert.equal(parseTeamImport('name,problemStatement\nTeam, ' + statement + ' ')[0]?.problemStatement, statement);
+  assert.throws(() => parseTeamImport('name,problemStatement\nTeam,' + statement + 'x'), { status: 400, message: /problemStatement/ });
+  const extra = Array.from({ length: 30 }, (_, i) => 'extra' + i);
+  assert.throws(() => parseTeamImport('name,' + extra.join(',') + '\nTeam' + ',x'.repeat(30)), { status: 400, message: /columns/ });
+  assert.throws(() => parseTeamImport('name,extra\nTeam,' + 'x'.repeat(16_385)), { status: 400, message: /16384/ });
+  const repeated = 'name\n' + 'Team\n'.repeat(2000);
+  assert.equal(parseTeamImport(repeated).length, 1);
+  assert.throws(() => parseTeamImport(repeated + 'Team'), { status: 400, message: /rows/ });
+  assert.throws(() => parseTeamImport({ rows: Array(2001).fill({ name: 'Team' }) }), { status: 400, message: /rows/ });
+});
+
+test('formula prefixes are neutralized in mapped text and individual member names', () => {
+  const formula = "=CMD|' /C calc'!A0";
+  assert.equal(parseTeamImport('name\n' + formula)[0]?.name, "'" + formula);
+  const [team] = parseTeamImport([{ name: 'Team', room: '-12', leaderName: '@Lead', projectTitle: '\t+Title',
+    problemStatement: '\r=Text', track: '-Track', members: 'Sam; =Member; -123-456-7890' }]);
+  assert.deepEqual(team, { name: 'Team', tableNumber: '-12', leaderEmail: '', leaderName: "'@Lead",
+    projectTitle: "'+Title", problemStatement: "'=Text", track: "'-Track", members: ['Sam', "'=Member", '-123-456-7890', "'@Lead"] });
+  assert.equal(parseTeamImport('name,tableNumber\nTeam,=1+2')[0]?.tableNumber, "'=1+2");
 });
 
 test('member columns merge across CSV formats and include the leader once', () => {
@@ -68,9 +119,8 @@ test('CSV statements survive MongoDB storage and all roster, bundle, leaderboard
     await once(server, 'listening');
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    const owner = new mongoose.Types.ObjectId();
+    const { id: owner, token: organizer } = await registerOrganizer('http://127.0.0.1:' + address.port);
     const event = await Hackathon.create({ name: 'Roster', organizerId: owner, date: new Date(), status: 'live', rubric: [{ id: 'demo', label: 'Demo', maxScore: 100 }] });
-    const organizer = signToken({ role: 'organizer', sub: owner.toString() });
     const staff = await Judge.create({ hackathonId: event._id, name: 'Judge', email: 'judge@example.org', pinHash: 'hash', verified: true });
     const judge = signToken({ role: 'judge', sub: staff.id, hackathonId: event.id });
     const path = `/api/organizer/hackathons/${event.id}`;

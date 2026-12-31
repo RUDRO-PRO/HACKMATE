@@ -13,27 +13,45 @@ import { Judge } from '../models/Judge.js';
 import { Evaluation } from '../models/Evaluation.js';
 import { MentorNote } from '../models/MentorNote.js';
 import { roundsInput, prepareRounds, getRounds, legacyRubric } from '../services/rounds.service.js';
-import { staffRole } from '../services/staffAuth.service.js';
+import { staffPinTag, staffRole } from '../services/staffAuth.service.js';
 import { groupBy } from '../services/eventContext.service.js';
 import { emailEnabled, emailStaffInvitation } from '../services/email.service.js';
 
+type StaffPass = InstanceType<typeof Judge>;
+
+function pinHistory(staff: StaffPass) {
+  const history = new Set(staff.issuedPinTags);
+  // Include the current PIN on passes issued before history was tracked.
+  const current = revealPin(staff.pinEncrypted);
+  if (current) history.add(staffPinTag(staff.id, current));
+  return history;
+}
+
 // The event write lock serializes allocation, including concurrent resets.
-async function freshPin(eventId: string, session: mongoose.ClientSession, priorId?: string) {
+async function freshPin(eventId: string, session: mongoose.ClientSession, staff: StaffPass) {
   const passes = await Judge.find({ hackathonId: eventId, $or: [
-    { verified: true, revokedAt: null }, ...(priorId ? [{ _id: priorId }] : []),
+    { verified: true, revokedAt: null }, { _id: staff.id },
   ] }).select('+pinHash +pinEncrypted').session(session);
   const used = new Set<string>();
-  const legacy: string[] = [];
+  const history = pinHistory(staff);
+  const hashes: string[] = [];
   for (const pass of passes) {
     const pin = revealPin(pass.pinEncrypted);
     if (pin) used.add(pin);
-    else if (pass.pinHash) legacy.push(pass.pinHash);
+    if (pass.pinHash && (!pin || pass.id === staff.id)) hashes.push(pass.pinHash);
   }
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (;;) {
     const pin = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
-    if (used.has(pin)) continue;
-    if (!(await Promise.all(legacy.map(hash => bcrypt.compare(pin, hash)))).some(Boolean)) return pin;
+    const tag = staffPinTag(staff.id, pin);
+    if (used.has(pin) || history.has(tag)) continue;
+    if ((await Promise.all(hashes.map(hash => bcrypt.compare(pin, hash)))).some(Boolean)) continue;
+    history.add(tag);
+    const credentials = {
+      pinHash: await bcrypt.hash(pin, 12), pinEncrypted: protectPin(pin),
+      issuedPinTags: [...history], checkedInAt: null,
+    };
+    return { pin, credentials };
   }
 }
 function protectPin(pin: string) {
@@ -95,13 +113,13 @@ router.post(['/hackathons/:id/staff', '/hackathons/:id/judges'], async (req, res
       body.assignedCriteria.some(id => !selected.some(r => r.criteria.some(c => c.id === id))) ||
       selected.some(r => !r.criteria.some(c => body.assignedCriteria.includes(c.id)))))
       throw new ApiError(400, 'Select at least one valid criterion in each assigned round.');
-    const existing = body.email ? await Judge.findOne({ hackathonId: params.id, email: body.email, role: body.role }).session(session) : null;
+    const existing = body.email ? await Judge.findOne({ hackathonId: params.id, email: body.email, role: body.role }).select('+issuedPinTags +pinEncrypted').session(session) : null;
     if (existing && existing.verified && !existing.revokedAt) throw new ApiError(409, 'This email already has an active invitation for that role');
-    pin = await freshPin(params.id, session, existing?.id);
-    const pinHash=await bcrypt.hash(pin,12);
-    if(existing)existing.authVersion=(existing.authVersion??0)+1;
     const staff = existing ?? new Judge({ hackathonId: params.id });
-    staff.set({ ...body, pinHash, pinEncrypted: protectPin(pin), checkedInAt: null, verified: true, revokedAt: null });
+    const fresh = await freshPin(params.id, session, staff);
+    pin = fresh.pin;
+    if (existing) staff.authVersion = (staff.authVersion ?? 0) + 1;
+    staff.set({ ...body, ...fresh.credentials, verified: true, revokedAt: null });
     await staff.save({ session });
     return { staff, event };
   });
@@ -182,15 +200,16 @@ for (const reset of [true, false]) {
     const replacement = await withTransaction(async session => {
       const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub }, { $inc: { revision: 1 } }, { session });
       if (!event) throw new ApiError(404, 'Hackathon not found');
-      const staff = await Judge.findOne({ _id: params.staffId, hackathonId: params.id, revokedAt: null }).session(session);
+      const staff = await Judge.findOne({ _id: params.staffId, hackathonId: params.id, revokedAt: null }).select('+issuedPinTags +pinEncrypted').session(session);
       if (!staff || staff.name !== body.confirmation) throw new ApiError(400, 'Enter the exact staff name.');
-      const pin = reset ? await freshPin(params.id, session, staff.id) : '';
-      const change = reset ? { pinHash: await bcrypt.hash(pin, 12), pinEncrypted: protectPin(pin), checkedInAt: null }
-        : { verified: false, revokedAt: new Date(), pinEncrypted: null };
+      const fresh = reset ? await freshPin(params.id, session, staff) : null;
+      const change = fresh?.credentials ?? {
+        verified: false, revokedAt: new Date(), pinEncrypted: null, issuedPinTags: [...pinHistory(staff)],
+      };
       await staff.updateOne({ $set: change, $inc: { authVersion: 1 } }, { session });
       await mongoose.connection.collection('rosterAudit').insertOne({ eventId: params.id, actor: req.auth!.sub,
         staffId: staff.id, action: reset ? 'reset-staff-pin' : 'revoke', at: new Date() }, { session });
-      return pin || null;
+      return fresh?.pin ?? null;
     });
     res.json({ success: true, data: { id: params.staffId, revoked: !reset, pin: replacement } });
   });

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Suspense,
@@ -26,6 +27,7 @@ import {
   UserCheck,
   Zap,
 } from 'lucide-react';
+import HackMateLoader from '@/components/HackMateLoader';
 import SecretInput from '@/components/SecretInput';
 import {
   API_BASE,
@@ -143,9 +145,12 @@ function OrganizerForm() {
   const [busy, setBusy] = useState(false);
   const [coldStart, setColdStart] = useState(false);
   const [error, setError] = useState('');
+  const [redirecting, setRedirecting] = useState(false);
 
-  useEffect(() => {
-    if (readSession()) router.replace('/organizer/setup');
+  useLayoutEffect(() => {
+    if (!readSession()) return;
+    setRedirecting(true);
+    router.replace('/organizer/setup');
   }, [router]);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -177,6 +182,7 @@ function OrganizerForm() {
         },
       });
       storeSession(data);
+      setRedirecting(true);
       router.replace('/organizer/setup');
     } catch (reason) {
       setError(
@@ -190,6 +196,10 @@ function OrganizerForm() {
       setBusy(false);
       setColdStart(false);
     }
+  }
+
+  if (redirecting) {
+    return createPortal(<HackMateLoader variant="fullscreen" statusText="LOADING ORGANIZER CONSOLE..." />, document.body);
   }
 
   return (
@@ -212,7 +222,7 @@ function OrganizerForm() {
               setError('');
             }}
             aria-pressed={register === value}
-            className={`relative z-10 rounded-full py-2.5 text-sm transition-colors ${register === value ? 'font-bold text-[#111111]' : 'font-semibold text-[#FAF9F5]/85 hover:text-[#F15A14]'}`}
+            className={`relative z-10 rounded-full py-2.5 text-sm transition-colors ${register === value ? 'font-bold text-[#111111]' : 'font-semibold text-surface/85 hover:text-[#F15A14]'}`}
           >
             {value ? 'Create account' : 'Sign in'}
           </button>
@@ -275,9 +285,7 @@ function OrganizerForm() {
           </p>
         )}
         {coldStart && busy && (
-          <span className="sr-only" role="status">
-            Still connecting…
-          </span>
+          createPortal(<HackMateLoader variant="fullscreen" statusText="WAKING LIVE SERVER · ALMOST READY..." />, document.body)
         )}
         {error && (
           <p role="alert" className="error">
@@ -739,7 +747,7 @@ function TeamForm({ readInitialCode }: { readInitialCode: boolean }) {
 
   return (
     <>
-      <span className="mb-5 grid size-11 place-items-center rounded-full border border-outline-strong bg-white text-black shadow-nav">
+      <span className="mb-5 grid size-11 place-items-center rounded-full border border-outline-strong bg-card text-black shadow-nav">
         <LockKeyhole size={20} />
       </span>
       <h2 className="page-title text-[#111111]">Private Scorecard</h2>
@@ -761,7 +769,7 @@ function TeamForm({ readInitialCode }: { readInitialCode: boolean }) {
             value={teamCode}
             onChange={(e) => setTeamCode((prev) => formatTeamIdInput(e.target.value, prev))}
             placeholder="CONV-DE5E098A-T01"
-            className="w-full rounded-lg border-2 border-[#111111] bg-[#FFFFFF] font-mono text-base font-bold uppercase tracking-[0.1em] text-[#111111] placeholder:font-medium placeholder:tracking-[0.06em] placeholder:text-[#57534E]/60 focus:shadow-[3px_3px_0px_#F15A14] focus:outline-none"
+            className="w-full rounded-lg border-2 border-[#111111] bg-card font-mono text-base font-bold uppercase tracking-[0.1em] text-[#111111] placeholder:font-medium placeholder:tracking-[0.06em] placeholder:text-[#57534E]/60 focus:shadow-[3px_3px_0px_#F15A14] focus:outline-none"
           />
         </label>
         <SecretInput
@@ -988,7 +996,7 @@ export default function UnifiedLoginView({ initialRole }: { initialRole: LoginRo
         <div className="flex items-center justify-between gap-2 border-b-2 border-[#111111] bg-[#F15A14] px-3 py-2 text-[#111111] lg:hidden">
           <Link
             href="/"
-            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border-2 border-[#111111] bg-[#FAF9F5] px-2.5 font-sans text-[11px] font-extrabold uppercase tracking-tight text-[#111111]"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border-2 border-[#111111] bg-raised px-2.5 font-sans text-[11px] font-extrabold uppercase tracking-tight text-[#111111]"
           >
             <span aria-hidden="true">←</span>
             HackMate
@@ -996,7 +1004,7 @@ export default function UnifiedLoginView({ initialRole }: { initialRole: LoginRo
           <span className="truncate font-sans text-[11px] font-extrabold uppercase tracking-[0.04em] text-[#111111]">
             Live Venue Pass · {activeMeta.label}
           </span>
-          <span className="shrink-0 rounded border border-[#111111] bg-[#111111] px-2 py-0.5 font-sans text-[10px] font-bold uppercase text-[#FAF9F5]">
+          <span className="shrink-0 rounded border border-[#111111] bg-[#111111] px-2 py-0.5 font-sans text-[10px] font-bold uppercase text-surface">
             Offline OK
           </span>
         </div>
@@ -1004,7 +1012,7 @@ export default function UnifiedLoginView({ initialRole }: { initialRole: LoginRo
           <Link
             href="/"
             aria-label="Back to HackMate home"
-            className="live-btn flex h-full shrink-0 items-center gap-1.5 border-r-2 border-[#111111] bg-[#F15A14] px-3.5 font-mono text-xs font-extrabold tracking-[0.06em] text-[#111111] transition-colors hover:bg-[#FAF9F5]"
+            className="live-btn flex h-full shrink-0 items-center gap-1.5 border-r-2 border-[#111111] bg-[#F15A14] px-3.5 font-mono text-xs font-extrabold tracking-[0.06em] text-[#111111] transition-colors hover:bg-surface"
           >
             <span aria-hidden="true">←</span>
             <span
@@ -1019,7 +1027,7 @@ export default function UnifiedLoginView({ initialRole }: { initialRole: LoginRo
                 <div
                   key={copy}
                   aria-hidden={copy === 1 ? 'true' : undefined}
-                  className="flex shrink-0 items-center whitespace-nowrap font-mono text-xs font-extrabold tracking-[0.09em] text-[#FAF9F5]"
+                  className="flex shrink-0 items-center whitespace-nowrap font-mono text-xs font-extrabold tracking-[0.09em] text-surface"
                 >
                   {TICKER_HEADLINES.map((headline, idx) => (
                     <span key={`${copy}-${headline.id}`} className="inline-flex items-center">

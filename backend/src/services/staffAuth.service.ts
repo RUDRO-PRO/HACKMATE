@@ -1,10 +1,17 @@
 import type { RequestHandler } from 'express';
+import { createHmac } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { ApiError, email, objectId, signToken, validateRequest } from '../middleware/auth.js';
+import { ApiError, email, jwtSecret, objectId, signToken, validateRequest } from '../middleware/auth.js';
 import { Hackathon } from '../models/Hackathon.js';
 import { Judge } from '../models/Judge.js';
 import { groupBy } from './eventContext.service.js';
+
+// These per-pass tags only prevent reissue. Only pinHash can authenticate a PIN.
+export function staffPinTag(staffId: string, pin: string): string {
+  return createHmac('sha256', process.env.TEAM_CREDENTIALS_KEY ?? jwtSecret())
+    .update('hackmate/staff-pin-history/v1/' + staffId + '/' + pin).digest('base64');
+}
 
 export const staffRole = z.string().trim().toLowerCase().pipe(z.enum(['judge', 'mentor']));
 // Pass-only invitations use the staff record ID as a public identifier. The PIN stays private.
@@ -40,7 +47,12 @@ export const loginStaff: RequestHandler = async (req, res) => {
       $expr:{$eq:[{$ifNull:['$authVersion',0]},staff.authVersion??0]}},
     {$set:{checkedInAt:staff.checkedInAt??new Date()}}, {new:true});
   if(!current) throw new ApiError(401,'Invalid credentials');
-  const role = staff.role ?? 'judge';
-  const data = { authVersion:staff.authVersion??0, id: staff.id, hackathonId: body.hackathonId, name: staff.name, email: staff.email, role, verified: true };
-  res.json({ success: true, data: { token: signToken({ sub: staff.id, judgeId: staff.id, staffVersion: staff.authVersion ?? 0, hackathonId: body.hackathonId, role, name: staff.name, ...(staff.email ? { email: staff.email } : {}) }), judge: data, staff: data } });
+  const role = current.role ?? 'judge';
+  const authVersion = current.authVersion ?? 0;
+  const data = { authVersion, id: current.id, hackathonId: body.hackathonId, name: current.name, email: current.email, role, verified: true };
+  const token = signToken({
+    sub: current.id, judgeId: current.id, staffVersion: authVersion, hackathonId: body.hackathonId,
+    role, name: current.name, ...(current.email ? { email: current.email } : {}),
+  });
+  res.json({ success: true, data: { token, judge: data, staff: data } });
 };

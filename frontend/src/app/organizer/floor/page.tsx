@@ -4,7 +4,7 @@ import { Skeleton } from '@/components/Skeleton';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpDown, Copy, Eye, EyeOff, Printer, Search } from 'lucide-react';
-import { api, ApiError, cached, type Overview, type StaffMember, type LeaderboardResponse, type OrganizerEvaluation, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
+import { api, API_BASE, ApiError, cached, type Overview, type StaffMember, type LeaderboardResponse, type OrganizerEvaluation, copyText, eventPath, messageOf, useConsole, type Hackathon } from '@/lib/api';
 import { useDebouncedValue } from '@/lib/organizerState';
 import { Modal } from '@/components/ConfirmationDialog';
 import styles from './floor.module.css';
@@ -24,7 +24,7 @@ type Snapshot = {
 const list = <T,>(rows: T[] | null | undefined): T[] => Array.isArray(rows) ? rows.filter(Boolean) : [];
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const numbers = 'font-sans tabular-nums font-bold';
-const panel = 'min-w-0 rounded-xl border-2 border-[#111111] bg-white shadow-[3px_3px_0_#111111]';
+const panel = 'min-w-0 rounded-xl border-2 border-[#111111] bg-card shadow-[3px_3px_0_#111111]';
 const labels = ['All', 'Waiting', 'In Progress', 'Done'];
 const status = [
   { dot: '#A8A29E', ink: '#57534E', name: 'Waiting' },
@@ -54,7 +54,7 @@ const Tile = memo(function Tile({ table, target, inspect, now }: { table: Table;
   const count = table.judges.length;
   const done = count >= target;
   const state = status[done ? 2 : count ? 1 : 0];
-  return <button onClick={inspect} className={'relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border-2 border-[#111111] p-2.5 pl-3.5 text-left shadow-[2px_2px_0px_#111111] touch-manipulation transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none sm:gap-3 sm:p-3 sm:pl-4 ' + (done ? 'bg-[#F0FDF4]' : 'bg-white')}>
+  return <button onClick={inspect} className={'relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border-2 border-[#111111] p-2.5 pl-3.5 text-left shadow-[2px_2px_0px_#111111] touch-manipulation transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none sm:gap-3 sm:p-3 sm:pl-4 ' + (done ? 'bg-[#F0FDF4]' : 'bg-card')}>
     <span className="absolute inset-y-0 left-0" style={{ width: count ? 4 : 3, background: count ? state.dot : '#D6D3D1' }}/>
     {table.changedAt && <span key={table.changedAt} className={styles.highlight} aria-hidden/>}
     <span className="flex w-full flex-wrap items-center justify-between gap-1">
@@ -167,11 +167,13 @@ function useFloor(active: Hackathon, person: string) {
   const legacyUntil = useRef(0);
   const lastSigRef = useRef('');
   const loading = useRef<AbortController | null>(null);
+  const queuedRefresh = useRef(false);
   const current = useRef({ active, commitEvent });
   current.current = { active, commitEvent };
   const id = active.id;
-  const refresh = useCallback(async () => {
-    if (document.hidden || loading.current || switching) return;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (document.hidden || switching) return;
+    if (loading.current) { queuedRefresh.current = true; return; }
     const controller = new AbortController();
     loading.current = controller;
     try {
@@ -209,12 +211,18 @@ function useFloor(active: Hackathon, person: string) {
     } catch (e) {
       if (!controller.signal.aborted) fail(messageOf(e));
     } finally {
-      if (loading.current === controller) loading.current = null;
+      if (loading.current === controller) {
+        loading.current = null;
+        if (queuedRefresh.current) {
+          queuedRefresh.current = false;
+          void refresh();
+        }
+      }
     }
   }, [id, person, switching]);
 
   useEffect(() => {
-    const cancel = () => { loading.current?.abort(); loading.current = null; };
+    const cancel = () => { queuedRefresh.current = false; loading.current?.abort(); loading.current = null; };
     const resume = () => { if (document.hidden) cancel(); else void refresh(); };
     const manual = (e: Event) => {
       cancel();
@@ -222,13 +230,41 @@ function useFloor(active: Hackathon, person: string) {
       if (e instanceof CustomEvent && Array.isArray(e.detail)) e.detail.push(job);
     };
     void refresh();
-    const timer = setInterval(refresh, 3000);
+    const poll = () => { if (!loading.current) void refresh(); };
+    let timer = setInterval(poll, 3000);
+    const connection = new AbortController();
+    let stream: EventSource | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function connect() {
+      try {
+        const path = eventPath(id) + '/floor/stream';
+        const { token } = await api<{ token: string }>(path + '-token', { signal: connection.signal, retries: 0 });
+        if (connection.signal.aborted) return;
+        stream = new EventSource(API_BASE + path + '?token=' + encodeURIComponent(token));
+        stream.onopen = () => {
+          clearInterval(timer);
+          timer = setInterval(poll, 8000);
+          void refresh();
+        };
+        stream.onmessage = () => void refresh();
+        stream.onerror = () => {
+          stream?.close();
+          clearInterval(timer);
+          timer = setInterval(poll, 3000);
+          retry = setTimeout(connect, 5000);
+        };
+      } catch (error) {
+        if (!connection.signal.aborted && !(error instanceof ApiError && error.status === 404)) {
+          retry = setTimeout(connect, 15_000);
+        }
+      }
+    }
+    if (typeof EventSource !== 'undefined') void connect();
     let channel: BroadcastChannel | undefined;
     try {
       channel = new BroadcastChannel('hackmate-floor-sync');
       channel.onmessage = ({ data }) => {
         if (data?.hackathonId !== id || data.roundNumber !== active.activeRound || document.hidden) return;
-        cancel();
         void refresh();
       };
     } catch { /* Polling remains available in restricted browser contexts. */ }
@@ -237,6 +273,9 @@ function useFloor(active: Hackathon, person: string) {
     window.addEventListener('hm-refresh', manual);
     return () => {
       cancel();
+      connection.abort();
+      stream?.close();
+      clearTimeout(retry);
       channel?.close();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', resume);
@@ -385,7 +424,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
     {!data ? !error && <Skeleton label="Loading tables" variant="cards"/> :
     <div className="grid items-start gap-4 text-[#111111] md:gap-5 lg:grid-cols-[minmax(0,1fr)_296px]">
       {/* Mobile Pane Toggle (md:hidden) */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-1 shadow-[2px_2px_0px_#111111] md:hidden" role="tablist" aria-label="Floor view">
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border-2 border-[#111111] bg-card p-1 shadow-[2px_2px_0px_#111111] md:hidden" role="tablist" aria-label="Floor view">
         <button
           type="button"
           role="tab"
@@ -418,7 +457,7 @@ function LiveFloor({ active }: { active: Hackathon }) {
             </select> : <strong className={numbers + ' text-sm'}>Round {active.activeRound}</strong>}
             <div className="flex flex-1 flex-wrap items-center gap-3">
               <strong className={numbers + ' whitespace-nowrap text-xs'}>{completed} / {tables.length} tables done ({percent}%)</strong>
-              <div role="progressbar" aria-label="Tables done" aria-valuenow={percent} className="h-2.5 min-w-20 flex-1 overflow-hidden rounded-full border border-[#111111] bg-[#FAF9F5]">
+              <div role="progressbar" aria-label="Tables done" aria-valuenow={percent} className="h-2.5 min-w-20 flex-1 overflow-hidden rounded-full border border-[#111111] bg-raised">
                 <div className="h-full bg-[#15803D]" style={{ width: percent + '%' }}/>
               </div>
             </div>

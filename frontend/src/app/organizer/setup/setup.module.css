@@ -3,7 +3,7 @@ header:has(:global(.hm-console-header)):has(~ main .workspace) { display: none; 
 main:has(> .workspace) { padding: 0; max-width: none; }
 .workspace {
   color: #111111;
-  background: #FAF9F5;
+  background: var(--bg);
   --line: 2px solid #111111;
   --small-shadow: 2px 2px 0 #111111;
   --card-shadow: 4px 4px 0 #111111;
@@ -13,7 +13,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   font-variant-numeric: tabular-nums;
 }
 .card, .upload, .menu {
-  background: #FFFFFF;
+  background: var(--bg-surface);
   border: var(--line);
   border-radius: 12px;
   box-shadow: var(--card-shadow);
@@ -27,7 +27,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   border-radius: 7px;
   padding: 6px 9px;
   min-height: 32px;
-  background-color: #FFFFFF;
+  background-color: var(--bg-surface);
   color: #111111;
   box-shadow: var(--small-shadow);
   font-size: 12px;
@@ -61,7 +61,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   gap: 5px;
   justify-content: space-between;
   align-items: center;
-  background: #FAF9F5;
+  background: var(--bg-paper);
   border: var(--line);
   border-radius: 8px;
   padding: 6px 6px 6px 9px;
@@ -72,13 +72,13 @@ main:has(> .workspace) { padding: 0; max-width: none; }
 .workspace .round { display: block; padding-right: 28px; text-overflow: ellipsis; }
 .live { background: #15803D; color: #FFFFFF; text-transform: uppercase; letter-spacing: .02em; }
 .live:hover:not(:disabled) { background: #11652F; }
-.upload { padding: 20px; text-align: center; background: #FAF9F5; border-style: dashed; box-shadow: none; }
+.upload { padding: 20px; text-align: center; background: var(--bg-paper); border-style: dashed; box-shadow: none; }
 .upload[data-drag=true] { border-color: #F15A14; background: #FFF3EC; }
 .upload .button { padding-inline: 24px; }
 .workspace input.search {
   width: 100%;
   min-height: 36px;
-  background: #FFFFFF;
+  background: var(--bg-surface);
   border: var(--line);
   border-radius: 8px;
   padding: 7px 10px 7px 35px;
@@ -92,7 +92,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   table-layout: fixed;
   border-collapse: collapse;
   color: #111111;
-  background: #FFFFFF;
+  background: var(--bg-surface);
 }
 .table th:first-child { width: 25%; }
 .table th:nth-child(3) { width: 74px; }
@@ -110,7 +110,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
 .workspace .table :is(td,th):first-child { padding-left: 18px; }
 .workspace .table :is(td,th):nth-child(3) { text-align: center; }
 .workspace .table th {
-  background: #FAF9F5;
+  background: var(--bg-paper);
   color: #57534E;
   font-size: 12px;
   font-weight: 700;
@@ -118,7 +118,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   text-transform: uppercase;
   white-space: nowrap;
 }
-.table tbody tr:hover { background: rgb(250 249 245 / 70%); }
+.table tbody tr:hover { background: color-mix(in srgb, var(--bg) 70%, transparent); }
 .table td:nth-child(2) { overflow-wrap: anywhere; }
 .tableTag {
   max-width: 48%;
@@ -153,7 +153,7 @@ main:has(> .workspace) { padding: 0; max-width: none; }
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  background: #FAF9F5;
+  background: var(--bg-paper);
   padding: 16px;
   border-top: var(--line);
   font-size: 11px;
@@ -209,14 +209,14 @@ body:has(.workspace) > :global(.fixed):has(> [role="dialog"]) { z-index: 1000; }
   line-height: 1.45;
 }
 .csvTable :is(th,td) { padding: 9px 10px; text-align: left; overflow-wrap: anywhere; }
-.csvTable th { background: #FAF9F5; font: 700 11px "IBM Plex Mono", monospace; text-transform: uppercase; }
+.csvTable th { background: var(--bg-paper); font: 700 11px "IBM Plex Mono", monospace; text-transform: uppercase; }
 .csvTable td { border-top: 1px solid rgb(17 17 17 / 15%); }
 .csvTable th:first-child { width: 16%; }
 .csvTable th:nth-child(2) { width: 27%; }
 .csvTable th:nth-child(3) { width: 68px; }
-.csvMapping { border: 2px solid #111111; background: #FAF9F5; border-radius: 10px; padding: 12px; font-size: 12px; font-weight: 700; }
+.csvMapping { border: 2px solid #111111; background: var(--bg-paper); border-radius: 10px; padding: 12px; font-size: 12px; font-weight: 700; }
 .csvMapping summary { cursor: pointer; font-size: 13px; }
-.csvMapping select { display: block; width: 100%; margin-top: 4px; border: 2px solid #111111; background-color: #FFFFFF; padding: 7px 30px 7px 8px; border-radius: 7px; font-size: 12px; }
+.csvMapping select { display: block; width: 100%; margin-top: 4px; border: 2px solid #111111; background-color: var(--bg-surface); padding: 7px 30px 7px 8px; border-radius: 7px; font-size: 12px; }
 @media (max-width: 767px) {
   .workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   .workspace .button, .idBox button, .filter, .live, .workspace .round { min-height: 44px; }

@@ -15,6 +15,7 @@ import { discoverStaff, loginStaff } from '../services/staffAuth.service.js';
 import { limitAuth } from './auth.routes.js';
 import { getRounds, legacyRubric } from '../services/rounds.service.js';
 import { evaluationTotal } from '../services/scoring.service.js';
+import { publishFloorUpdate } from '../services/floorEvents.js';
 import { MentorNote } from '../models/MentorNote.js';
 import { Evaluation } from '../models/Evaluation.js';
 
@@ -166,7 +167,7 @@ router.post('/evaluations/sync', async (req, res) => {
     const previous = latest.get(`${evaluation.roundNumber}:${evaluation.teamId}`);
     if (!previous || previous.clientUpdatedAt < evaluation.clientUpdatedAt) latest.set(`${evaluation.roundNumber}:${evaluation.teamId}`, evaluation);
   }
-  const result = await withTransaction(async (session) => {
+  const { result, updatedRound } = await withTransaction(async (session) => {
     const hackathon = await Hackathon.findOneAndUpdate(
       { _id: hackathonId, status: 'live' }, { $inc: { revision: 1 } }, { session },
     );
@@ -227,13 +228,16 @@ router.post('/evaluations/sync', async (req, res) => {
       await mongoose.connection.collection<(typeof history)[number]>('scoreHistory').insertMany(history, { session });
       await Evaluation.bulkWrite(writes, { session });
     }
-    return submissions.map((entry) => {
+    const result = submissions.map((entry) => {
       const saved = timestamps.get(entry.teamId);
       const ignored = saved && saved > entry.clientUpdatedAt;
       return { teamId: entry.teamId, roundNumber: entry.roundNumber, clientUpdatedAt: (ignored ? saved : entry.clientUpdatedAt).toISOString(),
         status: ignored ? 'ignored' : 'synced' };
     });
+    // A sync only accepts submissions for the active round.
+    return { result, updatedRound: writes.length ? round.roundNumber : null };
   });
+  if (updatedRound !== null) publishFloorUpdate(hackathonId, updatedRound);
   res.json({ success: true, data: result });
 });
 

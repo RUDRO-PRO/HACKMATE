@@ -141,7 +141,7 @@ export default function Readiness() {
             aria-modal="true"
             aria-label="Quick-Start Guide"
             tabIndex={-1}
-            className="h-dvh w-[min(94vw,26rem)] overflow-y-auto border-l-2 border-[#111111] bg-[#FFFFFF] p-5 text-[#111111] shadow-[-6px_0_0_#111111] outline-none"
+            className="h-dvh w-[min(94vw,26rem)] overflow-y-auto border-l-2 border-[#111111] bg-card p-5 text-[#111111] shadow-[-6px_0_0_#111111] outline-none"
           >
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 className="font-display text-xl">Quick-Start Guide</h2>

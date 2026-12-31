@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import mongoose from 'mongoose';
 import { app } from '../src/index.js';
 import { signToken } from '../src/middleware/auth.js';
+import { registerOrganizer } from './registerOrganizer.js';
 import { migrateMultiRound } from '../src/services/migrations.service.js';
 import { Hackathon } from '../src/models/Hackathon.js';
 import { Team } from '../src/models/Team.js';
@@ -29,8 +30,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
   assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
 
-  const ownerId = new mongoose.Types.ObjectId().toString();
-  const owner = signToken({ role: 'organizer', sub: ownerId });
+  const { token: owner } = await registerOrganizer(base);
 
   const req = async (path: string, method = 'GET', body?: unknown, token = owner, contentType = 'application/json', confirm = false) => {
     const response = await fetch(base + path, {

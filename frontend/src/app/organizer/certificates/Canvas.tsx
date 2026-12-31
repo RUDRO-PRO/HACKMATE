@@ -78,7 +78,7 @@ export function Canvas({
       <button className="rounded-md border-2 border-[#111111] px-2 py-1" onClick={()=>setClean(!clean)}>{clean?'Edit fields':'Preview'}</button>
     </div>
     <div role="region" aria-label="Certificate canvas" tabIndex={0}
-      className="max-h-[70vh] overflow-auto bg-[#FAF9F5] p-4 sm:p-7"
+      className="max-h-[70vh] overflow-auto bg-surface p-4 sm:p-7"
       style={{backgroundImage:'url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%221%22 fill=%22%23D6D3D1%22/%3E%3C/svg%3E")'}}>
       <div ref={stage} className="relative mx-auto select-none bg-white shadow-[0_0_0_1px_#111111,4px_4px_0_#111111]"
         style={{ aspectRatio:template.width+'/'+template.height,width:zoom ? template.width*zoom/100 : '100%',

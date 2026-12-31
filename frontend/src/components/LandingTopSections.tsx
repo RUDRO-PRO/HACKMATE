@@ -233,7 +233,7 @@ export function HeroBenefitBar() {
           {BENEFIT_ITEMS.map(({ Icon, label }) => (
             <div
               key={label}
-              className="group flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] px-2.5 py-3 text-center shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#fff1e4] sm:justify-start sm:rounded-none sm:border-0 sm:px-4 sm:py-3.5 sm:shadow-none"
+              className="group flex items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-card px-2.5 py-3 text-center shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#fff1e4] sm:justify-start sm:rounded-none sm:border-0 sm:px-4 sm:py-3.5 sm:shadow-none"
             >
               <span className="grid size-7 shrink-0 place-items-center rounded-md border-2 border-[#111111] bg-[#F15A14] text-[#111111] transition-transform duration-150 group-hover:scale-105">
                 <Icon size={14} strokeWidth={2.4} aria-hidden="true" />

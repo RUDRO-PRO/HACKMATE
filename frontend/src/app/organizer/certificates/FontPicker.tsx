@@ -108,7 +108,7 @@ export function FontPicker({
             aria-modal="true"
             aria-label="Choose a typeface"
             ref={dialog}
-            className="w-full max-w-lg rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] p-4 text-[#111111] shadow-[8px_8px_0px_#111111]"
+            className="w-full max-w-lg rounded-2xl border-2 border-[#111111] bg-card p-4 text-[#111111] shadow-[8px_8px_0px_#111111]"
           >
             <div className="mb-3 flex items-center justify-between">
               <strong className="font-extrabold text-[#111111]">Typeface</strong>

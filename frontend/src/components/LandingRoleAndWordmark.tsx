@@ -125,7 +125,7 @@ export function BuiltForEveryRoleSection() {
   return (
     <section
       id="features"
-      className="border-t-2 border-[#111111] bg-[#FAF9F5] py-16 text-[#111111]"
+      className="border-t-2 border-[#111111] py-16 text-[#111111]"
     >
       <div className="mx-auto max-w-5xl px-6 sm:px-8">
         <ScrollReveal>
@@ -153,7 +153,7 @@ export function BuiltForEveryRoleSection() {
                     className={`min-h-[44px] shrink-0 snap-start whitespace-nowrap rounded-lg border-2 border-[#111111] px-4 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none lg:shadow-[3px_3px_0px_#111111] ${
                       active
                         ? 'bg-[#F15A14] text-[#111111]'
-                        : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
+                        : 'bg-card text-[#111111] hover:bg-[#111111] hover:text-surface'
                     }`}
                   >
                     {role.label}
@@ -165,7 +165,7 @@ export function BuiltForEveryRoleSection() {
         </ScrollReveal>
 
         <ScrollReveal delay={60} className="mt-8">
-          <div className="overflow-hidden rounded-2xl border-2 border-[#111111] bg-[#FFFFFF] shadow-[6px_6px_0px_#111111]">
+          <div className="overflow-hidden rounded-2xl border-2 border-[#111111] bg-card shadow-[6px_6px_0px_#111111]">
             <div
               key={activeRole.key}
               role="tabpanel"
@@ -204,7 +204,7 @@ export function BuiltForEveryRoleSection() {
                 <div className="mt-7">
                   <Link
                     href={activeRole.ctaHref}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border-2 border-[#111111] bg-[#111111] px-5 py-2.5 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-[#FAF9F5] shadow-[3px_3px_0px_#F15A14] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111]"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border-2 border-[#111111] bg-[#111111] px-5 py-2.5 font-mono text-xs font-extrabold uppercase tracking-[0.06em] text-surface shadow-[3px_3px_0px_#F15A14] transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0px_#111111]"
                   >
                     {activeRole.ctaLabel}
                     <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
@@ -213,9 +213,9 @@ export function BuiltForEveryRoleSection() {
               </div>
 
               {/* Right Interactive Mini-Widget */}
-              <div className="flex flex-col justify-center border-t-2 border-[#111111] bg-[#FAF9F5] p-6 sm:p-8 md:border-l-2 md:border-t-0">
+              <div className="flex flex-col justify-center border-t-2 border-[#111111] bg-raised p-6 sm:p-8 md:border-l-2 md:border-t-0">
                 {activeRole.key === 'organizers' && (
-                  <div className="rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-5 shadow-[4px_4px_0px_#111111]">
+                  <div className="rounded-xl border-2 border-[#111111] bg-card p-5 shadow-[4px_4px_0px_#111111]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#57534E]">
                         Floor Coverage
@@ -223,21 +223,21 @@ export function BuiltForEveryRoleSection() {
                       <span
                         className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-black uppercase ${
                           coverage.covered === coverage.total
-                            ? 'bg-[#15803D] text-[#FAF9F5]'
+                            ? 'bg-[#15803D] text-surface'
                             : 'bg-[#fff1e4] text-[#111111]'
                         }`}
                       >
                         <span
                           aria-hidden="true"
                           className={`size-1.5 rounded-full ${
-                            coverage.covered === coverage.total ? 'bg-[#FAF9F5]' : 'bg-[#F15A14]'
+                            coverage.covered === coverage.total ? 'bg-surface' : 'bg-[#F15A14]'
                           }`}
                         />
                         {coverage.covered}/{coverage.total}
                       </span>
                     </div>
 
-                    <div className="mt-3 h-3 overflow-hidden rounded border-2 border-[#111111] bg-[#FAF9F5]">
+                    <div className="mt-3 h-3 overflow-hidden rounded border-2 border-[#111111] bg-raised">
                       <div
                         className="h-full transition-[width,background-color] duration-300 ease-out"
                         style={{
@@ -254,7 +254,7 @@ export function BuiltForEveryRoleSection() {
                     <button
                       type="button"
                       onClick={() => setCoverageIdx((i) => (i + 1) % COVERAGE_STAGES.length)}
-                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-3 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5]"
+                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-[#F15A14] px-3 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[2px_2px_0px_#111111] transition-colors hover:bg-[#111111] hover:text-surface"
                     >
                       <Radar size={14} strokeWidth={2.4} aria-hidden="true" />
                       Ping floor coverage
@@ -263,20 +263,20 @@ export function BuiltForEveryRoleSection() {
                 )}
 
                 {activeRole.key === 'judges' && (
-                  <div className="rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-5 shadow-[4px_4px_0px_#111111]">
+                  <div className="rounded-xl border-2 border-[#111111] bg-card p-5 shadow-[4px_4px_0px_#111111]">
                     <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#57534E]">
                       Pitch Timer &amp; Voice
                     </span>
                     <button
                       type="button"
                       onClick={() => setTimerRunning((curr) => !curr)}
-                      className="mt-3 flex w-full items-center justify-between rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-3.5 py-2.5 text-[#111111] transition-colors hover:bg-[#fff1e4]"
+                      className="mt-3 flex w-full items-center justify-between rounded-lg border-2 border-[#111111] bg-raised px-3.5 py-2.5 text-[#111111] transition-colors hover:bg-[#fff1e4]"
                     >
                       <span className="inline-flex items-center gap-2 font-mono text-2xl font-extrabold tabular-num">
                         <Timer size={18} strokeWidth={2.2} aria-hidden="true" />
                         {formatTimer(timerSec)}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded border border-[#111111] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase text-[#111111]">
+                      <span className="inline-flex items-center gap-1 rounded border border-[#111111] bg-card px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase text-[#111111]">
                         {timerRunning ? <Pause size={10} aria-hidden="true" /> : <Play size={10} aria-hidden="true" />}
                         {timerRunning ? 'Pause' : 'Start'}
                       </span>
@@ -288,7 +288,7 @@ export function BuiltForEveryRoleSection() {
                       className={`mt-3 flex w-full items-center justify-between gap-2 rounded-lg border-2 px-3 py-2.5 transition-colors ${
                         voiceOn
                           ? 'border-[#111111] bg-[#fff1e4] text-[#111111]'
-                          : 'border-[#F15A14] bg-[#FAF9F5] text-[#111111] hover:bg-[#fff1e4]'
+                          : 'border-[#F15A14] bg-surface text-[#111111] hover:bg-[#fff1e4]'
                       }`}
                     >
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs font-extrabold uppercase">
@@ -312,7 +312,7 @@ export function BuiltForEveryRoleSection() {
                 )}
 
                 {activeRole.key === 'mentors' && (
-                  <div className="rounded-xl border-2 border-[#111111] bg-[#FFFFFF] p-5 shadow-[4px_4px_0px_#111111]">
+                  <div className="rounded-xl border-2 border-[#111111] bg-card p-5 shadow-[4px_4px_0px_#111111]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#57534E]">
                         Quick Check-In Tags
@@ -332,8 +332,8 @@ export function BuiltForEveryRoleSection() {
                             onClick={() => toggleTag(tag)}
                             className={`rounded-full border-2 border-[#111111] px-3 py-1.5 font-mono text-[11px] font-extrabold transition-colors ${
                               active
-                                ? 'bg-[#15803D] text-[#FAF9F5]'
-                                : 'bg-[#FAF9F5] text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
+                                ? 'bg-[#15803D] text-surface'
+                                : 'bg-surface text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
                             }`}
                           >
                             {active ? `✓ ${tag}` : `+ ${tag}`}
@@ -345,7 +345,7 @@ export function BuiltForEveryRoleSection() {
                 )}
 
                 {activeRole.key === 'teams' && (
-                  <div className="overflow-hidden rounded-xl border-2 border-[#111111] bg-[#FFFFFF] shadow-[4px_4px_0px_#111111]">
+                  <div className="overflow-hidden rounded-xl border-2 border-[#111111] bg-card shadow-[4px_4px_0px_#111111]">
                     <div className="border-b-2 border-[#111111] bg-[#F15A14] px-4 py-2 font-mono text-[10px] font-black uppercase tracking-[0.08em] text-[#111111]">
                       Official Certificate
                     </div>
@@ -365,11 +365,11 @@ export function BuiltForEveryRoleSection() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="border-t border-[#111111]/10 bg-[#FAF9F5] px-4 py-3">
+                    <div className="border-t border-[#111111]/10 bg-surface px-4 py-3">
                       <button
                         type="button"
                         onClick={() => setCertUnlocked((curr) => !curr)}
-                        className="w-full rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
+                        className="w-full rounded-lg border-2 border-[#111111] bg-[#111111] px-3 py-2 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-surface transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
                       >
                         {certUnlocked ? 'Lock Preview' : 'Unlock Cert ✓'}
                       </button>
@@ -407,7 +407,7 @@ const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 880.0, 104
 const WORDMARK_PALETTE: readonly LetterPreset[] = [
   { fill: '#F15A14', shadow: '#111111' }, // Signal Orange
   { fill: '#111111', shadow: '#F15A14' }, // Carbon Black w/ Orange block depth
-  { fill: '#FAF9F5', shadow: '#111111' }, // Warm Cream
+  { fill: 'var(--bg)', shadow: '#111111' }, // Warm Cream
   { fill: '#15803D', shadow: '#111111' }, // Forest Green
   { fill: '#F59E0B', shadow: '#111111' }, // Amber Gold
   { fill: '#FB923C', shadow: '#111111' }, // Warm Coral
@@ -651,7 +651,7 @@ export function HackMateShuffleWordmark() {
     <section
       aria-label="Interactive HackMate wordmark"
       data-shuffle-mode={activeMode}
-      className="mx-auto flex w-full max-w-6xl flex-col-reverse overflow-hidden px-3 pb-8 pt-10 sm:px-6 md:flex-col md:pt-12"
+      className="mx-auto flex w-full max-w-6xl flex-col-reverse overflow-hidden px-3 pb-8 pt-3 sm:px-6 md:flex-col md:pt-5"
     >
       <div className="mt-4 flex items-center justify-center gap-3 md:mb-3 md:mt-0 md:justify-end md:gap-2">
         <button
@@ -661,8 +661,8 @@ export function HackMateShuffleWordmark() {
           title={muted ? 'Sound muted' : 'Sound on'}
           className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border-2 border-[#111111] px-3 py-1.5 shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none md:min-h-[38px] md:min-w-[38px] md:px-2.5 md:shadow-[3px_3px_0px_#111111] ${
             muted
-              ? 'bg-[#EFECE4] text-[#57534E] hover:bg-[#111111] hover:text-[#FAF9F5]'
-              : 'bg-[#FFFFFF] text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
+              ? 'bg-raised text-[#57534E] hover:bg-[#111111] hover:text-surface'
+              : 'bg-card text-[#111111] hover:bg-[#F15A14] hover:text-[#111111]'
           }`}
         >
           {muted ? (
@@ -675,7 +675,7 @@ export function HackMateShuffleWordmark() {
         <button
           type="button"
           onClick={handleShuffleAll}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border-2 border-[#111111] bg-[#FFFFFF] px-5 py-1.5 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none md:min-h-[38px] md:px-4 md:shadow-[3px_3px_0px_#111111]"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border-2 border-[#111111] bg-card px-5 py-1.5 font-mono text-xs font-extrabold uppercase tracking-[0.05em] text-[#111111] shadow-[2px_2px_0px_#111111] touch-manipulation transition-[transform,background-color,color,box-shadow] duration-150 hover:-translate-x-[1px] hover:-translate-y-[1px] hover:bg-[#F15A14] hover:text-[#111111] hover:shadow-[4px_4px_0px_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none md:min-h-[38px] md:px-4 md:shadow-[3px_3px_0px_#111111]"
         >
           <Shuffle size={14} strokeWidth={2.4} aria-hidden="true" />
           Shuffle
@@ -699,7 +699,7 @@ export function HackMateShuffleWordmark() {
           const isStriped = state.style === 'striped';
           const isHollow = state.style === 'hollow';
           const depthColor = isHollow
-            ? preset.fill === '#FAF9F5'
+            ? preset.fill === 'var(--bg)'
               ? '#F15A14'
               : preset.fill
             : preset.shadow;
@@ -747,8 +747,8 @@ export function HackMateShuffleWordmark() {
                     ? {
                         color: 'transparent',
                         backgroundImage: `repeating-linear-gradient(-45deg, ${
-                          preset.fill === '#FAF9F5' ? '#F15A14' : preset.fill
-                        } 0 8px, #FAF9F5 8px 13px)`,
+                          preset.fill === 'var(--bg)' ? '#F15A14' : preset.fill
+                        } 0 8px, var(--bg) 8px 13px)`,
                         WebkitBackgroundClip: 'text',
                         backgroundClip: 'text',
                         WebkitTextStroke: 'clamp(2px, 0.34vw, 4px) #111111',
@@ -756,7 +756,7 @@ export function HackMateShuffleWordmark() {
                       }
                     : isHollow
                       ? {
-                          color: '#FAF9F5',
+                          color: 'var(--bg)',
                           WebkitTextStroke: 'clamp(2.5px, 0.36vw, 4.5px) #111111',
                           paintOrder: 'stroke fill',
                         }

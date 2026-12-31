@@ -807,7 +807,7 @@ function JudgeWorkspaceContent() {
   return (
     <div className={`min-h-dvh hm-operations hm-evaluation ${selectedTeam ? 'pb-32' : 'pb-16'}`}>
       {/* Sticky Mobile-First Header */}
-      <header className="sticky top-0 z-20 border-b-2 border-[#111111] bg-[#FAF9F5] px-3 py-2">
+      <header className="sticky top-0 z-20 border-b-2 border-[#111111] bg-raised px-3 py-2">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <HackMateLogo size={34} className="shrink-0" />
@@ -1228,7 +1228,7 @@ function JudgeWorkspaceContent() {
                 {isRoundEditable && <p role="status" className="text-sm text-secondary">
                   {outOfRange?'Enter a value from zero to the maximum shown.':unanswered?'Score or skip each remaining criterion.':!scoredStats.scoredCount?'Enter at least one score.':''}
                 </p>}
-                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-[#FAF9F5] px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-raised px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                   <div className="mx-auto max-w-3xl">
                     <button
                       type="button"
@@ -1338,7 +1338,7 @@ function JudgeWorkspaceContent() {
                   </div>
                 </div>
 
-                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-[#FAF9F5] px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <div className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-[#111111] bg-raised px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                   <div className="mx-auto max-w-3xl">
                     <button
                       type="button"

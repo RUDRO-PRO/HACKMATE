@@ -144,7 +144,7 @@ export function SampleScorecard() {
       {/* Mode toggle + Live Normalized Z-Score badge */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-y-2 border-[#111111]/10 py-3">
         <div
-          className="inline-flex rounded-lg border-2 border-[#111111] bg-[#FAF9F5] p-0.5"
+          className="inline-flex rounded-lg border-2 border-[#111111] bg-raised p-0.5"
           role="group"
           aria-label="Score display mode"
         >
@@ -159,7 +159,7 @@ export function SampleScorecard() {
                 className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.04em] transition-colors ${
                   active
                     ? 'bg-[#F15A14] text-[#111111]'
-                    : 'bg-transparent text-[#111111] hover:bg-[#111111] hover:text-[#FAF9F5]'
+                    : 'bg-transparent text-[#111111] hover:bg-[#111111] hover:text-surface'
                 }`}
               >
                 {val === 'raw' ? 'Raw' : 'Z-Score'}
@@ -170,10 +170,10 @@ export function SampleScorecard() {
 
         <span
           aria-live="polite"
-          className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-[#FAF9F5]"
+          className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-xs font-bold tabular-num text-surface"
         >
           <span className="text-[#F15A14]">{`${zAvg >= 0 ? '+' : ''}${zAvg.toFixed(2)}σ`}</span>
-          <span aria-hidden="true" className="text-[#FAF9F5]/40">
+          <span aria-hidden="true" className="text-surface/40">
             ·
           </span>
           <span>{rankLabel}</span>
@@ -193,7 +193,7 @@ export function SampleScorecard() {
                     type="button"
                     aria-label={`Decrease ${label}`}
                     onClick={() => setCriterionScore(i, val - 2)}
-                    className="grid size-6 place-items-center rounded border-2 border-[#111111] bg-[#FFFFFF] font-mono text-xs font-extrabold text-[#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5]"
+                    className="grid size-6 place-items-center rounded border-2 border-[#111111] bg-card font-mono text-xs font-extrabold text-[#111111] transition-colors hover:bg-[#111111] hover:text-surface"
                   >
                     −
                   </button>
@@ -204,7 +204,7 @@ export function SampleScorecard() {
                     type="button"
                     aria-label={`Increase ${label}`}
                     onClick={() => setCriterionScore(i, val + 2)}
-                    className="grid size-6 place-items-center rounded border-2 border-[#111111] bg-[#FFFFFF] font-mono text-xs font-extrabold text-[#111111] transition-colors hover:bg-[#111111] hover:text-[#FAF9F5]"
+                    className="grid size-6 place-items-center rounded border-2 border-[#111111] bg-card font-mono text-xs font-extrabold text-[#111111] transition-colors hover:bg-[#111111] hover:text-surface"
                   >
                     +
                   </button>
@@ -363,7 +363,7 @@ export function HowItWorksShowcase() {
   return (
     <section
       id="workflow"
-      className="relative my-0.5 w-full overflow-hidden border-y-4 border-[#F15A14] bg-[#111111] py-20 text-[#FAF9F5] shadow-[0_-2px_0_#111111,0_2px_0_#111111]"
+      className="relative my-0.5 w-full overflow-hidden border-y-4 border-[#F15A14] bg-[#111111] py-20 text-surface shadow-[0_-2px_0_#111111,0_2px_0_#111111]"
     >
       {/* Branded Hollow Typographic Watermark Background */}
       <div
@@ -396,13 +396,13 @@ export function HowItWorksShowcase() {
           <span className="hm-kicker border-[#111111] text-[#111111]">
             From setup to results
           </span>
-          <h2 className="text-4xl font-extrabold tracking-tight text-[#FAF9F5] sm:text-5xl">
+          <h2 className="text-4xl font-extrabold tracking-tight text-surface sm:text-5xl">
             How it works
             <span className="ml-1 inline-block rotate-6 text-[#F15A14] transition-transform duration-150 hover:rotate-12">
               ?
             </span>
           </h2>
-          <p className="mt-3 max-w-md text-base leading-7 text-[#FAF9F5]/80">
+          <p className="mt-3 max-w-md text-base leading-7 text-surface/80">
             One continuous workflow from CSV import to verified team certificates.
           </p>
 
@@ -421,7 +421,7 @@ export function HowItWorksShowcase() {
                   className={`rounded px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.06em] transition-colors ${
                     activeStep === idx
                       ? 'bg-[#F15A14] text-[#111111]'
-                      : 'border border-[#FAF9F5]/20 bg-[#111111] text-[#FAF9F5] hover:bg-[#FAF9F5] hover:text-[#111111]'
+                      : 'border border-surface/20 bg-[#111111] text-surface hover:bg-surface hover:text-[#111111]'
                   }`}
                 >
                   {s.stage}
@@ -434,7 +434,7 @@ export function HowItWorksShowcase() {
           </div>
 
           {/* Interactive Mini-UI Live Preview Card */}
-          <div className="mt-6 min-h-[196px] rounded-xl border-2 border-[#F15A14] bg-[#FAF9F5] p-5 text-[#111111] shadow-[5px_5px_0px_#F15A14]">
+          <div className="mt-6 min-h-[196px] rounded-xl border-2 border-[#F15A14] bg-raised p-5 text-[#111111] shadow-[5px_5px_0px_#F15A14]">
             <div key={activeStep} className="role-panel-enter">
               {activeStep === 0 && (
                 <div>
@@ -445,12 +445,12 @@ export function HowItWorksShowcase() {
                     <button
                       type="button"
                       onClick={handleGeneratePin}
-                      className="rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.04em] text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111] active:translate-x-px active:translate-y-px"
+                      className="rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.04em] text-surface transition-colors hover:bg-[#F15A14] hover:text-[#111111] active:translate-x-px active:translate-y-px"
                     >
                       Generate PIN
                     </button>
                   </div>
-                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-3.5 shadow-[3px_3px_0px_#111111]">
+                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-card p-3.5 shadow-[3px_3px_0px_#111111]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-xs font-extrabold text-[#111111]">
                         {passCreds.table}
@@ -480,14 +480,14 @@ export function HowItWorksShowcase() {
                     <span
                       className={`rounded border border-[#111111] px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
                         judgeDots === 5
-                          ? 'bg-[#15803D] text-[#FAF9F5]'
+                          ? 'bg-[#15803D] text-surface'
                           : 'bg-[#F15A14] text-[#111111]'
                       }`}
                     >
                       {judgeDots === 5 ? 'Completed (5/5)' : `Needs judge (${judgeDots}/5)`}
                     </span>
                   </div>
-                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-3.5 shadow-[3px_3px_0px_#111111]">
+                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-card p-3.5 shadow-[3px_3px_0px_#111111]">
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 font-mono text-lg font-extrabold text-[#111111]">
                         <span>TABLE</span>
@@ -512,7 +512,7 @@ export function HowItWorksShowcase() {
                             }}
                             style={filled ? { backgroundColor: '#15803D' } : undefined}
                             className={`size-6 rounded-full border-2 border-[#111111] transition-transform hover:scale-110 ${
-                              filled ? 'bg-[#15803D]' : 'bg-[#FAF9F5] hover:bg-[#F15A14]'
+                              filled ? 'bg-[#15803D]' : 'bg-surface hover:bg-[#F15A14]'
                             }`}
                           />
                         );
@@ -546,7 +546,7 @@ export function HowItWorksShowcase() {
                           type="button"
                           disabled={syncState === 'syncing'}
                           onClick={handleSyncNow}
-                          className="inline-flex items-center gap-1 rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-surface transition-colors hover:bg-[#F15A14] hover:text-[#111111] disabled:opacity-60"
                         >
                           <RefreshCw
                             size={10}
@@ -558,7 +558,7 @@ export function HowItWorksShowcase() {
                       )}
                     </div>
                   </div>
-                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-[#FFFFFF] p-3.5 shadow-[3px_3px_0px_#111111]">
+                  <div className="mt-4 rounded-lg border-2 border-[#111111] bg-card p-3.5 shadow-[3px_3px_0px_#111111]">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-extrabold">
                       {syncState === 'queued' && (
                         <span className="inline-flex items-center gap-1 rounded border border-[#111111] bg-[#fff2d5] px-2 py-1 text-[#803600]">
@@ -573,7 +573,7 @@ export function HowItWorksShowcase() {
                         </span>
                       )}
                       {syncState === 'synced' && (
-                        <span className="wf-pop-in inline-flex items-center gap-1 rounded border border-[#111111] bg-[#15803D] px-2 py-1 text-[#FAF9F5]">
+                        <span className="wf-pop-in inline-flex items-center gap-1 rounded border border-[#111111] bg-[#15803D] px-2 py-1 text-surface">
                           <CheckCircle2 size={12} aria-hidden="true" />
                           ✓ 0 Queued · Synced
                         </span>
@@ -602,12 +602,12 @@ export function HowItWorksShowcase() {
                         setUserLocked(true);
                         setCertIssued((curr) => !curr);
                       }}
-                      className="rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.04em] text-[#FAF9F5] transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
+                      className="rounded border-2 border-[#111111] bg-[#111111] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.04em] text-surface transition-colors hover:bg-[#F15A14] hover:text-[#111111]"
                     >
                       {certIssued ? 'Preview cert' : 'Issue pass'}
                     </button>
                   </div>
-                  <div className="relative mt-4 overflow-hidden rounded-lg border-2 border-[#111111] bg-[#FFFFFF] shadow-[3px_3px_0px_#111111]">
+                  <div className="relative mt-4 overflow-hidden rounded-lg border-2 border-[#111111] bg-card shadow-[3px_3px_0px_#111111]">
                     <div className="flex items-center justify-between border-b-2 border-[#111111] bg-[#F15A14] px-3 py-1.5 font-mono text-[10px] font-black uppercase tracking-[0.08em] text-[#111111]">
                       <span>Official Certificate</span>
                       <Award size={13} aria-hidden="true" />
@@ -627,7 +627,7 @@ export function HowItWorksShowcase() {
                           Verified ✓
                         </span>
                       ) : (
-                        <span className="rounded border-2 border-[#111111] bg-[#111111] px-2 py-1 font-mono text-[10px] font-bold text-[#FAF9F5]">
+                        <span className="rounded border-2 border-[#111111] bg-[#111111] px-2 py-1 font-mono text-[10px] font-bold text-surface">
                           PDF
                         </span>
                       )}
@@ -642,7 +642,7 @@ export function HowItWorksShowcase() {
         <div className="relative">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-10 left-10 top-10 hidden border-l-2 border-dashed border-[#FAF9F5]/25 md:block"
+            className="pointer-events-none absolute bottom-10 left-10 top-10 hidden border-l-2 border-dashed border-surface/25 md:block"
           />
           <ol className="relative z-10 grid gap-4">
             {WORKFLOW_STEPS.map((step, idx) => {
@@ -659,8 +659,8 @@ export function HowItWorksShowcase() {
                       }}
                       className={`flex w-full items-start gap-4 rounded-xl border-2 border-[#111111] p-4 text-left touch-manipulation transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-1 sm:gap-5 sm:p-6 ${
                         active
-                          ? 'bg-[#F15A14] text-[#111111] shadow-[3px_3px_0px_#FAF9F5] sm:shadow-[5px_5px_0px_#FAF9F5]'
-                          : 'bg-[#FAF9F5] text-[#111111] shadow-[3px_3px_0px_#F15A14] sm:shadow-[4px_4px_0px_#F15A14]'
+                          ? 'bg-[#F15A14] text-[#111111] shadow-[3px_3px_0px_var(--bg)] sm:shadow-[5px_5px_0px_var(--bg)]'
+                          : 'bg-surface text-[#111111] shadow-[3px_3px_0px_#F15A14] sm:shadow-[4px_4px_0px_#F15A14]'
                       }`}
                     >
                       <span
@@ -675,14 +675,14 @@ export function HowItWorksShowcase() {
                           <span
                             className={`inline-block rounded border border-[#111111] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.06em] ${
                               active
-                                ? 'bg-[#111111] text-[#FAF9F5]'
+                                ? 'bg-[#111111] text-surface'
                                 : 'bg-[#F15A14]/15 text-[#111111]'
                             }`}
                           >
                             {step.stage}
                           </span>
                           {active && (
-                            <span className="shrink-0 rounded bg-[#111111] px-2 py-0.5 font-mono text-[10px] font-bold tracking-[0.04em] text-[#FAF9F5]">
+                            <span className="shrink-0 rounded bg-[#111111] px-2 py-0.5 font-mono text-[10px] font-bold tracking-[0.04em] text-surface">
                               ← TRY LIVE
                             </span>
                           )}

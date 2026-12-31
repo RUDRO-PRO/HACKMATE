@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { app } from '../src/index.js';
-import { signToken } from '../src/middleware/auth.js';
+import { registerOrganizer } from './registerOrganizer.js';
 import { migrateMultiRound } from '../src/services/migrations.service.js';
 import { Hackathon } from '../src/models/Hackathon.js';
 import { Team } from '../src/models/Team.js';
@@ -23,8 +23,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
-  const ownerId = new mongoose.Types.ObjectId().toString();
-  const owner = signToken({ role: 'organizer', sub: ownerId });
+  const { id: ownerId, token: owner } = await registerOrganizer(base);
   const req = async (path: string, method = 'GET', body?: unknown, token = owner, contentType = 'application/json') => {
     const response = await fetch(base + path, { method, headers: { 'Content-Type': contentType, Authorization: `Bearer ${token}` }, ...(body === undefined ? {} : { body: contentType === 'application/json' ? JSON.stringify(body) : String(body) }) });
     return { statusCode: response.status, ...(await response.json()) };
@@ -147,7 +146,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal(organizerAudio.status, 200);
     assert.deepEqual(Buffer.from(await organizerAudio.arrayBuffer()), audio);
     assert.equal((await fetch(base + `/api/organizer/hackathons/${otherEvent.data.id}/audio/${audioId}`, { headers: { Authorization: `Bearer ${owner}` } })).status, 404);
-    const outsider = signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() });
+    const outsider = (await registerOrganizer(base)).token;
     assert.equal((await fetch(base + `${path}/audio/${audioId}`, { headers: { Authorization: `Bearer ${outsider}` } })).status, 404);
     const retried = await fetch(base + '/api/judge/audio', { method: 'POST', headers: { Authorization: `Bearer ${ja}`, 'Content-Type': 'audio/mp4', 'X-Upload-Key': uploadKey }, body: audio });
     assert.equal((await retried.json()).data.path, audioPath);
@@ -261,7 +260,7 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     assert.equal(reinvited.statusCode, 201);
     assert.equal((await req('/api/judge/hackathon-bundle', 'GET', undefined, ja)).statusCode, 403);
     assert.equal((await login(reinvited, 'judge')).statusCode, 200);
-    const alien = signToken({ role: 'organizer', sub: new mongoose.Types.ObjectId().toString() });
+    const alien = (await registerOrganizer(base)).token;
     assert.equal((await fetch(base + path + '/teams')).status,401);
     const expired = jwt.sign({role:'organizer',sub:ownerId}, process.env.JWT_SECRET!, {
       issuer:'hackmate-api', audience:'hackmate', expiresIn:-1,
@@ -347,8 +346,8 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.equal(status.running, false);
-      assert.equal(status.completed, 0);
-      assert.equal(status.failed, 4);
+      assert.equal(status.completed, 3);
+      assert.deepEqual([status.generated, status.fallback, status.failed], [0, 3, 1]);
       assert.ok(status.finishedAt);
       assert.equal(await TeamReport.countDocuments({ hackathonId: eventId }), 3);
     } finally { release(); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
@@ -365,7 +364,9 @@ test('multi-round HTTP lifecycle, discovery, partial scoring, mentors, coverage,
     try {
       const reports = await req(`${path}/generate-reports`, 'POST', { retryFailed: true });
       assert.equal(reports.statusCode, 200, JSON.stringify(reports));
-      assert.equal(reports.data.generated, 0);
+      assert.deepEqual([reports.data.generated, reports.data.fallback, reports.data.failed], [0, 4, 0]);
+      const status = (await req(`${path}/generate-reports/status`)).data;
+      assert.deepEqual([status.generated, status.fallback, status.failed], [0, 4, 0]);
       assert.deepEqual(reads, { teams: 1, evaluations: 1 });
     } finally { mongoose.set('debug', false); globalThis.fetch = originalFetch; process.env.GEMINI_API_KEY = ''; }
     assert.equal((await req(path + '/finalize', 'PATCH', { confirmation: 'College Hack' })).statusCode, 409);

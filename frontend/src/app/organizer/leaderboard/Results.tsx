@@ -8,11 +8,14 @@ export async function exportBoard(event: Hackathon, format: 'CSV' | 'PDF') {
   const ties = ['Overall', ...event.tieBreakers, 'Joint rank'].join(' > ');
   const rows = data.leaderboard.map(t => ({
     Rank: t.evaluationCount ? String(t.rank) : 'Not evaluated', Team: t.name, ID: t.teamCode, Method: policy,
-    Score: !t.evaluationCount ? '—' : (event.normalizationEnabled ? t.normalizedScore : t.rawAvgScore).toFixed(2),
+    RawScore: t.evaluationCount ? t.rawAvgScore.toFixed(2) : '—',
+    // Keep negative Z-scores numeric so CSV formula escaping doesn't prefix an apostrophe.
+    ZScore: t.evaluationCount ? Number(t.zScore.toFixed(2)) : '—',
+    NormalizedScore: t.evaluationCount ? t.normalizedScore.toFixed(2) : '—',
     Breakdown: t.roundScores.map(r => {
       const round = event.rounds?.find(v => v.roundNumber === r.roundNumber);
       return 'R' + r.roundNumber + ' (' + r.weight + 'x): ' +
-        (r.evaluationCount ? (event.normalizationEnabled ? r.normalizedScore : r.rawAvgScore).toFixed(2) : 'Not evaluated') +
+        (r.evaluationCount ? `Raw ${r.rawAvgScore.toFixed(2)}, Z ${r.zScore.toFixed(2)}, Normalized ${r.normalizedScore.toFixed(2)}` : 'Not evaluated') +
         ' ' + Object.entries(r.categoryScores).map(([key,value]) => (round?.criteria.find(c => c.id === key)?.name ?? key) + ' ' + value.toFixed(2)).join(', ');
     }).join(' | '), TieBreakers: ties,
   }));
@@ -35,7 +38,8 @@ export async function exportBoard(event: Hackathon, format: 'CSV' | 'PDF') {
   }
   line(event.name, 16); line(policy); line(ties); y += 6;
   for (const r of rows) {
-    line('#' + r.Rank + '   ' + r.Team + '   ' + r.ID + '   ' + r.Score, 12);
+    line('#' + r.Rank + '   ' + r.Team + '   ' + r.ID, 12);
+    line(`Raw ${r.RawScore}   Z-score ${typeof r.ZScore === 'number' ? r.ZScore.toFixed(2) : '—'}   Normalized ${r.NormalizedScore}`);
     line(r.Breakdown); y += 5;
   }
   doc.save('final-leaderboard.pdf');

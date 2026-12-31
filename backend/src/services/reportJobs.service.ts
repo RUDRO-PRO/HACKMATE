@@ -10,7 +10,7 @@ import { auditGithub } from './githubAudit.service.js';
 import { groupBy } from './eventContext.service.js';
 
 export interface ReportJobStatus {
-  running: boolean; total: number; completed: number; failed: number;
+  running: boolean; total: number; completed: number; generated: number; fallback: number; failed: number;
   startedAt: string | null; finishedAt: string | null;
   warnings: { teamId: string; messages: string[] }[]; error: string | null;
 }
@@ -19,9 +19,15 @@ interface Run {
   pending: string[]; failed: string[];
 }
 const runs = () => mongoose.connection.collection<Run>('reportJobs');
+function withCounts(status: ReportJobStatus) {
+  // Older checkpoints counted generated reports as completed and all retries as failures.
+  status.generated ??= status.completed;
+  status.fallback ??= 0;
+  return status;
+}
 export async function reportJobStatus(id: string): Promise<ReportJobStatus> {
   const run = await runs().findOne({ _id: id });
-  return run?.status ?? { running: false, total: 0, completed: 0, failed: 0, startedAt: null, finishedAt: null, warnings: [], error: null };
+  return run ? withCounts(run.status) : { running: false, total: 0, completed: 0, generated: 0, fallback: 0, failed: 0, startedAt: null, finishedAt: null, warnings: [], error: null };
 }
 
 export function recoverReports() {
@@ -60,7 +66,7 @@ export async function startReportJob(id: string, organizerId: string, options: {
   if (!selected.length && !resume) throw new ApiError(409, options.retryFailed
     ? 'There are no failed reports to retry.' : 'Choose an active team with a submitted evaluation.');
   const targets = resume?.pending ?? selected.map(team => team.teamId);
-  const job: ReportJobStatus = resume?.status ?? { running: true, total: selected.length, completed: 0, failed: 0, startedAt: new Date().toISOString(), finishedAt: null, warnings: [], error: null };
+  const job: ReportJobStatus = resume ? withCounts(resume.status) : { running: true, total: selected.length, completed: 0, generated: 0, fallback: 0, failed: 0, startedAt: new Date().toISOString(), finishedAt: null, warnings: [], error: null };
   const lease = crypto.randomUUID();
   const until = () => new Date(Date.now() + 120000);
   const run: Run = { _id: id, organizerId, lease, until: until(), status: job, pending: [...targets], failed: resume?.failed ?? [] };
@@ -86,7 +92,7 @@ export async function startReportJob(id: string, organizerId: string, options: {
 
       for (const teamId of targets) {
           const team = snapshot.reports.find(t => t.teamId === teamId);
-          let success = false;
+          let outcome: 'generated' | 'fallback' | 'failed' = 'failed';
           try {
             if (!team) throw new Error('Team no longer eligible');
             const observations = (byTeam.get(team.teamId) ?? []).map((e) => ({
@@ -125,13 +131,14 @@ export async function startReportJob(id: string, organizerId: string, options: {
               return true;
             });
             const messages = saved ? [...feedback.warnings, ...audit.warnings] : ['Team evaluation evidence changed; retry generation for this team.'];
-            success = saved && feedback.status === 'generated';
+            if (saved) outcome = feedback.status;
             if (messages.length) job.warnings.push({ teamId: team.teamId, messages: [...new Set(messages)] });
           } catch {
             job.warnings.push({ teamId, messages: ['Could not save this report. Retry this team.'] });
           }
-          if (success) job.completed++;
-          else { job.failed++; run.failed.push(teamId); }
+          job[outcome]++;
+          job.completed = job.generated + job.fallback;
+          if (outcome !== 'generated') run.failed.push(teamId);
           run.pending.shift();
           await checkpoint();
       }
@@ -146,7 +153,7 @@ export async function startReportJob(id: string, organizerId: string, options: {
       job.finishedAt = new Date().toISOString();
       await checkpoint();
     }
-    return { generated: job.completed, warnings: structuredClone(job.warnings) };
+    return { generated: job.generated, fallback: job.fallback, failed: job.failed, warnings: structuredClone(job.warnings) };
   })();
   void completion.catch(() => console.error('Report checkpoint unavailable. Recovery will retry.'));
   return { status: job, completion };

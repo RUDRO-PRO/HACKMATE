@@ -29,7 +29,7 @@ export function SetupDialog({ title, busy, close, children, footer }: {
     <div className={s.overlay + ' fixed inset-0 z-[1000] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4'}
       onMouseDown={event => { if (!busy && event.target === event.currentTarget) close(); }}>
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={label} tabIndex={-1}
-        className={s.dialog + (footer ? ' sm:max-w-3xl' : ' sm:max-w-5xl') + ' fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_0px_#111111] outline-none sm:static sm:w-[94vw] sm:max-h-[88dvh] sm:rounded-2xl sm:border-b-2 sm:pb-0 sm:shadow-[6px_6px_0px_#111111]'}
+        className={s.dialog + (footer ? ' sm:max-w-3xl' : ' sm:max-w-5xl') + ' fixed inset-x-0 bottom-0 flex w-full max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl rounded-b-none border-2 border-b-0 border-[#111111] bg-card pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_0px_#111111] outline-none sm:static sm:w-[94vw] sm:max-h-[88dvh] sm:rounded-2xl sm:border-b-2 sm:pb-0 sm:shadow-[6px_6px_0px_#111111]'}
         onKeyDown={event => {
           if (event.key !== 'Tab') return;
           const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
@@ -43,7 +43,7 @@ export function SetupDialog({ title, busy, close, children, footer }: {
             event.preventDefault(); first.focus();
           }
         }}>
-        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-white px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#111111] bg-card px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id={label} className="min-w-0 text-lg font-extrabold leading-tight sm:text-xl">{title}</h2>
           <button type="button" className={s.button + ' min-h-[44px] min-w-[44px] shrink-0 sm:min-h-[32px] sm:min-w-[32px]'} aria-label="Close" onClick={close} disabled={busy}><X size={16}/></button>
         </div>

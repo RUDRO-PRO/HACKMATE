@@ -13,7 +13,7 @@
   min-height: 32px;
   padding: 5px 8px;
   color: #111111;
-  background-color: #FFFFFF;
+  background-color: var(--bg-surface);
   border: 2px solid #111111;
   border-radius: 8px;
   font-size: 11px;

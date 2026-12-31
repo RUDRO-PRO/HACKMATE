@@ -72,10 +72,19 @@ function boardRequest(key: string, path: string) {
 }
 
 
-const card = 'rounded-xl border-2 border-[#111111] bg-white shadow-[4px_4px_0px_#111111]';
+const card = 'rounded-xl border-2 border-[#111111] bg-card shadow-[4px_4px_0px_#111111]';
 const pill = 'rounded-full border-2 border-[#111111] px-3 py-1.5 text-xs font-bold aria-pressed:bg-[#F15A14] disabled:opacity-40';
 function rankColor(rank: number) {
   return rank === 1 ? 'bg-[#F15A14] text-[#111111]' : rank === 2 ? 'bg-[#111111] text-white' : 'bg-[#E7E5E4] text-[#111111]';
+}
+
+function scoreDetail(team: DisplayRow, mode: 'raw' | 'zscore') {
+  const z = (team.zScore >= 0 ? '+' : '') + team.zScore.toFixed(2) + 'σ';
+  return mode === 'raw' ? 'Z ' + z : 'Raw ' + team.rawAvgScore.toFixed(2) + ' · ' + z;
+}
+
+function reportSummary(job: ReportJobStatus) {
+  return `${job.generated} generated · ${job.fallback} fallback · ${job.failed} failed`;
 }
 
 const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,target}:{
@@ -123,7 +132,7 @@ const RankingRow = memo(function RankingRow({team,isExpanded,setExpandedId,mode,
       </td>
       <td className="text-right font-semibold font-sans">
         {team.evaluationCount ? finalScore.toFixed(2) : '—'}
-        {mode==='zscore' && !!team.evaluationCount && <small className="block">{team.zScore>=0?'+':''}{team.zScore.toFixed(2)}σ</small>}
+        {!!team.evaluationCount && <small className="block whitespace-nowrap text-muted">{scoreDetail(team, mode)}</small>}
       </td>
       <td>
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold">
@@ -173,6 +182,7 @@ export default function LeaderboardPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [reportJob, setReportJob] = useState<ReportJobStatus | null>(null);
+  const [reportError, setReportError] = useState('');
   const [reportPoll, setReportPoll] = useState(0);
   const [refresh, setRefresh] = useState(0);
   useEffect(()=>{
@@ -195,6 +205,11 @@ export default function LeaderboardPage() {
       setRoundFilter('all');
     setExpandedId(null);
   }, [active?.id, active?.normalizationEnabled]);
+
+  useEffect(() => {
+    setReportJob(null);
+    setReportError('');
+  }, [active?.id]);
 
   useEffect(() => {
     if (!active) {
@@ -264,7 +279,7 @@ export default function LeaderboardPage() {
   useEffect(() => {
     if (!active || !expandedId) return;
     const controller = new AbortController();
-    const suffix = roundFilter === 'all' ? '' : '?roundNumber=' + roundFilter;
+    const suffix = '?teamId=' + encodeURIComponent(expandedId) + (roundFilter === 'all' ? '' : '&roundNumber=' + roundFilter);
     const load = <T,>(route: string) =>
       api<T[]>(eventPath(active.id) + route + suffix, { signal: controller.signal });
     setDetailsError('');
@@ -278,7 +293,7 @@ export default function LeaderboardPage() {
         if (!controller.signal.aborted) setDetailsError(messageOf(reason));
       });
     return () => controller.abort();
-  }, [active?.id, !!expandedId, roundFilter, updatedAt]);
+  }, [active?.id, expandedId, roundFilter, updatedAt]);
 
   const current = overview?.hackathon ?? active;
   const published = current?.status === 'published';
@@ -296,7 +311,7 @@ export default function LeaderboardPage() {
     return grouped;
   }, [mentorNotes]);
 
-  const displayRows = useMemo<DisplayRow[]>(() => {
+  const rankedRows = useMemo<DisplayRow[]>(() => {
     if (!board) return [];
     const covMap = new Map(board.teamCoverage.map((c) => [c.teamId, c]));
     const rankedMap = new Map(board.leaderboard.map((r) => [r.teamId, r]));
@@ -324,7 +339,22 @@ export default function LeaderboardPage() {
       }
     }
 
-    return rows
+    rows.sort((a, b) => Number(!a.evaluationCount) - Number(!b.evaluationCount) ||
+      (mode === 'raw' ? b.rawAvgScore - a.rawAvgScore : b.normalizedScore - a.normalizedScore || b.zScore - a.zScore));
+    if (mode === 'raw') {
+      // Rank the display copies before filtering so search and pagination preserve shared places.
+      let rawRank = 1;
+      rows.forEach((row, index) => {
+        if (!row.evaluationCount) return;
+        if (row.rawAvgScore !== rows[index - 1]?.rawAvgScore) rawRank = index + 1;
+        row.rank = rawRank;
+      });
+    }
+    return rows;
+  }, [board, mode]);
+
+  const displayRows = useMemo(() => {
+    const rows = rankedRows
       .filter((row) => {
         if (status === 'pending' && !row.coverage?.isUnderJudged) return false;
         if (status === 'partial' && (!row.evaluationCount || !row.coverage?.isUnderJudged)) return false;
@@ -333,15 +363,12 @@ export default function LeaderboardPage() {
         const q = debouncedSearch.trim().toLowerCase();
         if (!q) return true;
         return `${row.name} ${row.teamCode} ${row.tableNumber}`.toLowerCase().includes(q);
-      })
-      .sort((a, b) =>
-        order === 'name'
-          ? a.name.localeCompare(b.name)
-          : order === 'table'
-            ? String(a.tableNumber).localeCompare(String(b.tableNumber), undefined, { numeric: true })
-            : 0,
-      );
-  }, [board, status, order, debouncedSearch]);
+      });
+    if (order === 'name') return rows.sort((a, b) => a.name.localeCompare(b.name));
+    if (order === 'table') return rows.sort((a, b) =>
+      String(a.tableNumber).localeCompare(String(b.tableNumber), undefined, { numeric: true }));
+    return rows;
+  }, [rankedRows, status, order, debouncedSearch]);
 
   useEffect(() => {
     if (!active) return;
@@ -362,10 +389,8 @@ export default function LeaderboardPage() {
             void poll();
           }, 2500);
         } else if (observedRunning) {
-          setNotice(
-            `Reports saved for ${status.completed} / ${status.total} teams.${status.failed ? ` ${status.failed} teams need a retry.` : ''}${status.warnings.length ? ` ${status.warnings.length} teams have generation warnings.` : ''}`,
-          );
-          if (status.error) setError(status.error);
+          setNotice('AI reports · ' + reportSummary(status));
+          if (status.error) setReportError(status.error);
           setRefresh((value) => value + 1);
         }
       } catch (reason) {
@@ -388,6 +413,7 @@ export default function LeaderboardPage() {
     if (!active || mutation.current || reportJob?.running) return;
     mutation.current = true;
     setBusy('reports');
+    setReportError('');
     setError('');
     setNotice('');
     try {
@@ -398,7 +424,7 @@ export default function LeaderboardPage() {
       setReportJob(result.status);
       setReportPoll((value) => value + 1);
     } catch (reason) {
-      setError(messageOf(reason));
+      setReportError(messageOf(reason));
       // A lost response may still have started the worker; recover its status.
       setReportPoll((value) => value + 1);
     } finally {
@@ -480,11 +506,12 @@ export default function LeaderboardPage() {
   }
 
   const summary = board?.summary;
+  const retryCount = reportJob ? reportJob.fallback + reportJob.failed : 0;
   const pages = Math.max(1, Math.ceil(displayRows.length / 10));
   const page = Math.min(pageIndex, pages - 1);
   const start = page * 10;
   const pageRows = displayRows.slice(start, start + 10);
-  const podium = board?.leaderboard.filter(t => t.evaluationCount && t.rank <= 3) ?? [];
+  const podium = rankedRows.filter(t => t.evaluationCount && t.rank !== null && t.rank <= 3);
   const readiness = summary?.totalTeams ? Math.floor(100 * summary.fullyEvaluated / summary.totalTeams) : 0;
   const filtered = status !== 'all' || search.trim() !== '' || order !== 'rank' || roundFilter !== 'all';
   const resetFilters = () => {
@@ -501,7 +528,7 @@ export default function LeaderboardPage() {
     : published ? 'Published rankings' : current?.finalizedAt ? 'Final rankings' : 'Provisional rankings';
 
   const pending = summary && summary.totalTeams - summary.fullyEvaluated;
-  const joint = board?.leaderboard.filter(
+  const joint = rankedRows.filter(
     (row, i, rows) => row.evaluationCount && rows[i - 1]?.rank === row.rank,
   );
   const renderExpandedDetails = (
@@ -862,7 +889,7 @@ export default function LeaderboardPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Team, room or ID"
-              className="w-full rounded-lg border-2 border-[#111111] bg-white py-2 pl-9 text-xs"
+              className="w-full rounded-lg border-2 border-[#111111] bg-card py-2 pl-9 text-xs"
             />
           </label>
 
@@ -871,7 +898,7 @@ export default function LeaderboardPage() {
           <div id="board-filters" className={(filtersOpen?'flex':'hidden')+' flex-wrap gap-2 sm:flex'}
             onKeyDown={e=>{if(e.key==='Escape'){setFiltersOpen(false);document.querySelector<HTMLButtonElement>('[aria-controls=board-filters]')?.focus()}}}>
           <select
-            className="w-auto rounded-lg border-2 border-[#111111] bg-white px-2 py-2 text-xs text-[#111111]"
+            className="w-auto rounded-lg border-2 border-[#111111] bg-card px-2 py-2 text-xs text-[#111111]"
             aria-label="Evaluation status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -883,7 +910,7 @@ export default function LeaderboardPage() {
             <option value="complete">Complete</option>
           </select>
           <select
-            className="w-auto rounded-lg border-2 border-[#111111] bg-white px-2 py-2 text-xs text-[#111111]"
+            className="w-auto rounded-lg border-2 border-[#111111] bg-card px-2 py-2 text-xs text-[#111111]"
             aria-label="Sort teams"
             value={order}
             onChange={(e) => setOrder(e.target.value)}
@@ -901,7 +928,7 @@ export default function LeaderboardPage() {
           {loading && !board ? (
             <div role="status" aria-label="Loading leaderboard" className="space-y-2.5">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 animate-pulse motion-reduce:animate-none rounded-xl border-2 border-[#111111]/15 bg-[#FAF9F5]" />
+                <div key={n} className="h-20 animate-pulse motion-reduce:animate-none rounded-xl border-2 border-[#111111]/15 bg-raised" />
               ))}
             </div>
           ) : displayRows.length === 0 ? (
@@ -930,13 +957,13 @@ export default function LeaderboardPage() {
               return (
                 <article
                   key={team.teamId}
-                  className="overflow-hidden rounded-xl border-2 border-[#111111] bg-white shadow-[2px_2px_0px_#111111]"
+                  className="overflow-hidden rounded-xl border-2 border-[#111111] bg-card shadow-[2px_2px_0px_#111111]"
                 >
                   <button
                     type="button"
                     aria-expanded={isExpanded}
                     onClick={() => setExpandedId(isExpanded ? null : team.teamId)}
-                    className="flex min-h-[68px] w-full items-center gap-3 p-3.5 text-left touch-manipulation active:bg-[#FAF9F5]"
+                    className="flex min-h-[68px] w-full items-center gap-3 p-3.5 text-left touch-manipulation active:bg-surface"
                   >
                     <div className="shrink-0">
                       {team.rank !== null && team.evaluationCount > 0 ? (
@@ -964,7 +991,7 @@ export default function LeaderboardPage() {
                         </strong>
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#57534E]">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#111111]/20 bg-[#FAF9F5] px-2 py-0.5">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#111111]/20 bg-raised px-2 py-0.5">
                           <i className={'size-2 rounded-full ' + (!team.evaluationCount ? 'bg-[#A8A29E]' : isUnderJudged ? 'bg-[#F15A14]' : 'bg-[#15803D]')} />
                           {coverageStatus}
                         </span>
@@ -980,9 +1007,9 @@ export default function LeaderboardPage() {
                       <strong className="block font-sans text-lg font-extrabold leading-none tabular-nums text-[#111111]">
                         {team.evaluationCount ? finalScore.toFixed(2) : '—'}
                       </strong>
-                      {mode === 'zscore' && !!team.evaluationCount && (
+                      {!!team.evaluationCount && (
                         <span className="mt-0.5 block font-sans text-[10px] font-bold tabular-nums text-[#57534E]">
-                          {team.zScore >= 0 ? '+' : ''}{team.zScore.toFixed(2)}σ
+                          {scoreDetail(team, mode)}
                         </span>
                       )}
                       <span className="mt-1 inline-flex items-center text-muted">
@@ -992,7 +1019,7 @@ export default function LeaderboardPage() {
                   </button>
 
                   {isExpanded && (
-                    <div className="border-t-2 border-[#111111] bg-[#FAF9F5] p-3.5">
+                    <div className="border-t-2 border-[#111111] bg-raised p-3.5">
                       {renderExpandedDetails(team, teamMentorNotes, teamEvals)}
                     </div>
                   )}
@@ -1005,13 +1032,13 @@ export default function LeaderboardPage() {
         {/* Desktop Ranked Table (md+) */}
         <div className="hidden max-h-[65dvh] overflow-auto scroll-pt-12 md:block" tabIndex={0} role="region" aria-label="Team rankings and evaluation coverage">
           <table className="w-full min-w-[680px] text-left font-sans text-sm tabular-nums [&_th]:px-3 [&_th]:py-3 [&_th]:text-xs [&_th]:uppercase [&_td]:border-t [&_td]:border-stone-200 [&_td]:px-3 [&_td]:py-3">
-            <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-[#FAF9F5] text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
+            <thead className="sticky top-0 z-10 border-b-2 border-[#111111] bg-raised text-[#111111] [&_th]:font-semibold [&_th]:text-[#111111]">
               <tr>
-                <th className="w-20">Rank</th>
+                <th className="w-20">{mode === 'raw' ? 'Raw rank' : 'Rank'}</th>
 
                 <th>Team &amp; Table</th>
                 <th>Coverage</th>
-                <th className="text-right">Final Score</th>
+                <th className="text-right">{mode === 'raw' ? 'Raw score' : 'Normalized score'}</th>
                 <th>Status</th>
                 <th className="text-right">Details</th>
               </tr>
@@ -1022,7 +1049,7 @@ export default function LeaderboardPage() {
                   <td colSpan={6} className="h-48 text-center">
                     <div role="status" aria-label="Loading leaderboard" className="space-y-3">
                       {[1, 2, 3].map((n) => (
-                        <div key={n} className="h-8 animate-pulse motion-reduce:animate-none rounded border-2 border-[#111111]/15 bg-[#FAF9F5]" />
+                        <div key={n} className="h-8 animate-pulse motion-reduce:animate-none rounded border-2 border-[#111111]/15 bg-raised" />
                       ))}
                     </div>
                   </td>
@@ -1090,7 +1117,7 @@ export default function LeaderboardPage() {
           <h2 className="text-lg font-extrabold">Evaluation Snapshot</h2>
           <dl className="mt-3 grid grid-cols-2 gap-2">
             {Object.entries({Teams: summary?.totalTeams, Evaluated: summary?.fullyEvaluated, Pending: pending, Evaluations: summary?.totalEvaluations}).map(([label,value]) =>
-              <div key={label} className="rounded-lg border-2 border-[#111111] bg-[#FAF9F5] px-3 py-2 shadow-[2px_2px_0_#111111]">
+              <div key={label} className="rounded-lg border-2 border-[#111111] bg-raised px-3 py-2 shadow-[2px_2px_0_#111111]">
                 <dt className="text-xs font-semibold text-[#57534E]">{label}</dt>
                 <dd className="text-xl font-extrabold">{value ?? '—'}</dd>
               </div>)}
@@ -1105,7 +1132,7 @@ export default function LeaderboardPage() {
       <section id="publication" className={card + ' scroll-mt-20 space-y-3 p-4 text-sm leading-relaxed'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-extrabold">Review &amp; Publish</h2>
-          <span className="rounded-full border border-[#111111] bg-[#FAF9F5] px-2 py-1 text-[10px] font-bold uppercase">
+          <span className="rounded-full border border-[#111111] bg-raised px-2 py-1 text-[10px] font-bold uppercase">
             {published ? 'Published' : current?.finalizedAt ? 'Finalized' : current?.status}
           </span>
         </div>
@@ -1114,7 +1141,7 @@ export default function LeaderboardPage() {
             <span>{roundFilter === 'all' ? 'Overall readiness' : 'Round ' + roundFilter + ' readiness'}</span>
             <span>{summary?.fullyEvaluated ?? '—'} / {summary?.totalTeams ?? '—'}</span>
           </div>
-          <div role="progressbar" aria-label="Evaluation readiness" aria-valuenow={readiness} className="h-2.5 overflow-hidden rounded-full border border-[#111111] bg-[#FAF9F5]">
+          <div role="progressbar" aria-label="Evaluation readiness" aria-valuenow={readiness} className="h-2.5 overflow-hidden rounded-full border border-[#111111] bg-raised">
             <div className={readiness === 100 ? 'h-full bg-[#15803D]' : 'h-full bg-[#F15A14]'} style={{width: readiness + '%'}}/>
           </div>
         </div>
@@ -1128,7 +1155,7 @@ export default function LeaderboardPage() {
             <p className="text-secondary">AI reports and certificates are optional for publication.</p>
           </div>
         </div>
-          <details className="rounded-lg bg-[#FAF9F5] p-2 text-xs leading-6 text-secondary">
+          <details className="rounded-lg bg-raised p-2 text-xs leading-6 text-secondary">
             <summary className="cursor-pointer font-bold">
               How scores are calculated · Official {active.normalizationEnabled ? 'judge-adjusted' : 'raw'}{' '}
               policy
@@ -1196,11 +1223,11 @@ export default function LeaderboardPage() {
               value={reportJob.completed + reportJob.failed}
               max={reportJob.total}
             />
-            <p>
-              {reportJob.completed} completed · {reportJob.total - reportJob.completed - reportJob.failed}{' '}
-              processing · {reportJob.failed} failed
+            <p role="status">
+              {reportSummary(reportJob)}
+              {reportJob.running && ` · ${reportJob.total - reportJob.completed - reportJob.failed} processing`}
             </p>
-            {!!reportJob.failed && (
+            {retryCount > 0 && (
               <>
                 <p>AI unavailable for some teams. You can still publish results and certificates.</p>
                 <button
@@ -1208,16 +1235,17 @@ export default function LeaderboardPage() {
                   disabled={reportJob.running}
                   onClick={() => void generateReports({ retryFailed: true })}
                 >
-                  Retry Failed
+                  Retry {retryCount} {retryCount === 1 ? 'report' : 'reports'}
                 </button>
               </>
             )}
           </section>
         )}
+        {reportError && <p role="alert" className="error">{reportError}</p>}
         <div className="grid gap-3">
           <button
             type="button"
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-white px-3 py-2 font-bold shadow-[2px_2px_0_#111111] touch-manipulation disabled:opacity-50"
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border-2 border-[#111111] bg-card px-3 py-2 font-bold shadow-[2px_2px_0_#111111] touch-manipulation disabled:opacity-50"
             disabled={Boolean(busy) || Boolean(reportJob?.running) || loading || !board?.summary.totalTeams}
             onClick={() => {
               void generateReports();
@@ -1227,7 +1255,7 @@ export default function LeaderboardPage() {
               <LoaderCircle size={16} className="animate-spin" />
             )}
             {reportJob?.running
-              ? `Generating AI reports: ${reportJob.completed} / ${reportJob.total} teams…`
+              ? `Generating AI reports: ${reportJob.completed + reportJob.failed} / ${reportJob.total} teams…`
               : busy === 'reports'
                 ? 'Starting report generation…'
                 : 'Generate AI Reports'}
@@ -1280,13 +1308,13 @@ export default function LeaderboardPage() {
           onClick={() => {
             void toggleEmail();
           }}
-          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border-2 border-[#111111]/20 bg-[#FAF9F5] px-3 text-xs font-semibold text-[#111111] hover:border-[#111111] sm:w-auto sm:border-0 sm:bg-transparent sm:px-0 sm:font-normal sm:text-muted"
+          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border-2 border-[#111111]/20 bg-raised px-3 text-xs font-semibold text-[#111111] hover:border-[#111111] sm:w-auto sm:border-0 sm:bg-transparent sm:px-0 sm:font-normal sm:text-muted"
         >
           <span
             className={`flex h-5 w-9 items-center rounded-full border border-[#111111] p-0.5 transition-colors ${current?.autoEmailAt ? 'bg-signal' : 'bg-raised'}`}
           >
             <span
-              className={`h-3.5 w-3.5 rounded-full border border-[#111111] transition-transform ${current?.autoEmailAt ? 'translate-x-4 bg-white' : 'bg-[#57534E]'}`}
+              className={`h-3.5 w-3.5 rounded-full border border-[#111111] transition-transform ${current?.autoEmailAt ? 'translate-x-4 bg-card' : 'bg-[#57534E]'}`}
             />
           </span>
           <Mail size={14} />
