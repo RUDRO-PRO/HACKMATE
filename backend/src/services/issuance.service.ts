@@ -19,7 +19,7 @@ export type Issue = {
 };
 export const issues = () => mongoose.connection.collection<Issue>('certificateIssues');
 export const customFonts = () =>
-  mongoose.connection.collection<{ _id: string; data: Buffer; name: string }>('certificateFonts');
+  mongoose.connection.collection<{ _id: string; data: Buffer; name: string; version?: string }>('certificateFonts');
 export const released = (e: EventDoc) =>
   e.status === 'published' && !!e.certificatesReleased && !!e.certificateTemplate;
 export const validName = (s: string, confirmed: boolean|null = false) =>

@@ -116,7 +116,10 @@ router.get('/hackathons/:id/backup', async (req, res) => {
         name + '.files',
         name === 'judgeAudio'
           ? { 'metadata.hackathonId': hackathonId }
-          : { _id: event.certificateTemplate?.fileId ?? null },
+          : { _id: { $in: event.certificateTemplate ? [
+              event.certificateTemplate.fileId,
+              ...(event.certificateTemplate.signatures ?? []).map((s:Row)=>s.fileId),
+            ] : [] } },
       );
       await collect(name + '.chunks', { files_id: { $in: files.map((f) => f._id) } });
     }
@@ -186,7 +189,10 @@ router.post('/restore', json({ limit: '128mb' }), async (req, res) => {
   event.archivedAt = null;
   event.autoEmailAt = null;
   event.createdAt = event.updatedAt = new Date();
-  if (event.certificateTemplate) event.certificateTemplate.fileId = ref(event.certificateTemplate.fileId);
+  if (event.certificateTemplate) {
+    event.certificateTemplate.fileId = ref(event.certificateTemplate.fileId);
+    for (const slot of event.certificateTemplate.signatures ?? []) slot.fileId = ref(slot.fileId);
+  }
   await new Hackathon(event).validate();
   for (const table of tables) {
     for (const [index, row] of records[table]!.entries()) {

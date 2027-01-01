@@ -39,8 +39,11 @@ export function defaultCertificateFields(baseWidth = 1600) {
 }
 
 export const certificateFonts = {
-  Elegant: ['Playfair Display', 'Cormorant Garamond'], Traditional: ['Libre Baskerville', 'Cinzel'],
-  Modern: ['Space Grotesk', 'Plus Jakarta Sans', 'Inter', 'Montserrat', 'IBM Plex Mono'], Handwritten: ['Great Vibes', 'Allura'], Professional: ['Roboto', 'Lora'],
+  Serif: ['Playfair Display', 'Cormorant Garamond', 'Libre Baskerville', 'Lora'],
+  Sans: ['Space Grotesk', 'Plus Jakarta Sans', 'Inter', 'Montserrat', 'Roboto'],
+  Script: ['Great Vibes', 'Allura'],
+  Display: ['Cinzel'],
+  Mono: ['IBM Plex Mono'],
 };
 export function printWarning(width: number, height: number) {
   return Math.max(width,height) < 1500 || Math.min(width,height) < 1050;

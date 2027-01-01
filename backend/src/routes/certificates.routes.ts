@@ -1,3 +1,5 @@
+import type { Signature } from '../../../packages/shared/src/certificateLayout.js';
+import { previewSignatures, readSignatures, signaturesSchema } from '../services/signature.service.js';
 import { frontendOrigin } from '../config/origins.js';
 import { Router, raw } from 'express';
 import { pipeline } from 'node:stream/promises';
@@ -9,19 +11,20 @@ import { Team, activeNames, legacyParticipants } from '../models/Team.js';
 import { withTransaction } from '../config/db.js';
 import { ApiError, objectId } from '../middleware/auth.js';
 import { CERTIFICATE_BUCKET, certificateFieldsSchema, serializeTemplateMetadata } from '../services/certificate.service.js';
-import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { certificateFonts } from '../../../packages/shared/src/constants.js';
-import { register, renderer, checkNames, outsideSubset } from '../services/renderCertificate.js';
+import { bundledFile, register, renderer, checkNames, outsideSubset } from '../services/renderCertificate.js';
 import { archives, batches, startBatch } from '../services/certificateBatch.js';
 import { type EventDoc, customFonts, issues, released, roster, validName } from '../services/issuance.service.js';
 
 const router = Router({ mergeParams: true });
-async function artwork(event: EventDoc) {
+async function artwork(event: EventDoc, preview?: Signature[]) {
   const t = event.certificateTemplate;
   if (!t) throw new ApiError(409, 'Upload a template first.');
   const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db!, { bucketName: CERTIFICATE_BUCKET });
   const font = await customFonts().findOne({ _id: String(event._id) }, { promoteBuffers: true });
   return {
+    signatures: preview ? await previewSignatures(preview,t) : await readSignatures(t.signatures?.filter(s=>s.enabled)),
     image: await buffer(bucket.openDownloadStream(t.fileId)),
     fields: certificateFieldsSchema.parse(t.fields.map((f) => f.toObject())),
     origin: (process.env.CERTIFICATE_PUBLIC_ORIGIN?.trim() || frontendOrigin).replace(/\/$/, ''),
@@ -43,9 +46,11 @@ router.get('/', async (_, res) => {
   const id = String(e._id);
   const [{ flags, rows, teams }, font, issued] = await Promise.all([
     roster(e),
-    customFonts().findOne({ _id: id }, { projection: { name: 1 } }),
+    customFonts().findOne({ _id: id }, { projection: { name: 1, version: 1 } }),
     issues().findOne({ eventId: id }, { projection: { _id: 1 } }),
   ]);
+  const config = serializeTemplateMetadata(e.certificateTemplate);
+  const signatures = await readSignatures(e.certificateTemplate?.signatures);
   const rosterTeams = teams.map(t => ({ id:t.id, name:t.name, teamCode:t.teamCode, members:activeNames(t) }));
   res.json({
     success: true,
@@ -53,8 +58,8 @@ router.get('/', async (_, res) => {
       flags,
       rows: rows.map(({ id, name, teamId, team, code, values }) => ({ id, name, teamId, team, code, values })),
       teams: rosterTeams, missingMembers: rosterTeams.filter(t => !t.members.length).length,
-      config: serializeTemplateMetadata(e.certificateTemplate), isReleased: released(e), releasedAt: e.releasedAt ?? null,
-      font: font?.name,
+      config: signatures.length ? {...config, signatures} : config, isReleased: released(e), releasedAt: e.releasedAt ?? null,
+      font: font?.name, fontVersion: font?.version,
       layoutSaved: !!e.certificateTemplate?.layoutSavedAt,
       issued: !!issued,
       released: released(e),
@@ -77,11 +82,10 @@ router.post('/font', raw({ type: 'application/octet-stream', limit: '5mb' }), as
     if(current.certificateTemplate?.fields.some(f=>f.enabled && f.fontFamily==='Custom') &&
        await issues().findOne({eventId:String(e._id)},{session}))
       throw new ApiError(409,'Reissue with a built-in font before replacing an issued typeface.');
-    await customFonts().updateOne({ _id: String(e._id) }, { $set: { name, data: req.body } }, { upsert: true,session });
+    await customFonts().updateOne({ _id: String(e._id) }, { $set: { name, data: req.body, version: randomUUID() } }, { upsert: true,session });
   });
   res.json({ success: true, data: { name } });
 });
-const resolveFont = createRequire(import.meta.url);
 router.get('/typeface/:name', async (req,res) => sendTypeface(req,res,res.locals.event));
 export async function sendTypeface(req: import('express').Request, res: import('express').Response, event: EventDoc) {
   const name = req.params.name;
@@ -94,15 +98,12 @@ export async function sendTypeface(req: import('express').Request, res: import('
   const face = Object.values(certificateFonts).flat().find(n=>n===name)?.toLowerCase().replaceAll(' ','-');
   if (!face) throw new ApiError(404, 'Unknown typeface.');
   const weight = z.enum(['400','500','600','700']).default('400').parse(req.query.weight);
-  const style = req.query.italic === '1' ? 'italic' : 'normal';
-  for (const variant of new Set([weight+'-'+style,weight+'-normal','400-'+style,'400-normal'])) {
-    let file: string;
-    try { file = resolveFont.resolve('@fontsource/'+face+'/files/'+face+'-latin-'+variant+'.woff2'); }
-    catch { continue; }
-    res.set('Cache-Control','private, max-age=86400').set('X-Font-Variant',variant).sendFile(file);
-    return;
+  try {
+    const { path, variant } = bundledFile(face, weight, req.query.italic === '1');
+    res.set('Cache-Control','private, max-age=86400').set('X-Font-Variant',variant).sendFile(path);
+  } catch {
+    throw new ApiError(503,'This typeface is unavailable. Select another font.');
   }
-  throw new ApiError(503,'This typeface is unavailable. Select another font.');
 }
 
 router.get('/preflight', async (_,res)=>{
@@ -121,12 +122,15 @@ router.get('/preflight', async (_,res)=>{
 
 router.post('/preview', async (req, res) => {
   const event: EventDoc = res.locals.event;
-  const body = z.object({ id: z.string(), fields: certificateFieldsSchema, format: z.enum(['png','pdf']).default('png') }).parse(req.body);
+  const body = z.object({ id: z.string(), fields: certificateFieldsSchema, signatures: signaturesSchema.optional(), format: z.enum(['png','pdf']).default('png') }).parse(req.body);
   const teamId = objectId.parse(body.id.split('-')[0]);
   const { rows } = await roster(event, null, teamId);
   const row = rows.find((r) => r.id === body.id);
   if (!row) throw new ApiError(409, 'Select an eligible participant.');
-  const draw = await renderer({ ...(await artwork(event)), fields: body.fields });
+  const art = await artwork(event,body.signatures);
+  if (!art.custom && body.fields.some(f => f.enabled && f.fontFamily === 'Custom'))
+    throw new ApiError(409, 'Upload the selected custom font before previewing.');
+  const draw = await renderer({ ...art, fields: body.fields });
   const { bytes, warnings } = await draw(row, body.format === 'pdf');
   res
     .set('Access-Control-Expose-Headers', 'X-Fit-Warning')
@@ -231,4 +235,5 @@ router.get('/batch', async (req, res) => {
     await pipeline(archives().openDownloadStream(job.file), res);
   } else res.json({ success: true, data: job });
 });
+router.use(() => { throw new ApiError(404, 'Certificate route not found'); });
 export default router;

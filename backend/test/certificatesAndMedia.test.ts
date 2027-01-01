@@ -80,6 +80,15 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
 
     const noMembers=await req(eventPath+'/teams/bulk','POST',{teams:[{name:'Without Names',tableNumber:'T-2'}]});
     assert.equal(noMembers.statusCode,201);
+    for (const [suffix, status, error] of [
+      ['/preflight', 409, 'Upload a template first.'],
+      ['/typeface/Unknown', 404, 'Unknown typeface.'],
+      ['/unknown', 404, 'Certificate route not found'],
+    ] as const) {
+      const response = await req(eventPath + '/certificates' + suffix);
+      assert.equal(response.statusCode, status);
+      assert.deepEqual(response.json, { success: false, error });
+    }
     const preflight=await req(eventPath+'/certificates');
     assert.ok(preflight.json.data.flags.some((flag:string)=>flag.includes('No registered names')));
     const staff = await req(`${eventPath}/staff`, 'POST', { name: 'Judge One', email: 'j1@example.org', role: 'judge' });
@@ -165,8 +174,41 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.equal(uploadJpg.json.data.height, 800);
 
     assert.equal((await req(eventPath+'/certificate-template/layout','PATCH',{fields:pngMeta.fields})).statusCode,409);
+    const teamImg = await fetch(base + '/api/team/certificate-template/image', { headers: { Authorization: `Bearer ${teamToken}` } });
+    assert.equal(teamImg.status, 200);
+    assert.equal(teamImg.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await teamImg.arrayBuffer()), jpg);
+
+    const ink = createCanvas(240,60);
+    const pen = ink.getContext('2d');
+    pen.fillStyle='#1D4ED8';
+    pen.fillRect(10,15,220,30);
+    const signature = {key:'signature1',enabled:true,xPercent:25,yPercent:80,widthPercent:20,heightPercent:10,
+      imageData:ink.toDataURL('image/png')};
+    const hidden = {...signature,key:'signature2',xPercent:75,enabled:false};
+    const save = (signatures: unknown[]) => req(eventPath+'/certificate-template/layout','PATCH',
+      {confirmation:'Cert Event',fields:pngMeta.fields,signatures});
+    for (const invalid of [
+      [signature,hidden,signature], [signature,signature], [{...signature,key:'signature3'}],
+      [{...signature,imageData:'data:image/png;base64,'+jpg.toString('base64')}],
+      [{...signature,imageData:'data:image/png;base64,'+Buffer.alloc(500*1024+1).toString('base64')}],
+      [signature,{...hidden,imageData:signature.imageData.slice(0,64)}],
+    ]) assert.equal((await save(invalid)).statusCode,400);
+    const countFiles=()=>mongoose.connection.collection('certificateTemplates.files').countDocuments();
+    const stale=await req(eventPath+'/certificate-template/layout','PATCH',{
+      layoutVersion:pngMeta.layoutVersion,fields:pngMeta.fields,signatures:[signature]});
+    assert.equal(stale.statusCode,409);
+    assert.equal(await countFiles(),1);
+    async function checkInk(bytes:ArrayBuffer) {
+      const ctx=createCanvas(1200,800).getContext('2d');
+      ctx.drawImage(await loadImage(Buffer.from(bytes)),0,0);
+      assert.deepEqual([...ctx.getImageData(300,640,1,1).data],[29,78,216,255]);
+      assert.equal(ctx.getImageData(900,640,1,1).data[2],0,'Hidden ink remains private');
+      assert.equal(ctx.getImageData(300,660,1,1).data[2],0,'Ink retains its source aspect ratio');
+    }
+
     const updatedLayout = await req(`${eventPath}/certificate-template/layout`, 'PATCH', {
-      confirmation:"Cert Event", fields: [
+      confirmation:"Cert Event", signatures:[signature,hidden], fields: [
         { key: 'participantName', enabled: true, xPercent: 50, yPercent: 45, fontSize: 60, fontFamily: 'serif', color: '#111111', align: 'center', fontWeight: 'bold' },
         { key: 'teamName', enabled: true, xPercent: 50, yPercent: 60, fontSize: 32, color: '#222222', align: 'center', fontWeight: 'normal' },
         { key: 'problemStatement', enabled: true, xPercent: 50, yPercent: 68, fontSize: 24, color: '#222222', align: 'center', fontWeight: 'normal' },
@@ -174,6 +216,13 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     });
     assert.equal(updatedLayout.statusCode, 200);
     assert.equal(updatedLayout.json.data.fields.length, 3);
+    const stored=(await Hackathon.findById(eventId).lean())!.certificateTemplate!.signatures!;
+    assert.equal(stored.length,2);
+    assert.ok(stored[0]?.fileId && !('imageData' in stored[0]));
+    assert.equal(stored[0].heightPercent,7.5);
+    const config=(await req(eventPath+'/certificates')).json.data.config;
+    assert.equal(config.signatures[0].imageData,signature.imageData);
+    assert.equal(config.signatures[1].enabled,false);
     assert.equal(updatedLayout.json.data.fields[0].fontFamily, 'serif');
 
     const orgImg = await fetch(base + `${eventPath}/certificate-template/image`, { headers: { Authorization: `Bearer ${owner}` } });
@@ -191,11 +240,46 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.notEqual(recipients[0].id, recipients[1].id);
     const live = await packet();
     assert.equal(live.released,true);
+    assert.equal(live.config.signatures,undefined);
+    const issuedPng=await fetch(base+'/api/team/certificates/'+recipients[0].id+'/png',
+      {headers:{Authorization:'Bearer '+teamToken}});
+    assert.equal(issuedPng.status,200);
+    await checkInk(await issuedPng.arrayBuffer());
     assert.ok(live.releasedAt);
     assert.deepEqual(live.members.map(({name,certificateId}:{name:string;certificateId:string})=>({name,id:certificateId})),
       recipients.map(({name,id}:{name:string;id:string})=>({name,id})));
     assert.equal(live.config.fields[0].id,'participantName');
     assert.equal(live.config.fields[0].label,'Participant Name');
+    const certificates = eventPath + '/certificates';
+    const preview = await fetch(base + certificates + '/preview', {
+      method:'POST', headers:{Authorization:'Bearer ' + owner,'Content-Type':'application/json'},
+      body:JSON.stringify({id:recipients[0].id, fields:live.config.fields, format:'pdf'}),
+    });
+    assert.equal(preview.status,200);
+    const proof = await PDFDocument.load(await preview.arrayBuffer());
+    assert.ok(proof.getSubject()?.endsWith('/verify/' + recipients[0].id));
+    const batch = await req(certificates + '/batch', 'POST', {});
+    assert.equal(batch.statusCode,202);
+    let job = batch.json.data;
+    for (let attempt=0; job.state==='running' && attempt<100; attempt++) {
+      await new Promise(resolve=>setTimeout(resolve,100));
+      job = (await req(certificates + '/batch')).json.data;
+    }
+    assert.equal(job.state,'ready');
+    assert.equal(job.completed,job.total);
+    const zip = await fetch(base + certificates + '/batch?download=1', {headers:{Authorization:'Bearer ' + owner}});
+    assert.equal(zip.status,200);
+    const batchPdfs = Object.values(unzipSync(new Uint8Array(await zip.arrayBuffer())));
+    assert.equal(batchPdfs.length,job.total);
+    for (const doc of [proof,...await Promise.all(batchPdfs.map(bytes=>PDFDocument.load(bytes)))]) {
+      const objects=doc.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'));
+      assert.ok(objects && 'keys' in objects && 'lookup' in objects);
+      const embedded=objects.lookup(objects.keys()[0]!,PDFRawStream);
+      const rgb=inflateSync(embedded.getContents());
+      const pixel=(x:number,y:number)=>[...rgb.subarray(3*(y*1200+x),3*(y*1200+x+1))];
+      assert.deepEqual(pixel(300,640),[29,78,216]);
+      assert.deepEqual(pixel(900,640),[0,0,0]);
+    }
     const verify = '/api/team/verify/' + recipients[1].id;
     assert.equal((await req('/api/team/verify/invalid','GET',undefined,'')).statusCode,404);
     const otherToken=signToken({role:'team',sub:noMembers.json.data[0].id,teamId:noMembers.json.data[0].id});
@@ -231,10 +315,9 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     assert.equal((await req(modify,'PATCH',{confirmation:'Builders',members:['Pat','Samuel']})).statusCode,200);
     assert.equal((await req(verify, 'GET', undefined, '')).statusCode, 404);
 
-    const teamImg = await fetch(base + '/api/team/certificate-template/image', { headers: { Authorization: `Bearer ${teamToken}` } });
-    assert.equal(teamImg.status, 200);
-    assert.equal(teamImg.headers.get('content-type'), 'image/jpeg');
-    assert.deepEqual(Buffer.from(await teamImg.arrayBuffer()), jpg);
+    const signed = await fetch(base+'/api/team/certificate-template/image',{headers:{Authorization:'Bearer '+teamToken}});
+    assert.equal(signed.headers.get('content-type'),'image/png');
+    await checkInk(await signed.arrayBuffer());
 
     await TeamReport.deleteOne({teamId});
     const pending=(await req('/api/team/scorecard','GET',undefined,teamToken)).json.data;
@@ -243,6 +326,7 @@ test('health, webm voice upload, certificate template upload/layout, and team pu
     // Delete template resets to null
     const deleted = await req(`${eventPath}/certificate-template`, 'DELETE');
     assert.equal(deleted.statusCode, 200);
+    assert.equal(await countFiles(),0);
     assert.equal(deleted.json.data.certificateTemplate, null);
     assert.equal((await Hackathon.findById(eventId).select('+revision'))!.revision, beforeTemplates + 11);
     const scorecardAfterDelete = await req('/api/team/scorecard', 'GET', undefined, teamToken);
@@ -263,15 +347,22 @@ test('withdrawn and ineligible participants never receive fallback certificates'
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { fit, renderer, outsideSubset, family } from '../src/services/renderCertificate.js';
 import { defaultCertificateFields, printWarning, certificateFonts } from '../../packages/shared/src/constants.js';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { inflateSync } from 'node:zlib';
+import { unzipSync } from 'fflate';
 
 test('every studio font supports server preflight and rendering',async()=>{
   const field=defaultCertificateFields().find(f=>f.enabled)!;
+  const widths=new Set<number>();
+  const ctx=createCanvas(800,200).getContext('2d');
   for(const fontFamily of Object.values(certificateFonts).flat()){
     const selected={...field,fontFamily,italic:true};
     assert.deepEqual(outsideSubset(selected,[{id:'latin',name:'Ada'}]),[]);
-    assert.ok(await family(selected));
+    const face=await family(selected);
+    assert.ok(face);
+    widths.add(fit(ctx,selected,'Certificate Studio',800,200,face).width);
   }
+  assert.equal(widths.size,Object.values(certificateFonts).flat().length);
 });
 
 test('print warning, actual ink fit and original PDF/PNG geometry',async()=>{
@@ -286,6 +377,8 @@ test('print warning, actual ink fit and original PDF/PNG geometry',async()=>{
     const layout=fit(canvas.getContext('2d'),field,name,320,60,'sans-serif');
     assert.ok(layout.ok && layout.width<=320 && layout.height<=60 && layout.width>0);
   }
+  const title=fit(canvas.getContext('2d'),{...field,titlecase:true},"o'NEIL-smITH",320,60,'sans-serif');
+  assert.equal(title.runs[0]?.line, "O'Neil-Smith");
   const draw=await renderer({image:canvas.toBuffer('image/png'),origin:'https://example.test',fields:[field]});
   const row={name:'Ananya',id:'abc',team:'One',teamId:'t',code:'T',values:{participantName:'Ananya',date:'',teamName:'',eventName:'',projectTitle:'',problemStatement:'',track:'',verificationId:'abc',rank:'',award:'Participation'}};
   const tiny=fit(canvas.getContext('2d'),{...field,minFontSize:20,maxFontSize:25},'Longname'.repeat(8),40,26,'sans-serif');

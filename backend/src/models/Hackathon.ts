@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { signatureKeys } from '../../../packages/shared/src/certificateLayout.js';
 import { CERTIFICATE_FIELD_KEYS } from '../../../packages/shared/src/constants.js';
 
 const rubricSchema = new Schema({
@@ -26,12 +27,24 @@ const certificateFieldSchema = new Schema({
   verticalAlign: { type: String, enum: ['top','middle','bottom'] },
   align: { type: String, enum: ['left', 'center', 'right'], default: 'center', required: true },
   awardText: String, fontFamily: String, widthPercent: Number, heightPercent: Number, maxFontSize: Number, minFontSize: Number,
-  uppercase: Boolean, fontSizePct: Number, label: String, id: String,
+  uppercase: Boolean, titlecase: Boolean, fontSizePct: Number, label: String, id: String,
   letterSpacing: Number, italic: Boolean, lineHeight: Number,
   fontWeight: { type: String, enum: ['normal', 'bold', '400','500','600','700'], default: 'bold', required: true },
 }, { _id: false });
 
+const signatureSchema = new Schema({
+  key: { type: String, enum: signatureKeys, required: true },
+  enabled: { type: Boolean, required: true },
+  fileId: { type: Schema.Types.ObjectId, required: true },
+  xPercent: { type: Number, min: 0, max: 100, required: true },
+  yPercent: { type: Number, min: 0, max: 100, required: true },
+  widthPercent: { type: Number, min: Number.EPSILON, max: 100, required: true },
+  heightPercent: { type: Number, min: Number.EPSILON, max: 100, required: true },
+}, { _id: false });
+
 const certificateTemplateSchema = new Schema({
+  signatures: { type: [signatureSchema], default: undefined,
+    validate: (items: {key: string}[]) => items.length <= 2 && new Set(items.map(s=>s.key)).size === items.length },
   edition: String, layoutSavedAt: Date,
   fileId: { type: Schema.Types.ObjectId, required: true },
   contentType: { type: String, enum: ['image/png', 'image/jpeg', 'image/webp'], required: true },

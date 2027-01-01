@@ -41,6 +41,14 @@ test('the published team score portal exports one named certificate per member',
   };
   let payload = { locked: true, message: 'Results are locked.' };
   await page.route('**/api/team/scorecard', route => route.fulfill({ json: { success: true, data: payload } }));
+  const recipients = ['Sam', 'Jo', 'Pat'];
+  await page.route('**/api/team/certificates', route => route.fulfill({json:{success:true,data:{
+    teamId:team.id, teamName:team.name, config:template, released:true,
+    members: (report.team.members.length ? recipients : []).map((name,i)=>({name,certificateId:String(i),values:{}})),
+  }}}));
+  const inter = await readFile(require('node:module').createRequire(require.resolve('../../backend/package.json'))
+    .resolve('@fontsource/inter/files/inter-latin-400-normal.woff2'));
+  await page.route('**/api/team/certificates/typeface/**',route=>route.fulfill({contentType:'font/woff2',body:inter}));
   const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
   await page.route('**/api/team/certificate-template/image', route =>
     route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }));
@@ -58,22 +66,21 @@ test('the published team score portal exports one named certificate per member',
   assert.equal(await page.getByText('Download PNG').count(), 0);
   payload = report;
   await page.getByRole('button', { name: 'Refresh results' }).click();
-  const section = page.locator('section').filter({ has: page.getByText('Your Team Certificates') });
-  await section.waitFor();
-  const recipients = ['Sam', 'Jo', 'Pat'];
+  const section = page.getByRole('region',{name:'Team Certificates'});
+  await section.getByText('Download PNG').first().waitFor();
   for (const format of ['PNG', 'PDF']) {
-    const buttons = section.getByRole('button', { name: format==='PDF'?'Download official certificate (PDF)':'Download PNG', exact: true });
+    const buttons = section.getByRole('button', { name: 'Download '+format, exact: true });
     assert.equal(await buttons.count(), recipients.length);
     for (const [index, name] of recipients.entries()) {
       await section.getByText(name, { exact: true }).waitFor();
       const [download] = await Promise.all([page.waitForEvent('download'), buttons.nth(index).click()]);
-      assert.equal(download.suggestedFilename(), `${name}-certificate.${format.toLowerCase()}`);
+      assert.equal(download.suggestedFilename(), `HackMate_Builders_${name}.${format.toLowerCase()}`);
       assert.deepEqual(await page.evaluate(() => window.certificateText.splice(0)), [name]);
     }
   }
-  const [archive] = await Promise.all([page.waitForEvent('download'), section.getByText('Download All Team Certificates (ZIP)').click()]);
+  const [archive] = await Promise.all([page.waitForEvent('download'), section.getByText('Download all PDFs (ZIP)').click()]);
   const files = unzipSync(await readFile(await archive.path()));
-  assert.deepEqual(Object.keys(files), recipients.map((name, i) => `${i+1}-${name}-certificate.pdf`));
+  assert.deepEqual(Object.keys(files), recipients.map((name, i) => `${i+1}-HackMate_Builders_${name}.pdf`));
   for (const file of Object.values(files)) assert.equal(Buffer.from(file.subarray(0, 4)).toString(), '%PDF');
   assert.deepEqual(await page.evaluate(() => window.certificateText.splice(0)), recipients);
   template.fields[0].enabled = false;
@@ -82,9 +89,9 @@ test('the published team score portal exports one named certificate per member',
   report.team.members = [];
   report.team.leaderName = '';
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await section.waitFor();
-  assert.equal(await section.getByText('Download PNG').count(), 1);
-  assert.equal(await section.getByText('Download All Team Certificates (ZIP)').count(), 0);
+  await section.getByText(/No eligible names/).waitFor();
+  assert.equal(await section.getByText('Download PNG').count(), 0);
+  assert.equal(await section.getByText('Download all PDFs (ZIP)').count(), 0);
   await page.getByText(/Not evaluated · Unranked/).waitFor();
   assert.equal(await page.getByText('Winning Gap Analysis').count(),0);
   payload={...report,totalTeams:4,evaluationCount:1,totalScore:80,rawAvgScore:80,
@@ -108,7 +115,7 @@ test('the published team score portal exports one named certificate per member',
   assert.equal(await page.getByText('Winning Gap Analysis').count(),0);
   assert.equal(await page.getByText('80% vs. 85%',{exact:true}).count(),0);
 });
-test('sample CSV to published team PDFs through Setup, Studio, and the team portal', async (t) => {
+async function studioSession(t) {
   const apiRequire = require('node:module').createRequire(require.resolve('../../backend/package.json'));
   const { MongoMemoryReplSet } = apiRequire('mongodb-memory-server');
   const mongoose = apiRequire('mongoose');
@@ -120,7 +127,6 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
   const mongo = await MongoMemoryReplSet.create({ binary: { version: '7.0.14' }, replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri());
   const { app: api } = await import('../../backend/dist/backend/src/index.js');
-  const { signToken } = await import('../../backend/dist/backend/src/middleware/auth.js');
   const apiServer = api.listen(0, '127.0.0.1');
   await new Promise(resolve => apiServer.once('listening', resolve));
   let browser;
@@ -131,8 +137,12 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
     await mongo.stop();
   });
   const base = `http://127.0.0.1:${apiServer.address().port}`;
-  const organizer = { id: new mongoose.Types.ObjectId().toString(), name: 'Organizer', email: 'test@example.org' };
-  const token = signToken({ role: 'organizer', sub: organizer.id });
+  const registration = await fetch(base + '/api/auth/organizer/register', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name:'Organizer', email:'test@example.org', password:crypto.randomUUID()}),
+  });
+  assert.equal(registration.status, 201);
+  const {data:{organizer, token}} = await registration.json();
   async function request(url, method = 'GET', body) {
     const response = await fetch(base + url, {
       method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -151,8 +161,9 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
   browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
   const page = await browser.newPage();
   const apiKey = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000').replace(/\/$/, '');
-  await page.addInitScript(({ apiKey, organizer, token }) => {
+  await page.addInitScript(({ apiKey, organizer, token, eventId }) => {
     localStorage.setItem('hackmate.organizer:' + apiKey, JSON.stringify({ organizer, token }));
+    localStorage.setItem('hackmate.active:' + apiKey + ':' + organizer.id, eventId);
     window.stamps = [];
     const original = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (name, x, y, ...args) {
@@ -160,12 +171,222 @@ test('sample CSV to published team PDFs through Setup, Studio, and the team port
       window.stamps.push({ name, fits: x - metrics.actualBoundingBoxLeft >= -1 && x + metrics.actualBoundingBoxRight <= this.canvas.width + 1 });
       return original.call(this, name, x, y, ...args);
     };
-  }, { apiKey, organizer, token });
+  }, { apiKey, organizer, token, eventId:event.id });
   // Forward the production bundle's configured API origin to this test's isolated API.
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     await route.fulfill({ response: await route.fetch({ url: base + url.pathname + url.search }).catch(()=>{throw new Error('Local API request failed for '+url.pathname)}) });
   });
+  return { page, browser, event, eventPath, other, apiKey, apiRequire, base, token, request };
+}
+
+async function assertTestDownloads(page,apiRequire) {
+  const button = name => page.getByRole('button',{name,exact:true});
+  const image=apiRequire('@napi-rs/canvas').createCanvas(800,553);
+  const canvas = page.getByLabel('Certificate preview', {exact:true});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const expected = await canvas.evaluate(c=>c.toDataURL().split(',')[1]);
+  for (const format of ['PNG','PDF']) {
+    const [file] = await Promise.all([page.waitForEvent('download'),button('Download Test '+format).click()]);
+    const bytes = await readFile(await file.path());
+    if (format === 'PNG') assert.ok(bytes.equals(Buffer.from(expected,'base64')));
+    else {
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const doc = await pdfjs.getDocument({data:Uint8Array.from(bytes)}).promise;
+      try {
+        const sheet = await doc.getPage(1);
+        assert.ok(Math.abs(sheet.view[2]-192)<0.01);
+        const ops = await sheet.getOperatorList();
+        const [key] = ops.argsArray[ops.fnArray.indexOf(pdfjs.OPS.paintImageXObject)];
+        const raster = await new Promise(resolve=>sheet.objs.get(key,resolve));
+        assert.deepEqual([raster.width,raster.height],[800,553]);
+        const ctx = image.getContext('2d');
+        ctx.drawImage(await apiRequire('@napi-rs/canvas').loadImage(Buffer.from(expected,'base64')),0,0);
+        const original = ctx.getImageData(0,0,800,553).data.filter((_,i)=>i%4!==3);
+        assert.ok(Buffer.from(raster.data).equals(Buffer.from(original)), 'The PDF contains the live RGB pixels');
+      } finally { await doc.destroy(); }
+    }
+  }
+}
+
+test('signature cleanup, placement, export, save, replace and removal', async t=>{
+  const {page,apiRequire,request,eventPath} = await studioSession(t);
+  page.setDefaultTimeout(12000);
+  const {createCanvas,loadImage}=apiRequire('@napi-rs/canvas');
+  const canvas=createCanvas(800,553);
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#FBF5E6';
+  ctx.fillRect(0,0,800,553);
+  await request(eventPath+'/certificate-template','POST',{imageBase64:canvas.toBuffer('image/png').toString('base64')});
+  await page.goto(origin+'/organizer/certificates');
+  const button = name => page.getByRole('button',{name,exact:true});
+  const first=page.getByRole('group',{name:'Signature 1',exact:true});
+  const second=page.getByRole('group',{name:'Signature 2',exact:true});
+  const input=first.locator('input[type=file]');
+  await input.setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('no pixels')});
+  await first.getByRole('alert').waitFor();
+  await input.setInputFiles({name:'large.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(2097153)});
+  await first.getByText(/up to 2 MB/).waitFor();
+  const paper=createCanvas(1800,900);
+  const pen=paper.getContext('2d');
+  const shade=pen.createLinearGradient(0,0,1800,0);
+  shade.addColorStop(0,'#bcbcbc');
+  shade.addColorStop(1,'#ffffff');
+  pen.fillStyle=shade;
+  pen.fillRect(0,0,1800,900);
+  pen.strokeStyle='#253343';
+  pen.lineWidth=22;
+  pen.beginPath();pen.moveTo(500,450);pen.bezierCurveTo(850,50,800,750,1300,450);pen.stroke();
+  const photo={name:'ink.jpg',mimeType:'image/jpeg',buffer:paper.toBuffer('image/jpeg')};
+  await input.setInputFiles(photo);
+  const preview=first.getByRole('img');
+  await preview.waitFor();
+  const before=await preview.getAttribute('src');
+  const png=await loadImage(Buffer.from(before.split(',')[1],'base64'));
+  assert.ok(png.width<600 && png.height<320 && png.width>500);
+  const check=createCanvas(png.width,png.height).getContext('2d');
+  check.drawImage(png,0,0);
+  assert.equal(check.getImageData(2,2,1,1).data[3],0);
+  await first.getByRole('slider',{name:'Paper removal sensitivity'}).fill('230');
+  assert.notEqual(await preview.getAttribute('src'),before);
+  await first.getByRole('button',{name:'Blue'}).click();
+  const ink=await loadImage(Buffer.from((await preview.getAttribute('src')).split(',')[1],'base64'));
+  check.clearRect(0,0,png.width,png.height);
+  check.drawImage(ink,0,0);
+  const pixels=check.getImageData(0,0,png.width,png.height).data;
+  const point=pixels.findIndex((v,i)=>i%4===3 && v===255);
+  assert.ok(point>0);
+  assert.deepEqual([...pixels.slice(point-3,point)],[29,78,216]);
+  const layer=button('Signature 1');
+  await layer.hover();
+  const initial=await layer.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(initial.x+initial.width/2+22,initial.y+initial.height/2-30,{steps:4});
+  await page.mouse.up();
+  const moved=await layer.boundingBox();
+  assert.ok(Math.abs(moved.x-initial.x-22)<1);
+  await layer.press('Shift+ArrowRight');
+  assert.ok((await layer.boundingBox()).x>moved.x);
+  await layer.getByTitle('Resize box').hover();
+  const grip=await layer.getByTitle('Resize box').boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(grip.x+34,grip.y+15,{steps:3});
+  await page.mouse.up();
+  const resized=await layer.boundingBox();
+  assert.ok(resized.width>moved.width);
+  assert.ok(Math.abs(resized.width/resized.height-ink.width/ink.height)<.02);
+  await second.locator('input[type=file]').setInputFiles({name:'second.webp',mimeType:'image/webp',buffer:paper.toBuffer('image/webp')});
+  await second.getByRole('button',{name:'Black'}).click();
+  await button('Signature 2').waitFor();
+  await second.getByRole('button',{name:'Hide'}).click();
+  assert.equal(await button('Signature 2').count(),0);
+  await assertTestDownloads(page,apiRequire);
+  const save=async()=>{
+    const done=page.waitForResponse(r=>r.url().endsWith('/certificate-template/layout'));
+    await button('Save Layout').click();
+    assert.equal((await done).status(),200);
+    await page.getByText('0 overflow warnings').waitFor();
+  };
+  await save();
+  const config=(await request(eventPath+'/certificates')).config;
+  assert.equal(config.signatures.length,2);
+  assert.equal(config.signatures[1].enabled,false);
+  assert.equal(config.signatures[0].imageData,await preview.getAttribute('src'));
+  assert.ok(config.signatures[0].xPercent>28);
+  await page.reload();
+  await preview.waitFor();
+  assert.equal(await preview.getAttribute('src'),config.signatures[0].imageData);
+  await second.getByRole('button',{name:'Show'}).click();
+  await button('Signature 2').waitFor();
+  await input.setInputFiles({name:'new.png',mimeType:'image/png',buffer:paper.toBuffer('image/png')});
+  await page.waitForFunction(old=>document.querySelector('img[alt="Signature 1 cleaned preview"]')?.src!==old,config.signatures[0].imageData);
+  await first.getByRole('button',{name:'Remove'}).click();
+  await save();
+  assert.deepEqual((await request(eventPath+'/certificates')).config.signatures.map(s=>s.key),['signature2']);
+});
+
+test('studio recovers from missing routes, caches typefaces and exports the live artwork without a roster', async t => {
+  const { page, eventPath, apiRequire } = await studioSession(t);
+  page.setDefaultTimeout(12000);
+  const missing = route => route.fulfill({status:404,json:{success:false,error:'Route not found'}});
+  await page.route('**' + eventPath + '/certificates', missing, { times:1 });
+  await page.goto(origin + '/organizer/certificates');
+  const button = name => page.getByRole('button',{name,exact:true});
+  await page.getByText(/Certificate API not found on the active server/).waitFor();
+  assert.equal(await page.getByText(/Loading roster|Loading eligibility/).count(), 0);
+  assert.ok(await button('Download Test PNG').isDisabled());
+  await button('Retry').click();
+  await page.getByText(/0 eligible participants/).waitFor();
+  await page.route('**' + eventPath + '/certificates/preflight', missing, { times:1 });
+  const image=apiRequire('@napi-rs/canvas').createCanvas(800,553);
+  image.getContext('2d').fillStyle = '#ffffff';
+  image.getContext('2d').fillRect(0,0,800,553);
+  await page.getByLabel('Upload certificate template').setInputFiles({
+    name:'test.png',mimeType:'image/png',buffer:image.toBuffer('image/png'),
+  });
+  await page.getByText('Preflight unavailable.').waitFor();
+  await button('Retry').click();
+  await page.getByText('0 overflow warnings').waitFor();
+  assert.ok(await button('Finalize & Release Certificates').isDisabled());
+  await page.route('**' + eventPath + '/certificates/batch', missing, { times:1 });
+  await page.getByText('Batch downloads & reissue').click();
+  await page.getByText(/Certificate API not found on the active server/).waitFor();
+  await button('Retry').click();
+  await page.getByText(/Certificate API not found on the active server/).waitFor({state:'hidden'});
+  await page.getByRole('checkbox',{name:'Event Name'}).check();
+  await page.route('**/typeface/Roboto?*', route=>route.abort(), {times:1});
+  const requests=[];
+  page.on('request', req => { if (req.url().includes('/typeface/')) requests.push(req.url()); });
+  await button('Typeface · Inter').click();
+  const samples=page.locator('[role=option] [data-font^=HackMate]');
+  await page.getByText('Roboto · Preview unavailable').waitFor();
+  await button('Retry fonts').click();
+  await samples.nth(12).waitFor();
+  assert.equal(new Set(await samples.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fontFamily))).size,13);
+  await page.getByRole('option',{name:/Great Vibes/}).click();
+  const trigger=button('Typeface · Great Vibes');
+  await trigger.click();
+  await samples.nth(12).waitFor();
+  await button('Close').click();
+  assert.equal(requests.filter(url=>url.includes('/Roboto?')).length,2);
+  assert.equal(new Set(requests).size, requests.length-1);
+  await button('Uppercase').click();
+  await page.getByLabel('Hex value').fill('#C43500');
+  const field = page.locator('button[aria-label="Event Name"]');
+  await field.getByTitle('Resize box').hover();
+  const start = await field.boundingBox();
+  const grip = await field.getByTitle('Resize box').boundingBox();
+  await page.mouse.move(grip.x+8,grip.y+8);
+  await page.mouse.down();
+  await page.mouse.move(grip.x+40,grip.y+12,{steps:3});
+  await page.mouse.up();
+  const resized = await field.boundingBox();
+  assert.ok(resized.width>start.width);
+  assert.ok(Math.abs(resized.width/resized.height-start.width/start.height)<0.02);
+  await field.press('Shift+ArrowDown');
+  await button('Center Y').click();
+  await page.waitForFunction(() => window.stamps.at(-1)?.name === 'ROSTER TEST');
+  await assertTestDownloads(page,apiRequire);
+  await field.press('Delete');
+  assert.ok(!await page.getByRole('checkbox',{name:'Event Name'}).isChecked());
+  await button('Undo').click();
+  await field.waitFor();
+  const font = await readFile(apiRequire.resolve('@fontsource/lora/files/lora-latin-400-normal.woff2'));
+  await page.getByLabel('Custom font').setInputFiles({name:'custom.woff2',mimeType:'font/woff2',buffer:font});
+  await button('Typeface · Custom').locator('[data-font^=HackMate]').waitFor();
+  assert.equal(requests.filter(url=>url.endsWith('/Custom')).length,1);
+  await button('Title case').click();
+  await button('Save Layout').click();
+  await page.getByText('Certificate layout saved.',{exact:true}).first().waitFor();
+  await page.reload();
+  await page.locator('button[aria-pressed]').filter({hasText:'Event Name'}).click();
+  await button('Typeface · Custom').locator('[data-font^=HackMate]').waitFor();
+  assert.equal(await button('Title case').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.getByLabel('Hex value').inputValue(),'#C43500');
+});
+
+test('sample CSV to published team PDFs through Setup, Studio, and the team portal', async (t) => {
+  const { page, browser, event, eventPath, other, apiKey, apiRequire, base, token, request } = await studioSession(t);
   await page.goto(origin + '/organizer/setup', { waitUntil: 'domcontentloaded' });
   await page.getByText('Download Sample CSV').waitFor({ timeout: 10000 }).catch(async error => {
     throw new Error(await page.locator('body').innerText(), { cause: error });

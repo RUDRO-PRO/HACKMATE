@@ -12,7 +12,7 @@ export const certificateFieldKeySchema = z.enum(CERTIFICATE_FIELD_KEYS);
 export const certificateFieldSchema = z.object({
   key: certificateFieldKeySchema, id: certificateFieldKeySchema.optional(),
   enabled: z.boolean(),
-  uppercase: z.boolean().optional(), fontSizePct: z.number().positive().max(100).optional(), label: z.string().trim().max(80).optional(),
+  uppercase: z.boolean().optional(), titlecase: z.boolean().optional(), fontSizePct: z.number().positive().max(100).optional(), label: z.string().trim().max(80).optional(),
   awardText: z.string().trim().max(120).optional(),
   xPercent: z.number().min(0).max(100),
   yPercent: z.number().min(0).max(100),

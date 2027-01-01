@@ -1,135 +1,129 @@
 import { useEffect, useRef, useState } from 'react';
 import { certificateFonts } from '@hackmate/shared/constants';
-import { fetchAuthBlob, useConsole } from '@/lib/api';
+import { API_BASE, ApiError, apiErrorMessage, useConsole } from '@/lib/api';
+import { certificateError, missingApi } from '@/lib/certificateAssets';
 
-function Sample({ name, path, label }: { name: string; path: string; label: string }) {
-  const { session } = useConsole();
-  const [face, setFace] = useState('');
-  useEffect(() => {
-    const abort = new AbortController();
-    let loaded: FontFace | undefined;
-    fetchAuthBlob(path + '/typeface/' + encodeURIComponent(name), session.token, abort.signal)
-      .then((blob) => blob.arrayBuffer())
-      .then((bytes) => new FontFace('hm' + crypto.randomUUID(), bytes).load())
-      .then((font) => {
-        if (abort.signal.aborted) return;
-        document.fonts.add(font);
-        loaded = font;
-        setFace(font.family);
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setFace('failed');
-      });
-    return () => {
-      abort.abort();
-      if (loaded) document.fonts.delete(loaded);
-    };
-  }, [name, path, session.token, label]);
-  return (
-    <span className="text-lg" data-font={face} style={{ fontFamily: face }}>
-      {label}
-      {face === 'failed' ? ' · preview unavailable' : ''}
-    </span>
-  );
+const fonts = new Map<string, Promise<string>>();
+const registered = new Map<string, string>();
+let serial = 0;
+
+function fontKey(path: string, name: string, revision: string, weight: string, italic: boolean) {
+  // Uploaded files contain one face. Bold and italic can be synthesized from it.
+  return name === 'Custom' ? path + '/Custom/' + revision : [name, weight, italic].join('/');
 }
 
-export function FontPicker({
-  value,
-  custom,
-  path,
-  choose,
-}: {
-  value: string;
-  custom?: string;
-  path: string;
-  choose: (name: string) => void;
+// A picker closing or a drag frame being superseded must not cancel another consumer's request.
+export function loadTypeface(path: string, token: string, name: string, revision = '', weight = '400', italic = false) {
+  const key = fontKey(path, name, revision, weight, italic);
+  const existing = fonts.get(key);
+  if (existing) return existing;
+  const task = (async () => {
+    const query = name === 'Custom' ? '' : '?weight=' + weight + '&italic=' + Number(italic);
+    const response = await fetch(API_BASE + path + '/typeface/' + encodeURIComponent(name) + query, {
+      headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new ApiError(response.status, apiErrorMessage(body, 'Certificate request failed.'));
+    }
+    const [actual, style] = (response.headers.get('X-Font-Variant') || '400-normal').split('-');
+    const family = 'HackMateCertificate' + ++serial;
+    const face = new FontFace(family, await response.arrayBuffer(), { weight: actual, style });
+    document.fonts.add(await face.load());
+    registered.set(key, family);
+    return family;
+  })().catch(error => {
+    fonts.delete(key);
+    if (certificateError(error) === missingApi) throw new Error(missingApi);
+    if (error instanceof ApiError) throw error;
+    throw new Error('Could not load ' + name + '. Check your connection or choose another typeface.');
+  });
+  fonts.set(key, task);
+  return task;
+}
+
+type Style = { path: string; revision: string; weight: string; italic: boolean };
+function Sample({ name, label, style, retry }: { name: string; label: string; style: Style; retry: number }) {
+  const { session } = useConsole();
+  const { path, revision, weight, italic } = style;
+  const key = fontKey(path, name, revision, weight, italic);
+  const [result, setResult] = useState<{ key: string; face: string; error?: string }>();
+  useEffect(() => {
+    let active = true;
+    loadTypeface(path, session.token, name, revision, weight, italic).then(
+      face => { if (active) setResult({ key, face }); },
+      error => { if (active) setResult({ key, face: 'failed', error: certificateError(error) }); },
+    );
+    return () => { active = false; };
+  }, [path, session.token, name, key, revision, weight, italic, retry]);
+  const face = registered.get(key) ?? (result?.key === key ? result.face : '');
+  if (!face || face === 'failed') return (
+    <span className="min-w-0 break-words text-sm font-medium" data-font={face} title={result?.error}>
+      {label} · {face ? 'Preview unavailable' : 'Loading…'}
+      {face && result?.error === missingApi && <small className="block">{missingApi}</small>}
+    </span>
+  );
+  return <span className="min-w-0 truncate text-xl" data-font={face}
+    style={{ fontFamily: face, fontWeight: weight, fontStyle: italic ? 'italic' : 'normal' }}>{label}</span>;
+}
+
+export function FontPicker({ value, custom, choose, ...style }: Style & {
+  value: string; custom?: string; choose: (name: string) => void;
 }) {
-  const dialog = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [index, highlight] = useState(0);
+  const [retry, retryFonts] = useState(0);
   const groups = { ...certificateFonts, ...(custom ? { Uploaded: ['Custom'] } : {}) };
   const list = Object.entries(groups)
-    .flatMap(([group, names]) =>
-      names.map((name: string) => ({ name, group, label: name === 'Custom' ? custom! : name })),
-    )
-    .filter((item) => (item.label + ' ' + item.group).toLowerCase().includes(query.toLowerCase()));
+    .flatMap(([group, names]) => names.map((name: string) => ({ name, group, label: name === 'Custom' ? custom! : name })))
+    .filter(item => (item.label + ' ' + item.group).toLowerCase().includes(query.trim().toLowerCase()));
   function select(name: string) {
-    const option = dialog.current?.querySelector('#font-' + list.findIndex(item => item.name === name));
-    if (option?.querySelector('[data-font="failed"]')) return;
-    setOpen(false);
+    if (!registered.has(fontKey(style.path, name, style.revision, style.weight, style.italic))) return;
+    dialog.current?.close();
     choose(name);
   }
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
+    const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    dialog.current?.showModal();
     search.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevOverflow;
-    };
+    return () => { document.body.style.overflow = prev; };
   }, [open]);
   useEffect(() => {
     dialog.current?.querySelector('[data-current=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [open, index]);
+  }, [open, index, query]);
   return (
-    <div>
-      <button
-        className="btn w-full justify-between"
-        aria-haspopup="dialog"
-        aria-label={'Typeface · ' + value}
+    <div className="mt-1">
+      <button className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border-2 border-[#111111] bg-[#FBF5E6] px-3 shadow-[2px_2px_0_#111111]"
+        type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={'Typeface · ' + value}
         onClick={() => {
           setQuery('');
           highlight(Math.max(0, Object.values(groups).flat().indexOf(value)));
           setOpen(true);
-        }}
-      >
-        {value === 'Custom' ? custom : value}
-        <span aria-hidden>⌄</span>
+        }}>
+        <Sample name={value} label={value === 'Custom' ? custom || 'Custom' : value} style={style} retry={retry}/>
+        <span aria-hidden>▼</span>
       </button>
       {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setOpen(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Choose a typeface"
-            ref={dialog}
-            className="w-full max-w-lg rounded-2xl border-2 border-[#111111] bg-card p-4 text-[#111111] shadow-[8px_8px_0px_#111111]"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <strong className="font-extrabold text-[#111111]">Typeface</strong>
-              <button type="button" className="btn" onClick={() => setOpen(false)}>
-                Close
-              </button>
+        <dialog ref={dialog} aria-label="Choose a typeface" onClose={() => setOpen(false)}
+          onMouseDown={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}
+          className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border-2 border-[#111111] bg-[#F5ECD7] p-0 text-[#111111] shadow-[6px_6px_0_#111111] backdrop:bg-black/60">
+          <div className="p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <strong className="text-lg font-extrabold">Typeface</strong>
+              <button className="ml-auto text-xs font-bold underline" onClick={() => retryFonts(v => v+1)}>Retry fonts</button>
+              <button className="rounded-lg border-2 border-[#111111] bg-[#FBF5E6] px-3 py-2 text-xs font-bold" onClick={() => dialog.current?.close()}>Close</button>
             </div>
-            <input
-              ref={search}
-              role="combobox"
-              aria-expanded="true"
-              aria-controls="fonts"
-              aria-label="Search typefaces"
+            <input ref={search} className="w-full rounded-lg border-2 border-[#111111] bg-[#FBF5E6] p-2 text-sm"
+              role="combobox" aria-expanded="true" aria-controls="fonts" aria-label="Search typefaces"
               aria-activedescendant={list[index] ? 'font-' + index : undefined}
-              placeholder="Search name or category"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                highlight(0);
-              }}
-              onKeyDown={(e) => {
+              placeholder="Search name or category" value={query}
+              onChange={e => { setQuery(e.target.value); highlight(0); }}
+              onKeyDown={e => {
                 if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
                   e.preventDefault();
                   highlight(Math.max(0, Math.min(list.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1))));
@@ -137,35 +131,20 @@ export function FontPicker({
                   e.preventDefault();
                   select(list[index]!.name);
                 }
-              }}
-            />
-            <div
-              role="listbox"
-              id="fonts"
-              aria-label="Typefaces"
-              className="mt-2 max-h-[55dvh] overflow-auto"
-            >
+              }}/>
+            <div role="listbox" id="fonts" aria-label="Typefaces" className="mt-3 max-h-[55dvh] space-y-1 overflow-auto">
               {list.map(({ group, name, label }, i) => (
-                <div
-                  role="option"
-                  id={'font-' + i}
-                  key={name}
-                  data-current={index === i}
-                  aria-selected={name === value}
-                  onClick={() => select(name)}
-                  className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-control border border-transparent px-3 py-2 text-[#111111] hover:bg-elevated aria-selected:bg-elevated aria-selected:font-semibold data-[current=true]:border-[#111111]"
-                >
-                  <Sample path={path} name={name} label={label} />
-                  <span className="text-xs text-secondary">
-                    {group}
-                    {value === name ? ' ✓' : ''}
-                  </span>
+                <div role="option" id={'font-' + i} key={name} data-current={index === i}
+                  aria-selected={name === value} onClick={() => select(name)}
+                  className="flex min-h-12 cursor-pointer items-center justify-between gap-2 rounded-lg border-2 border-transparent bg-[#FBF5E6] px-3 py-2 hover:border-[#111111] aria-selected:bg-[#F15A14] data-[current=true]:border-[#111111]">
+                  <Sample name={name} label={label} style={style} retry={retry}/>
+                  <span className="shrink-0 rounded-full border border-[#111111] bg-[#F5ECD7] px-2 py-1 text-[11px] font-bold">{group}{value === name ? ' ✓' : ''}</span>
                 </div>
               ))}
             </div>
             {!list.length && <p role="status">No matching fonts</p>}
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

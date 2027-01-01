@@ -50,11 +50,12 @@ export interface CertificateField {
   fontWeight: 'normal' | 'bold' | '400' | '500' | '600' | '700';
   awardText?: string;
   widthPercent?: number; heightPercent?: number; maxFontSize?: number; minFontSize?: number;
-  uppercase?: boolean; fontSizePct?: number; label?: string;
+  uppercase?: boolean; titlecase?: boolean; fontSizePct?: number; label?: string;
   italic?: boolean; lineHeight?: number; letterSpacing?: number;
 }
 
 export interface CertificateTemplate {
+  signatures?: import('@hackmate/shared/certificateLayout').Signature[];
   layoutVersion?: string;
   contentType: 'image/png' | 'image/jpeg' | 'image/webp';
   originalName: string;

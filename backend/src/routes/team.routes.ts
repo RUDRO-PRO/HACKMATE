@@ -13,6 +13,9 @@ import { CERTIFICATE_BUCKET, serializeTemplateMetadata } from '../services/certi
 
 declare global { namespace Express { interface Request { user?: { teamId: string } } } }
 import { released, roster } from '../services/issuance.service.js';
+import { buffer } from 'node:stream/consumers';
+import { readSignatures } from '../services/signature.service.js';
+import { signedArtwork } from '../services/renderCertificate.js';
 import { sendFile, sendTypeface } from './certificates.routes.js';
 const router = Router();
 // Only a complete verification ID can resolve a single published recipient.
@@ -192,6 +195,12 @@ router.get('/certificate-template/image', async (req, res, next) => {
   const file = await bucket.find({ _id: event.certificateTemplate.fileId }).next();
   if (!file) throw new ApiError(404, 'Certificate template image not found');
 
+  const slots = event.certificateTemplate.signatures?.filter(s=>s.enabled);
+  if (slots?.length) {
+    const artwork = await signedArtwork(await buffer(bucket.openDownloadStream(file._id)), await readSignatures(slots));
+    res.set('X-Content-Type-Options','nosniff').type('png').send(await artwork.encode('png'));
+    return;
+  }
   res.setHeader('Content-Type', event.certificateTemplate.contentType);
   res.setHeader('Content-Length', file.length);
   res.setHeader('X-Content-Type-Options', 'nosniff');

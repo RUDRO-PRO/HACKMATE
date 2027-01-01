@@ -1,5 +1,8 @@
 import { CERTIFICATE_FIELD_LABELS } from '../../../packages/shared/src/constants.js';
 import { loadImage } from '@napi-rs/canvas';
+import { signatureSize } from '../../../packages/shared/src/certificateLayout.js';
+import { deleteSignatures, signaturesSchema, stageSignatures } from '../services/signature.service.js';
+import certificates from './certificates.routes.js';
 import history from './history.routes.js';
 import { rankTeams } from '../services/scoring.service.js';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -53,7 +56,6 @@ router.get(streamPath, (req, _res, next) => {
   next();
 });
 router.use(authenticate, requireRole('organizer'));
-import certificates from './certificates.routes.js';
 import { batches } from '../services/certificateBatch.js';
 import { issue, issues, validName } from '../services/issuance.service.js';
 router.use(['/hackathons/:id','/drafts/:id'],async(req,_res,next)=>{
@@ -65,9 +67,9 @@ router.use(['/hackathons/:id','/drafts/:id'],async(req,_res,next)=>{
   if (writing && event.archivedAt) throw new ApiError(409,'Archived events are read-only. Restore a backup to create an editable copy.');
   next();
 });
+router.use('/hackathons/:id/certificates', certificates);
 router.use(history);
 router.use(organizerRounds);
-router.use('/hackathons/:id/certificates',certificates);
 const empty = z.object({}).strict();
 const idParams = z.object({ id: objectId }).strict();
 const rubric = z.array(z.object({ id: rubricId, label: z.string().trim().min(1).max(120), maxScore: z.number().positive().max(100) }).strict())
@@ -694,7 +696,8 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
     oldFileId = event.certificateTemplate?.fileId;
     await withTransaction(async session=>{
       const updated = await Hackathon.findOneAndUpdate({ _id: event._id, organizerId: req.auth!.sub,
-        'certificateTemplate.fileId':event.certificateTemplate?.fileId ?? null, status:event.status, certificatesReleased:event.certificatesReleased },
+        'certificateTemplate.fileId':event.certificateTemplate?.fileId ?? null,
+        'certificateTemplate.layoutSavedAt':event.certificateTemplate?.layoutSavedAt ?? null, status:event.status, certificatesReleased:event.certificatesReleased },
         { $set: { certificateTemplate: template }, $inc: { revision: 1 } }, { runValidators:true,new:true,session });
       if (!updated) throw new ApiError(409,'The event changed. Refresh before uploading.');
       await issue(updated,session,replacing);
@@ -707,6 +710,7 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
 
   if (oldFileId) {
     await bucket.delete(oldFileId).catch(() => undefined);
+    await deleteSignatures(event.certificateTemplate?.signatures);
   }
 
 
@@ -714,8 +718,9 @@ router.post('/hackathons/:id/certificate-template', templateRaw, templateJson, a
 });
 
 const saveCertificateLayout: express.RequestHandler = async (req, res) => {
-  const { params, body } = validateRequest(req, z.object({ fields: certificateFieldsSchema, layoutVersion:z.string().length(64).optional(), confirmation:z.string().optional() }).strict(), idParams);
-  const updated=await withTransaction(async session=>{
+  const { params, body } = validateRequest(req, z.object({ fields: certificateFieldsSchema, signatures: signaturesSchema.optional(), layoutVersion:z.string().length(64).optional(), confirmation:z.string().optional() }).strict(), idParams);
+  const staged = body.signatures && await stageSignatures(params.id,body.signatures);
+  const {updated,retired}=await withTransaction(async session=>{
     const event=await Hackathon.findOneAndUpdate({_id:params.id,organizerId:req.auth!.sub},
       {$inc:{revision:1}},{new:true,session});
     if(!event?.certificateTemplate) throw new ApiError(404,'Upload a certificate template first');
@@ -724,6 +729,11 @@ const saveCertificateLayout: express.RequestHandler = async (req, res) => {
     }
     const issued=await issues().findOne({eventId:params.id},{session});
     if(issued && body.confirmation!==event.name) throw new ApiError(409,'Confirm layout reissue with the event name.');
+    const template = event.certificateTemplate;
+    const retired = staged ? template.signatures?.map(s=>({fileId:s.fileId})) : undefined;
+    if (staged) event.set('certificateTemplate.signatures', staged.map(({ratio,...s})=>({
+      ...s, ...signatureSize(s.widthPercent,ratio,template),
+    })));
     event.set('certificateTemplate.fields',sizedFields(body.fields,event.certificateTemplate.height));
     event.certificateTemplate.layoutSavedAt=new Date();
     if(issued){
@@ -732,8 +742,12 @@ const saveCertificateLayout: express.RequestHandler = async (req, res) => {
     }
     await event.save({session});
     await issue(event,session,!!issued);
-    return event;
+    return {updated:event, retired};
+  }).catch(async error=>{
+    await deleteSignatures(staged);
+    throw error;
   });
+  await deleteSignatures(retired);
   res.json({ success: true, data: serializeTemplateMetadata(updated.certificateTemplate) });
 };
 router.patch('/hackathons/:id/certificate-template/layout', saveCertificateLayout);
@@ -763,10 +777,11 @@ router.get('/hackathons/:id/certificate-template/image', async (req, res, next) 
 router.delete('/hackathons/:id/certificate-template', async (req, res) => {
   const { params } = validateRequest(req, empty, idParams);
   const event = await Hackathon.findOneAndUpdate({ _id: params.id, organizerId: req.auth!.sub },
-    { $set: { certificateTemplate: null, certificatesReleased: false, releasedAt: null }, $inc: { revision: 1 } }).select('certificateTemplate.fileId');
+    { $set: { certificateTemplate: null, certificatesReleased: false, releasedAt: null }, $inc: { revision: 1 } }).select('certificateTemplate.fileId certificateTemplate.signatures');
   if (!event) throw new ApiError(404, 'Hackathon not found');
 
   const oldFileId = event.certificateTemplate?.fileId;
+  await deleteSignatures(event.certificateTemplate?.signatures);
 
   if (oldFileId && mongoose.connection.db) {
     const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: CERTIFICATE_BUCKET });

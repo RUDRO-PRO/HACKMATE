@@ -6,6 +6,7 @@
   "exports": {
     "./types": "./src/types.ts",
     "./teamMetadata": "./src/teamMetadata.ts",
+    "./certificateLayout": "./src/certificateLayout.ts",
     "./constants": "./src/constants.ts"
   }
 }
